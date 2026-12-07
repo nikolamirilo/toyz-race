@@ -30,7 +30,7 @@ from any existing commercial game.
 `src/tracks/index.js` exports:
 
 ```js
-export const TRACKS; // [{ id, name, description, difficulty: 1..4, defaultLaps, lengthLabel }]  — 6 tracks (plus KART_TRACKS, same shape, for karting mode)
+export const TRACKS; // [{ id, name, description, difficulty: 1..4, defaultLaps, lengthLabel }]  — 6 tracks
 export function buildTrack(id); // -> Track
 ```
 
@@ -50,7 +50,11 @@ Track object:
   startGrid,        // 8 x { pos: Vector3, heading: number } — 2-wide staggered grid BEHIND the line (t slightly < 1), slot 0 = pole
   pickupSpots,      // Vector3[] (12–24) — rows of 2–3 across the road at several places, y = road surface
   obstacles,        // [{ x, z, radius }] static circular colliders standing ON the drivable area (few; keep it fair)
-  boostPads,        // [{ x, z, radius, heading }] (2–4) glowing arrows on the road
+  boostPads,        // [{ x, z, radius, heading }] (2–6) glowing arrows on the road, incl. the speed strip in front of each ramp
+  ramps,            // [{ x, z, y, heading, fx, fz, lx, lz, len, hw, h, t, lat, pad, padGap }] (1–2) jump ramps, see below
+  rampContact(x, z, pad = 0, out = {}), // -> null | { index, ramp, u, v, h, inside }: the ramp under (x, z) (footprint grown
+                    //    by `pad`), u/v = along / across the ramp from its low front edge, h = wedge height above the road there
+  kickables,        // [{ kind, mesh, x, y, z, radius, rest, height, mass, bounce, roll }] light props the cars knock flying
   minimap,          // [[x, z], ...] ~120 centerline points for the HUD minimap
   update(dt, time), // animate scenery (optional effects)
   dispose(),
@@ -60,6 +64,20 @@ Track object:
 The road must be visibly bounded (walls, kerbs, giant objects) at `±halfWidth`; cars cannot leave it.
 Elevation changes (ramps, hills, small jumps via crests) are welcome: `y` just varies smoothly; keep slopes < 25°.
 The centerline must not self-intersect in XZ unless the crossing is separated by > 6 units in height… simpler: no crossings.
+
+**Jump ramps** (`def.rampAt: [{ t, lat, w = 5, len = 7, h = 1.7, pad = true, padGap = 16 }]`, colours in `def.ramp`):
+a wedge on the road that rises `h` over `len` and ends in a lip, placed on a straight with a lane left to drive around it
+and a boost pad (`padGap` units before it, same lane) so a boosted car flies much further. The ramp is built from the
+road heights (one vertex-coloured mesh named `'ramp'`), so it sits on hills too. Cars ride the top (`car._ramps()`),
+launch off the lip and bounce off the solid sides and back; the AI decides once per ramp whether it can line up in time.
+
+**Kickable props**: obstacles whose kind is in `KICK_KINDS` (`src/tracks/builder.js`: ball, orange, snowball, cone,
+present, block, shell, wetfloor) are not static colliders. Each is drawn into its own batch (`ctx.drawObstacle(o, draw)`
+in a track's `decorate`), becomes a `THREE.Group` named `'kickable'` pivoted at its centre and is listed in
+`track.kickables` instead of `track.obstacles`. The race (`src/race/kickables.js`) gives them simple rigid-ish physics:
+a car hit pops them up and away (light props barely slow the car), they bounce off walls, ramps, static obstacles and
+each other, roll (balls) or tumble and settle upright (cones, blocks…), and once they have lain still for a few seconds
+or ended up far away they shrink and grow back at their home spot when no car is near.
 
 ## src/cars/  (owner: cars agent)
 
@@ -98,6 +116,7 @@ car.applyImpulse(vec3);             // add to velocity (weapons, collisions)
 car.launch(vy);                     // pop into the air
 car.update(dt, track);              // integrate physics, wall + obstacle + boost-pad handling, sync mesh, wheel spin, body roll/pitch
 car.wallHit;              // number: impact strength of a wall/obstacle hit this frame (0 if none) — for audio/sparks
+car.rampJump;             // number: speed along the ramp when the car left a ramp's lip this frame (0 if none)
 car.drifting;             // bool this frame — for tyre squeal/smoke
 ```
 
@@ -148,6 +167,9 @@ race.on(event, cb);  // events:
                      //  'finish' (car, position), 'raceOver' (standings) — when player finished (AI get estimated times),
                      //  'pickup' (car, item), 'fire' (car, item), 'hit' (car, itemId), 'boost' (car),
                      //  'crash' (car, strength) — wall or car impact above a threshold
+                     //  'kick' (car, kind, strength) — a car knocked a kickable prop flying
+                     //  'jump' (car, speed) — left a ramp's lip; 'touchdown' (car, strength) — hard landing after air time
+                     //  (kick / jump / touchdown are cosmetic: computed on every peer, never sent over the network)
 race.dispose();      // removes everything it added to the scene
 ```
 
@@ -157,7 +179,7 @@ t wrap correctly, driving backwards over the line must not count), positions, wr
 (player car goes on AI autopilot after finishing), pickups (spinning crates at `track.pickupSpots` that respawn after ~6 s,
 give a random item, weighted by position), all item behaviour + their visuals/particles (projectiles, slicks, shock rings,
 boost flames etc. — added to/removed from `scene` by the Race), boost pads feedback, car-vs-car collisions,
-and lightweight particle effects (tyre smoke when `car.drifting`, sparks on `car.wallHit`).
+the kickable props (`race.kickables`), and lightweight particle effects (tyre smoke when `car.drifting`, sparks on `car.wallHit`).
 Items must be fun but short (≤ 1.5 s loss of control). In 'timetrial' mode: no opponents, no pickups.
 
 ## src/ui/ and src/audio/  (owner: ui agent)
@@ -167,7 +189,7 @@ Items must be fun but short (≤ 1.5 s loss of control). In 'timetrial' mode: no
 ```js
 export function createUI(root /* #ui-root element */, { tracks /* TRACKS */, cars /* CARS */, items /* ITEMS */, handlers });
 // handlers: { onStart(config), onPreview({ screen, carId, trackId }), onResume(), onRestart(), onQuit(), onSettings(settings), onNextRace()?, onUiSound(name) }
-// config: { mode: 'race'|'karting'|'timetrial'|'championship', trackId, carId, laps, opponents, difficulty, playerName }
+// config: { mode: 'race'|'timetrial'|'championship', trackId, carId, laps, opponents, difficulty, playerName }
 ```
 
 returned `ui`:
@@ -208,7 +230,7 @@ audio.setVolumes({ master, music, sfx });
 audio.setEngine({ rpm /* 0..1 */, throttle /* 0..1 */, active /* bool */ }); // continuous player engine whine (electric RC motor)
 audio.setSkid(amount /* 0..1 */);         // continuous tyre squeal
 audio.play(name, { volume } = {});        // one-shots: 'ui-move','ui-select','ui-back','count','go','pickup','boost','fire','explosion','zap',
-                                          // 'splat','crash','bump','lap','final-lap','finish','win'
+                                          // 'splat','crash','bump','lap','final-lap','finish','win','kick','jump'
 audio.startMusic(kind /* 'menu' | 'race' */); audio.stopMusic(); // simple generative chiptune/synth loop, different per kind
 audio.setMuted(bool);
 ```
@@ -232,22 +254,3 @@ keyboard input, attract mode, championship flow, wiring events to UI + audio.
   "Ready to play offline" once, "New version ready".
 - `public/manifest.webmanifest`: fullscreen, landscape, icons incl. maskable, screenshots for the install dialog.
   The title screen shows the build version (`APP_VERSION` from src/flags.js).
-
-## Karting mode
-
-`config.mode === 'karting'` (main menu -> Karting -> track select; there is no car select). A race like Single Race, but
-about driving the line rather than fighting the pack:
-
-- **Kart circuits**: karting has its own tracks, `KART_TRACKS` (`src/tracks/karting.js`, built with the same
-  `buildTrack(id)`), and they look nothing like the scenic ones: each is a toy kart track SET on a table top in a
-  giant room (play mat, homework desk, glow-in-the-dark at night) — snap-together plastic road pieces, a grandstand
-  of building blocks with peg-people, plastic trees, cones and tyre stacks. Short, flat, twisty (hairpins, esses),
-  road half-width 2.3 (a normal track is 6.5-9), no boost pads, obstacles or pickup crates. The track select lists
-  them instead of `TRACKS` and remembers its own pick (`sel.kartTrackId`).
-- **One make**: everybody drives `KART` (`src/cars/defs.js`, not listed in `CARS`), told apart by paint:
-  `new Race({ ..., playerCarId: KART.id, oneMake: KART.id, items: false })`.
-- **The gas matters**: `KART.powerUndersteer` takes steering authority away at speed while the throttle is down
-  (`powerSteerFactor()` in `src/cars/car.js`, the AI plans its corner speed with it), so a flat-out kart runs wide; easing
-  off turns it in. `KART.wallScrub` makes a wall hit cost real speed.
-- **Touch**: `ui.setManualGas(true)` — the auto accelerate option is ignored, the GAS pedal is always the player's.
-- **Records** are stored per circuit id like any other track.

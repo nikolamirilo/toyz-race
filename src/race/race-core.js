@@ -6,6 +6,7 @@ import { Particles } from './particles.js';
 import { PickupField } from './pickups.js';
 import { Weapons } from './weapons.js';
 import { PuppetTrack } from './puppet.js';
+import { Kickables } from './kickables.js';
 import { HostNet, ClientNet } from './net.js';
 
 export const DRIVER_NAMES = [
@@ -50,7 +51,7 @@ export class RaceCore {
    * @param {object} opts { scene, track, playerCarId, playerName, laps, opponents, difficulty, mode }
    *   extras: random (rng fn), autopilot (bool: AI drives the player car from the start — attract mode),
    *           playerGridSlot (number, default last occupied slot; 0 in time trial),
-   *           oneMake (car id every car uses, single player only), items (false: no pickup crates)
+   *           items (false: no pickup crates)
    *   multiplayer (CONTRACT-NET.md): net: { role: 'host', localId, remotes: [{ id, name, carId }] }
    *                                  net: { role: 'client', localId, roster }   (roster = host's getRoster())
    * @param {object} deps { Car, AIDriver, CARS, resolveCarCollisions }
@@ -119,9 +120,7 @@ export class RaceCore {
       this._net = new ClientNet(this, netCfg);
       this._buildFromRoster(netCfg, defs, grid);
     } else {
-    // one-make race (karting): everybody drives `opts.oneMake`, told apart by paint
-    const oneMake = !this.netRole && opts.oneMake ? opts.oneMake : null;
-    const pid = oneMake || (defs.some((c) => c.id === playerCarId) ? playerCarId : defs[0].id);
+    const pid = defs.some((c) => c.id === playerCarId) ? playerCarId : defs[0].id;
     const playerSlot = Math.min(total - 1, Math.max(0, opts.playerGridSlot != null ? opts.playerGridSlot | 0 : total - 1));
     const player = new Car(pid, { name: playerName, isPlayer: true });
     this.player = player;
@@ -158,11 +157,8 @@ export class RaceCore {
     if (!pool.length) pool = [pid];
     const names = shuffle(DRIVER_NAMES.slice(), rnd);
     const base = SKILL_BY_DIFFICULTY[this.difficulty];
-    const paints = oneMake ? ALT_COLORS.filter((c) => c !== String(player.color || '').toLowerCase() && c !== '#3c8dff') : null;
     for (let i = 0; i < nBots; i++) {
-      const car = oneMake
-        ? new Car(oneMake, { name: names[i % names.length], isPlayer: false, color: paints[i % paints.length] })
-        : new Car(pool[i % pool.length], { name: names[i % names.length], isPlayer: false });
+      const car = new Car(pool[i % pool.length], { name: names[i % names.length], isPlayer: false });
       // small spread; cars nearer the front of the grid are a touch better
       const skill = Math.min(1, Math.max(0.05, base + 0.07 - (0.14 * i) / Math.max(1, nBots - 1) + (rnd() - 0.5) * 0.06));
       const ai = new AIDriver(car, { skill });
@@ -206,8 +202,9 @@ export class RaceCore {
     }
     this._rank();
 
-    // --- pickups + weapons
+    // --- pickups + weapons + the light props on the road
     this.weapons = new Weapons(this);
+    this.kickables = new Kickables(this);
     this.pickups =
       this.mode !== 'timetrial' && opts.items !== false && track.pickupSpots && track.pickupSpots.length
         ? new PickupField(this, track.pickupSpots)
@@ -615,6 +612,7 @@ export class RaceCore {
   }
 
   _updateFx(dt) {
+    this.kickables.update(dt, this.cars);
     if (this.pickups) this.pickups.update(dt, this._clock);
     this.weapons.update(dt, this._clock);
     this.fx.update(dt);
@@ -745,6 +743,20 @@ export class RaceCore {
         );
       }
     } else st.flameAcc = 0;
+
+    // ramp launch + hard landings: a puff of dust (and an event for audio / camera)
+    if (car.rampJump > 0) {
+      fx.burst(p.x - fx_ * 0.9, p.y + 0.2, p.z - fz * 0.9, 14, 5, 0.35, 0.5, 0.08, 1.0, 0.9, 0.6, 1, 4, 1.2, 0.5, rnd);
+      this._emit('jump', car, car.rampJump);
+    }
+    if (car.landed > 8) {
+      for (let k = 0; k < 10; k++) {
+        const a = rnd() * Math.PI * 2, g = 0.78 + rnd() * 0.12;
+        this.smoke.emit(p.x + Math.sin(a) * 0.8, p.y + 0.1, p.z + Math.cos(a) * 0.8,
+          Math.sin(a) * (2 + rnd() * 2), 0.6 + rnd() * 0.8, Math.cos(a) * (2 + rnd() * 2), 0.5 + rnd() * 0.3, 0.45, 1.8, g, g, g, 0.3, 0, 1.1);
+      }
+      this._emit('touchdown', car, car.landed);
+    }
 
     // tyre smoke
     if (car.drifting && car.onGround !== false && Math.abs(car.speed) > 6) {
@@ -1028,6 +1040,7 @@ export class RaceCore {
     this._disposed = true;
     if (this.pickups) this.pickups.dispose();
     this.weapons.dispose();
+    this.kickables.reset(); // the track (and its props) may outlive the race
     this.fx.dispose();
     this.smoke.dispose();
     // anything left under the fx root

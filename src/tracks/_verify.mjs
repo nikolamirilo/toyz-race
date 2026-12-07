@@ -1,6 +1,6 @@
 // node src/tracks/_verify.mjs — structural checks for every track (no browser needed).
 import * as THREE from 'three';
-import { TRACKS, KART_TRACKS, buildTrack } from './index.js';
+import { TRACKS, buildTrack } from './index.js';
 
 let failures = 0;
 const fail = (id, msg) => { failures++; console.log(`  FAIL [${id}] ${msg}`); };
@@ -8,9 +8,7 @@ const ok = (c, id, msg) => { if (!c) fail(id, msg); };
 const wrapT = (d) => { d = Math.abs(d) % 1; return Math.min(d, 1 - d); };
 
 ok(TRACKS.length === 6, 'index', 'TRACKS must have 6 entries');
-ok(KART_TRACKS.length === 3, 'index', 'KART_TRACKS must have 3 entries');
-for (const meta of TRACKS.concat(KART_TRACKS)) {
-  const kart = meta.kart; // kart circuits: short, narrow, twisty
+for (const meta of TRACKS) {
   for (const k of ['id', 'name', 'description', 'difficulty', 'defaultLaps', 'lengthLabel']) ok(meta[k] !== undefined, meta.id, 'meta.' + k);
   const t0 = performance.now();
   const tr = buildTrack(meta.id);
@@ -32,7 +30,7 @@ for (const meta of TRACKS.concat(KART_TRACKS)) {
   const gap = S[0].pos.distanceTo(tr.sample(0.99999).pos);
   ok(gap < 0.05, id, 'curve not closed: ' + gap);
   ok(Math.abs(tr.sample(1).pos.distanceTo(S[0].pos)) < 1e-6, id, 'sample(1) != sample(0)');
-  ok(L >= (kart ? 350 : 450) && L <= 900, id, 'length ' + L.toFixed(1));
+  ok(L >= 450 && L <= 900, id, 'length ' + L.toFixed(1));
   let acc = 0;
   for (let i = 0; i < K; i++) { const a = S[i].pos, b = S[(i + 1) % K].pos; acc += Math.hypot(a.x - b.x, a.z - b.z); }
   ok(Math.abs(acc - L) < L * 0.005, id, `length mismatch ${acc.toFixed(1)} vs ${L.toFixed(1)}`);
@@ -54,7 +52,7 @@ for (const meta of TRACKS.concat(KART_TRACKS)) {
     const ds = Math.hypot(n.pos.x - p.pos.x, n.pos.z - p.pos.z);
     if (Math.abs(dh) > 1e-6) minR = Math.min(minR, ds / Math.abs(dh));
     maxY = Math.max(maxY, s.pos.y); minY = Math.min(minY, s.pos.y);
-    ok(kart ? s.halfWidth >= 2 && s.halfWidth <= 3 : s.halfWidth >= 6 && s.halfWidth <= 9.001, id, 'halfWidth out of range: ' + s.halfWidth);
+    ok(s.halfWidth >= 6 && s.halfWidth <= 9.001, id, 'halfWidth out of range: ' + s.halfWidth);
   }
   const slopeDeg = (maxSlope * 180) / Math.PI;
   ok(slopeDeg < 25, id, 'slope ' + slopeDeg.toFixed(1));
@@ -152,14 +150,14 @@ for (const meta of TRACKS.concat(KART_TRACKS)) {
   }
 
   // --- pickups, boost pads, obstacles
-  ok(kart ? tr.pickupSpots.length === 0 : tr.pickupSpots.length >= 12 && tr.pickupSpots.length <= 24, id, 'pickup count ' + tr.pickupSpots.length);
+  ok(tr.pickupSpots.length >= 12 && tr.pickupSpots.length <= 24, id, 'pickup count ' + tr.pickupSpots.length);
   for (const s of tr.pickupSpots) {
     const p = tr.project(s);
     ok(Math.abs(p.lateral) < p.halfWidth - 1.5, id, 'pickup off road');
     ok(Math.abs(s.y - p.y) < 0.02, id, 'pickup y');
     for (const g of tr.startGrid) ok(g.pos.distanceTo(s) > 8, id, 'pickup on grid');
   }
-  ok(kart ? tr.boostPads.length === 0 : tr.boostPads.length >= 2 && tr.boostPads.length <= 4, id, 'boost pad count');
+  ok(tr.boostPads.length >= 2 && tr.boostPads.length <= 6, id, 'boost pad count');
   for (const b of tr.boostPads) {
     const p = tr.project(b);
     ok(Math.abs(p.lateral) + b.radius < p.halfWidth, id, 'boost pad off road');
@@ -178,6 +176,65 @@ for (const meta of TRACKS.concat(KART_TRACKS)) {
   }
   ok(tr.minimap.length >= 100 && tr.minimap.length <= 140 && tr.minimap[0].length === 2, id, 'minimap');
 
+  // --- jump ramps: on the road, on a straight, clear of the grid / pickups / static obstacles, a speed strip in front
+  ok(Array.isArray(tr.ramps) && tr.ramps.length >= 1 && tr.ramps.length <= 2, id, 'ramp count');
+  const rampPt = (r, u, v) => new THREE.Vector3(r.x + r.fx * u + r.lx * v, 0, r.z + r.fz * u + r.lz * v);
+  for (const r of tr.ramps || []) {
+    for (const [u, v] of [[0, -r.hw], [0, r.hw], [r.len, -r.hw], [r.len, r.hw]]) {
+      const p = tr.project(rampPt(r, u, v));
+      ok(Math.abs(p.lateral) < p.halfWidth - 0.2, id, `ramp corner off road (lat ${p.lateral.toFixed(2)})`);
+    }
+    const free = Math.max(...[-1, 1].map((sd) => { const p = tr.project(rampPt(r, r.len / 2, sd * r.hw)); return p.halfWidth - Math.abs(p.lateral); }));
+    ok(free > 3, id, 'ramp leaves no lane to drive around it: ' + free.toFixed(2));
+    ok(Math.atan(r.h / r.len) < (22 * Math.PI) / 180, id, 'ramp too steep');
+    const pr = tr.project(new THREE.Vector3(r.x, 0, r.z));
+    const t0 = pr.t;
+    for (let d = -20; d <= 50; d += 2) {
+      const a = tr.sample(t0 + d / L), b = tr.sample(t0 + (d + 2) / L);
+      let dh = Math.atan2(b.tangent.x, b.tangent.z) - Math.atan2(r.fx, r.fz);
+      while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
+      ok(Math.abs(dh) < 0.32, id, `road bends ${dh.toFixed(2)} rad ${d} units from a ramp`);
+      ok(Math.abs(a.pos.y - pr.y) < 2.5, id, `road height changes too much ${d} units from a ramp`);
+    }
+    for (const g of tr.startGrid) ok(g.pos.distanceTo(new THREE.Vector3(r.x, g.pos.y, r.z)) > r.len + 6, id, 'ramp on the start grid');
+    for (const sp of tr.pickupSpots) ok(!tr.rampContact(sp.x, sp.z, 2.5), id, 'pickup on a ramp');
+    for (const o of tr.obstacles) {
+      const po = tr.project(new THREE.Vector3(o.x, 0, o.z));
+      const dd = wrapT(po.t - t0) * L * Math.sign(((po.t - t0 + 1.5) % 1) - 0.5);
+      ok(!(dd > -20 && dd < 50), id, 'static obstacle in a ramp run-up / landing');
+    }
+    // the speed strip in its lane, 10-20 units before the low edge
+    ok(tr.boostPads.some((b) => {
+      const u = (b.x - r.x) * r.fx + (b.z - r.z) * r.fz, v = (b.x - r.x) * r.lx + (b.z - r.z) * r.lz;
+      return u < -10 && u > -20 && Math.abs(v) < 0.5;
+    }), id, 'no speed strip in front of a ramp');
+    // contact helper
+    const c = tr.rampContact(rampPt(r, r.len / 2, 0).x, rampPt(r, r.len / 2, 0).z, 0);
+    ok(c && c.inside && Math.abs(c.h - r.h / 2) < 1e-6, id, 'rampContact mid ramp');
+    ok(!tr.rampContact(rampPt(r, -1, 0).x, rampPt(r, -1, 0).z, 0.5), id, 'rampContact in front of a ramp');
+    ok(tr.rampContact(rampPt(r, -0.3, 0).x, rampPt(r, -0.3, 0).z, 0.5)?.inside === false, id, 'rampContact pad');
+  }
+  if (tr.ramps.length === 2) ok(Math.hypot(tr.ramps[0].x - tr.ramps[1].x, tr.ramps[0].z - tr.ramps[1].z) > 40, id, 'ramps too close');
+
+  // --- kickable props: light, on the road, away from the start, ramps and pads, each a movable group
+  ok(Array.isArray(tr.kickables) && tr.kickables.length >= 2 && tr.kickables.length <= 8, id, 'kickable count ' + (tr.kickables || []).length);
+  for (const k of tr.kickables || []) {
+    const p = tr.project(new THREE.Vector3(k.x, 0, k.z));
+    ok(Math.abs(p.lateral) + k.radius < p.halfWidth - 0.5, id, `kickable ${k.kind} off road`);
+    ok(Math.abs(k.y - p.y) < 0.05, id, `kickable ${k.kind} y`);
+    ok(p.t * L > 30 && (1 - p.t) * L > 40, id, `kickable ${k.kind} too close to the start`);
+    ok(k.mass > 0 && k.mass < 0.5 && k.rest > 0 && k.height >= k.rest && k.bounce >= 0 && k.bounce < 1, id, `kickable ${k.kind} params`);
+    ok(!tr.rampContact(k.x, k.z, k.radius + 2), id, `kickable ${k.kind} on a ramp`);
+    for (const b of tr.boostPads) ok(Math.hypot(b.x - k.x, b.z - k.z) > b.radius + k.radius + 1, id, `kickable ${k.kind} on a boost pad`);
+    for (const o of tr.obstacles) ok(Math.hypot(o.x - k.x, o.z - k.z) > o.radius + k.radius + 2, id, `kickable ${k.kind} touches an obstacle`);
+    ok(k.mesh && k.mesh.isGroup && k.mesh.parent === tr.group && k.mesh.children.length > 0, id, `kickable ${k.kind} mesh`);
+    ok(Math.abs(k.mesh.position.y - (k.y + k.rest)) < 1e-6 && Math.hypot(k.mesh.position.x - k.x, k.mesh.position.z - k.z) < 1e-6, id, `kickable ${k.kind} pivot`);
+    // geometry is centred on the pivot (within its size)
+    const bb = new THREE.Box3();
+    for (const m of k.mesh.children) { m.geometry.computeBoundingBox(); bb.union(m.geometry.boundingBox); }
+    ok(bb.min.y > -k.rest - 0.6 && bb.max.y < k.height - k.rest + 0.6 && Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z) < k.radius * 2 + 0.6, id, `kickable ${k.kind} geometry not centred`);
+  }
+
   // --- scenery footprints: everything decorative must be outside the drivable band (and outside the barrier)
   const obstacleSet = tr.obstacles;
   let worst = Infinity, worstName = '';
@@ -194,7 +251,7 @@ for (const meta of TRACKS.concat(KART_TRACKS)) {
   }
   // --- mesh level check: any mesh vertex below 4.5 units above the road and inside the band? (catches unregistered props)
   let intruders = 0;
-  const allowed = new Set(['road', 'startline', 'boostpad', 'ground', 'rug', 'sky', 'wet-sand']);
+  const allowed = new Set(['road', 'startline', 'boostpad', 'ground', 'rug', 'sky', 'wet-sand', 'ramp', 'kickable']);
   const obstacleNear = (x, z) => tr.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.radius + 1.2);
   tr.group.updateMatrixWorld(true);
   const m4 = new THREE.Matrix4();
@@ -230,7 +287,7 @@ for (const meta of TRACKS.concat(KART_TRACKS)) {
 
   const d = tr.debug;
   console.log(`${failures ? '✗' : '✓'} ${id.padEnd(8)} "${tr.name}"  len ${L.toFixed(0)}  hw ${minHW.toFixed(1)}-${maxHW.toFixed(1)}  y ${minY.toFixed(2)}..${maxY.toFixed(2)}  slope ${slopeDeg.toFixed(1)}°  minR ${minR.toFixed(1)}  minGap ${minSep.toFixed(1)}  samples ${tr.samples}`);
-  console.log(`    meshes(draw calls) ${d.meshCount}  lights ${d.lightCount}  tris ${d.triangles}  footprints ${d.footprints.length} (tightest '${worstName}' ${worst.toFixed(2)})  pickups ${tr.pickupSpots.length}  boosts ${tr.boostPads.length}  obstacles ${tr.obstacles.length}`);
+  console.log(`    meshes(draw calls) ${d.meshCount}  lights ${d.lightCount}  tris ${d.triangles}  footprints ${d.footprints.length} (tightest '${worstName}' ${worst.toFixed(2)})  pickups ${tr.pickupSpots.length}  boosts ${tr.boostPads.length}  obstacles ${tr.obstacles.length}  ramps ${tr.ramps.length}  kickables ${tr.kickables.length}`);
   console.log(`    project: hinted ${hintedUs.toFixed(2)}µs  global ${globalUs.toFixed(2)}µs  roundtrip Δt ${maxDt.toExponential(1)}u lat ${maxLat.toExponential(1)}  build ${buildMs.toFixed(0)}ms`);
   tr.dispose();
   tr.dispose();

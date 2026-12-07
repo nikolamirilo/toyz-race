@@ -12,6 +12,12 @@ const WALL_RESTITUTION = 0.3;
 const OBSTACLE_RESTITUTION = 0.4;
 const TAKEOFF_KEEP = 0.8;
 const TWO_PI = Math.PI * 2;
+// jump ramps (track.rampContact): a car can step onto a ramp where it is at most RAMP_STEP below the surface,
+// elsewhere the sides and the back are solid. Leaving the lip launches it at RAMP_LIFT x the slope's climb + RAMP_POP.
+const RAMP_STEP = 0.45;
+const RAMP_LIFT = 1.05;
+const RAMP_POP = 2.0;
+const _rc = {};
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export function wrapAngle(a) {
@@ -34,17 +40,6 @@ export function maxYawRate(def, v, top = def.topSpeed) {
 export function maxLateralAccel(def) { return 60 * def.gripFactor; }
 /** braking deceleration (units/s^2) */
 export function brakeDecel(def) { return 36 + 8 * def.gripFactor; }
-/**
- * Karts (def.powerUndersteer): share of the steering authority that is left at forward speed v with the given
- * throttle. Flat out the front washes wide; easing off the gas brings the nose back in.
- */
-export function powerSteerFactor(def, v, throttle) {
-  const k = def.powerUndersteer;
-  if (!k || !(throttle > 0) || !(v > 0)) return 1;
-  let x = (v / def.topSpeed - 0.35) / 0.45;
-  x = x < 0 ? 0 : x > 1 ? 1 : x;
-  return 1 - k * throttle * x;
-}
 
 export class Car {
   constructor(carId, opts = {}) {
@@ -75,6 +70,7 @@ export class Car {
     this.carHit = 0;             // strongest car-vs-car impact since the last update()
     this.landed = 0;             // landing impact strength this frame (0 if none)
     this.boostPadHit = false;    // true on the frame a boost pad was triggered
+    this.rampJump = 0;           // launch speed along the ramp on the frame the car left a ramp lip (0 if none)
     this.slip = 0;               // lateral slide speed (units/s, signed, + = sliding to the car's left)
     this.yawRate = 0;
     this.steerAngle = 0;         // smoothed steering -1..1 (what the front wheels show)
@@ -89,6 +85,8 @@ export class Car {
     this._wheelSpin = 0; this._rearSpin = 0;
     this._spinVis = 0; this._spinDir = 1;
     this._padIndex = -1;
+    this._rampIndex = -1;        // ramp the car is riding (-1: none)
+    this._rampU = 0;             // how far up that ramp (0 = low edge, len = lip)
     this._hasTrack = false;
     this._groundY = 0;
     const ud = this.mesh.userData;
@@ -111,12 +109,15 @@ export class Car {
     this.boostTime = 0; this.spinTime = 0; this._spinVis = 0;
     this.wallHit = 0; this.drifting = false; this.carHit = 0; this.landed = 0;
     this._pitch = 0; this._bodyRoll = 0; this._bodyPitch = 0; this._squash = 0; this._squashVel = 0;
-    this._padIndex = -1;
+    this._padIndex = -1; this._rampIndex = -1; this.rampJump = 0;
     if (track) {
       const p = track.project(this.pos); // global search
       this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
       this.pos.y = p.y;
       this._hasTrack = true;
+      // dropped onto a ramp (reset to track): stand on it
+      const rc = track.rampContact ? track.rampContact(this.pos.x, this.pos.z, 0, _rc) : null;
+      if (rc && rc.inside) { this.pos.y += rc.h; this._rampIndex = rc.index; this._rampU = rc.u; }
     }
     this._groundY = this.pos.y;
     this._syncMesh();
@@ -134,7 +135,7 @@ export class Car {
   }
 
   update(dt, track) {
-    this.wallHit = 0; this.landed = 0; this.boostPadHit = false;
+    this.wallHit = 0; this.landed = 0; this.boostPadHit = false; this.rampJump = 0;
     if (this.frozen || !(dt > 0)) {
       this.drifting = false; this.carHit = 0;
       this._syncMesh();
@@ -182,7 +183,6 @@ export class Car {
     const sRate = (Math.abs(steerIn) > Math.abs(this.steerAngle) || steerIn * this.steerAngle < 0) ? 9 : 12;
     this.steerAngle += clamp(steerIn - this.steerAngle, -sRate * dt, sRate * dt);
     let yawTarget = this.steerAngle * maxYawRate(def, vf, def.topSpeed) * (vf >= 0 ? 1 : -1);
-    if (grounded) yawTarget *= powerSteerFactor(def, vf, throttle);
     if (handbrake && grounded) yawTarget *= 1.3;
     if (!grounded) yawTarget *= 0.3;
     else if (this.drifting && yawTarget * this.sideSpeed < 0) {
@@ -289,7 +289,7 @@ export class Car {
         const vn = this.vel.x * nx + this.vel.z * nz;
         if (vn > 0) {
           // remove outward velocity with a small bounce, keep most of the tangential speed
-          const keep = 1 - (0.1 + (def.wallScrub || 0)) * Math.min(1, vn / 8);
+          const keep = 1 - 0.1 * Math.min(1, vn / 8);
           let tx = this.vel.x - nx * vn, tz = this.vel.z - nz * vn;
           tx *= keep; tz *= keep;
           const bounce = vn * WALL_RESTITUTION + Math.min(vn, 1.0);
@@ -307,6 +307,9 @@ export class Car {
           }
         }
       }
+
+      // ---- jump ramps ----------------------------------------------------------------------------------
+      if (track.rampContact) groundY = this._groundY = this._ramps(track, groundY, dt);
 
       // ---- circular obstacles -------------------------------------------------------------------------
       const obs = track.obstacles;
@@ -398,6 +401,53 @@ export class Car {
     this._syncMesh();
   }
 
+  /**
+   * Ramp contact for this frame (after the XZ move, before the vertical step). Returns the ground height under
+   * the car: the ramp surface while riding one. Pushes the car out of a ramp's solid side / back, and launches it
+   * when it rolls off the lip.
+   */
+  _ramps(track, groundY, dt) {
+    const pad = this.radius * 0.6;
+    const rc = track.rampContact(this.pos.x, this.pos.z, pad, _rc);
+    let riding = -1;
+    if (rc) {
+      const above = this.pos.y - groundY;   // height above the road
+      if (rc.inside && (this._rampIndex === rc.index || above >= rc.h - RAMP_STEP)) {
+        riding = rc.index;
+        this._rampU = rc.u;
+        groundY += rc.h;
+      } else if (above < rc.h - RAMP_STEP) {
+        // solid: out through the nearest of the side / back faces (the low front edge is never in the way)
+        const r = rc.ramp;
+        const dl = r.hw + pad - rc.v, dr = rc.v + r.hw + pad, db = r.len + pad - rc.u;
+        let nx, nz, over;
+        if (db < dl && db < dr) { nx = r.fx; nz = r.fz; over = db; }
+        else if (dl < dr) { nx = r.lx; nz = r.lz; over = dl; }
+        else { nx = -r.lx; nz = -r.lz; over = dr; }
+        this.pos.x += nx * over; this.pos.z += nz * over;
+        const vn = this.vel.x * nx + this.vel.z * nz;
+        if (vn < 0) {
+          const j = -vn * (1 + WALL_RESTITUTION);
+          this.vel.x += nx * j; this.vel.z += nz * j;
+          if (-vn > 1.2 && -vn > this.wallHit) this.wallHit = -vn;
+        }
+      }
+    }
+    if (riding < 0 && this._rampIndex >= 0 && this.onGround) {
+      // just rolled off the lip: fly
+      const r = track.ramps[this._rampIndex];
+      const along = r ? this.vel.x * r.fx + this.vel.z * r.fz : 0;
+      if (r && this._rampU > r.len - 2.5 && along > 4) {
+        this.onGround = false;
+        this.airTime = 0;
+        this._vy = along * (r.h / r.len) * RAMP_LIFT + RAMP_POP;
+        this.rampJump = along;
+      }
+    }
+    this._rampIndex = riding;
+    return groundY;
+  }
+
   // ---- multiplayer puppet ---------------------------------------------------------------------------------
   /**
    * Externally driven car (`car.puppet = true`): the race writes pos / heading / vel / yawRate / onGround /
@@ -427,8 +477,11 @@ export class Car {
       const p = track.project(this.pos, this._hasTrack ? this.trackT : undefined);
       this._hasTrack = true;
       this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
-      this._groundY = p.y;
-      if (this.onGround || this.pos.y < p.y) this.pos.y = p.y;   // stay glued to the local road surface
+      let gy = p.y;
+      const rc = track.rampContact ? track.rampContact(this.pos.x, this.pos.z, 0, _rc) : null;
+      if (rc && rc.inside && this.pos.y > p.y + rc.h - 0.9) gy += rc.h;   // on a ramp
+      this._groundY = gy;
+      if (this.onGround || this.pos.y < gy) this.pos.y = gy;     // stay glued to the local road surface
     }
     const y = this.pos.y;
     const vy = this._pupY === undefined ? 0 : clamp((y - this._pupY) / dt, -25, 25);

@@ -1,5 +1,5 @@
 // Menu state + actions, without any rendering (the React screens in Menu.jsx read it and call into it).
-// Flow: title -> main -> car select (skipped for karting) -> track select (skipped for championship) -> onStart(config)
+// Flow: title -> main -> car select -> track select (skipped for championship) -> onStart(config)
 // plus options and controls, and the multiplayer screens (CONTRACT-NET.md section 3):
 // main -> mp (name / host / join) -> car select -> "Connecting…" -> lobby (shown by the integrator).
 
@@ -13,7 +13,7 @@ export const DIFFICULTIES = [
   { value: 1, label: 'Normal' },
   { value: 2, label: 'Hard' },
 ];
-export const MODE_LABEL = { race: 'Single Race', karting: 'Karting', championship: 'Championship', timetrial: 'Time Trial' };
+export const MODE_LABEL = { race: 'Single Race', championship: 'Championship', timetrial: 'Time Trial' };
 export const MAX_SEATS = 8;
 export const MAX_LINKS = 3;
 const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp' };
@@ -45,7 +45,7 @@ export const range = (a, b) => {
   return o;
 };
 
-export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers, store, bump }) {
+export function createMenuModel({ tracks, cars, items, handlers, store, bump }) {
   const { settings, sel, records } = store;
   const h = handlers || {};
   const sound = (n) => { if (h.onUiSound) h.onUiSound(n); };
@@ -54,7 +54,6 @@ export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers
   if (!MODE_LABEL[sel.mode]) sel.mode = 'race';
   if (!cars.some((c) => c.id === sel.carId)) sel.carId = cars.length ? cars[0].id : null;
   if (!tracks.some((t) => t.id === sel.trackId)) sel.trackId = tracks.length ? tracks[0].id : null;
-  if (!kartTracks.some((t) => t.id === sel.kartTrackId)) sel.kartTrackId = kartTracks.length ? kartTracks[0].id : null;
   if (!(sel.laps >= 2 && sel.laps <= 8)) sel.laps = null;
   if (!(sel.opponents >= 1 && sel.opponents <= 7)) sel.opponents = 7;
   if (![0, 1, 2].includes(sel.difficulty)) sel.difficulty = 1;
@@ -89,10 +88,8 @@ export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers
 
   // ---- selection helpers
   m.carIndex = () => Math.max(0, cars.findIndex((c) => c.id === sel.carId));
-  // karting has its own circuits (and remembers its own pick)
-  const trackKey = () => (sel.mode === 'karting' && kartTracks.length ? 'kartTrackId' : 'trackId');
-  m.trackList = () => (trackKey() === 'kartTrackId' ? kartTracks : tracks);
-  m.trackIndex = () => Math.max(0, m.trackList().findIndex((t) => t.id === sel[trackKey()]));
+  m.trackList = () => tracks;
+  m.trackIndex = () => Math.max(0, tracks.findIndex((t) => t.id === sel.trackId));
   m.curTrack = () => m.trackList()[m.trackIndex()];
   m.curLaps = () => sel.laps || Math.min(8, Math.max(2, (m.curTrack() && m.curTrack().defaultLaps) || 3));
 
@@ -108,7 +105,7 @@ export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers
 
   m.emitPreview = () => {
     const lobbyTrack = m.current === 'lobby' && mp.lobby.settings.trackId;
-    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || (m.current === 'track' ? sel[trackKey()] : sel.trackId) });
+    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || sel.trackId });
   };
   m.emitSettings = () => {
     store.saveSettings();
@@ -162,8 +159,7 @@ export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers
     mp.purpose = null;
     sel.mode = mode;
     store.saveSel();
-    // karting: one go-kart for everyone, so there is no car to choose
-    m.go(mode === 'karting' ? 'track' : 'car', { index: 0 });
+    m.go('car', { index: 0 });
   };
   m.openMp = () => {
     mp.msg = '';
@@ -184,11 +180,11 @@ export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers
     bump();
   };
   m.setTrack = (i) => {
-    const list = m.trackList(), n = list.length;
+    const n = tracks.length;
     if (!n) return;
     i = ((i % n) + n) % n;
-    if (list[i].id === sel[trackKey()]) return;
-    sel[trackKey()] = list[i].id;
+    if (tracks[i].id === sel.trackId) return;
+    sel.trackId = tracks[i].id;
     store.saveSel();
     sound('ui-move');
     m.emitPreview();
@@ -230,7 +226,7 @@ export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers
 
   m.startRace = () => {
     store.saveSel();
-    if (h.onStart) h.onStart(m.buildConfig(sel.mode === 'timetrial' || sel.mode === 'karting' ? sel.mode : 'race'));
+    if (h.onStart) h.onStart(m.buildConfig(sel.mode === 'timetrial' ? 'timetrial' : 'race'));
   };
 
   // ---- multiplayer: name / host / join
@@ -420,7 +416,7 @@ export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers
         m.go('mp', { index: join ? MP_JOIN_I : MP_HOST_I });
       } else m.go('main');
     },
-    track: () => m.go(sel.mode === 'karting' ? 'main' : 'car'),
+    track: () => m.go('car'),
     options: () => m.go(m.returnTo),
     controls: () => m.go(m.returnTo),
     mp: () => { mp.msg = ''; m.go('main'); },
@@ -516,7 +512,7 @@ export function createMenuModel({ tracks, kartTracks = [], cars, items, handlers
     m.visible = false;
     bump();
   };
-  m.getSelection = () => ({ mode: sel.mode, carId: sel.carId, trackId: sel[trackKey()], laps: m.curLaps(), opponents: sel.opponents, difficulty: sel.difficulty });
+  m.getSelection = () => ({ mode: sel.mode, carId: sel.carId, trackId: sel.trackId, laps: m.curLaps(), opponents: sel.opponents, difficulty: sel.difficulty });
   m.isTouch = isTouch;
 
   return m;

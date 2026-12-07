@@ -635,5 +635,60 @@ section('time trial');
   ok(scene.children.length === 0, 'dispose → empty scene');
 }
 
+// ------------------------------------------------------------------ 5. kickable props (real tracks + real cars)
+section('kickable props');
+{
+  const cars = await import('../cars/index.js');
+  const tracks = await import('../tracks/index.js');
+  const rdeps = { Car: cars.Car, AIDriver: cars.AIDriver, CARS: cars.CARS, resolveCarCollisions: cars.resolveCarCollisions };
+  for (const id of ['garden', 'snow']) {
+    const scene = new THREE.Scene();
+    const track = tracks.buildTrack(id);
+    scene.add(track.group);
+    const race = new RaceCore({ scene, track, playerCarId: 'mudmuffin', laps: 3, opponents: 0, mode: 'race' }, rdeps);
+    const kk = race.kickables;
+    ok(kk.items.length === track.kickables.length && kk.items.length >= 2, `${id}: ${kk.items.length} props`);
+    ok(!track.obstacles.some((o) => track.kickables.some((k) => Math.hypot(k.x - o.x, k.z - o.z) < 0.01)), `${id}: props are not static obstacles`);
+    const kicks = []; race.on('kick', (car, kind, s) => kicks.push([car, kind, s]));
+    runCountdown(race);
+    // aim the player straight at the first prop from 25 units back, full throttle
+    const it = kk.items[0], k = it.k;
+    const kp = track.project(new THREE.Vector3(k.x, 0, k.z));
+    const s0 = track.sample(kp.t - 25 / track.length);
+    const start = s0.pos.clone().addScaledVector(s0.right, kp.lateral);
+    const car = race.player;
+    car.placeAt(start, Math.atan2(k.x - start.x, k.z - start.z), track);
+    let hitAt = -1, maxH = 0, maxD = 0, okF = true, speedAtHit = 0;
+    for (let i = 0; i < 60 * 3; i++) {
+      const before = Math.hypot(car.vel.x, car.vel.z);
+      race.update(DT, { throttle: 1, steer: 0, handbrake: false, fire: false });
+      if (hitAt < 0 && kicks.length) { hitAt = i; speedAtHit = before; }
+      maxH = Math.max(maxH, it.pos.y - (k.y + k.rest));
+      maxD = Math.max(maxD, Math.hypot(it.pos.x - k.x, it.pos.z - k.z));
+      if (okF && i % 5 === 0) okF = checkFinite(race, 'kick') && [it.pos.x, it.pos.y, it.pos.z, it.vel.x, it.vel.y, it.vel.z].every(fin);
+    }
+    ok(hitAt >= 0 && kicks[0][0] === car && kicks[0][1] === k.kind, `${id}: 'kick' event (${k.kind})`);
+    ok(maxH > 0.5 && maxD > 8, `${id}: prop flies (up ${maxH.toFixed(2)}, away ${maxD.toFixed(1)})`);
+    const after = Math.hypot(car.vel.x, car.vel.z);
+    ok(after > speedAtHit * 0.6, `${id}: car barely slowed (${speedAtHit.toFixed(1)} -> ${after.toFixed(1)})`);
+    ok(okF, `${id}: no NaN`);
+    // the prop stays on (or above) the road, inside the barriers
+    const pr = track.project(it.pos);
+    ok(it.pos.y > pr.y - 0.05 && Math.abs(pr.lateral) <= pr.halfWidth + 1.5, `${id}: prop still on the road`);
+    // park the car far away: the prop comes to rest and returns home
+    car.placeAt(track.sample(kp.t + 0.5).pos, 0, track);
+    let home = false;
+    for (let i = 0; i < 60 * 25 && !home; i++) {
+      race.update(DT, { throttle: 0, steer: 0, handbrake: true, fire: false });
+      home = it.phase === 0 && !it.awake && Math.hypot(it.pos.x - k.x, it.pos.z - k.z) < 0.01 && it.mesh.scale.x === 1;
+    }
+    ok(home, `${id}: prop goes back home`);
+    console.log(`  ${id}: ${kk.items.length} props; hit the ${k.kind} -> up ${maxH.toFixed(2)}, ${maxD.toFixed(1)} away, car ${speedAtHit.toFixed(1)} u/s at the hit, ${after.toFixed(1)} at the end of the run; back home ${home}`);
+    race.dispose();
+    ok(kk.items.every((x) => x.mesh.position.distanceTo(new THREE.Vector3(x.k.x, x.k.y + x.k.rest, x.k.z)) < 1e-6), `${id}: dispose puts props home`);
+    track.dispose();
+  }
+}
+
 console.log(`\n${failures ? 'FAILED' : 'ALL PASSED'} — ${checks - failures}/${checks} checks`);
 process.exit(failures ? 1 : 0);

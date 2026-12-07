@@ -29,8 +29,14 @@ export const beach = {
   chevron: { bg: '#fbf6ea', fg: '#e5532f' },
   gantry: { beam: 0x2a8fbd, post: 0x8a6a48, bannerBg: '#e5532f', bannerFg: '#fff6d8', accent: '#ffd21f' },
   boostAt: [{ t: 0.03 }, { t: 0.38 }, { t: 0.75 }],
-  pickupAt: [0.08, 0.2, 0.34, 0.51, 0.6, 0.93],
-  obstaclesAt: [{ t: 0.145, lat: -2.5, r: 1.0, kind: 'shell' }, { t: 0.565, lat: 2.5, r: 1.0, kind: 'pebble' }, { t: 0.8, lat: -2.5, r: 1.0, kind: 'shell' }],
+  pickupAt: [0.08, 0.2, 0.34, 0.51, 0.6, 0.905],
+  // pebble: static. shells and the beach ball are light: knock them about
+  obstaclesAt: [
+    { t: 0.145, lat: -2.5, r: 1.0, kind: 'shell' }, { t: 0.565, lat: 2.5, r: 1.0, kind: 'pebble' }, { t: 0.8, lat: -2.5, r: 1.0, kind: 'shell' },
+    { t: 0.45, lat: 2, r: 1.0, kind: 'ball' },
+  ],
+  rampAt: [{ t: 1 - 42 / 702, lat: -2, padGap: 14 }],
+  ramp: { top: [0xff5e8a, 0xffd23a], side: 0x1f7f8c },
   decorate,
 };
 
@@ -113,10 +119,11 @@ function decorate(ctx) {
   ctx.add(halo);
 
   // ---- obstacles ----
-  for (const o of ctx.obstacles) {
+  for (const o of ctx.obstacles) ctx.drawObstacle(o, (b) => {
     if (o.kind === 'shell') shell(ctx, o.x, o.y, o.z, o.radius * 0.95, 0xffc9b0);
+    else if (o.kind === 'ball') b.add('gloss', new THREE.SphereGeometry(o.radius, 16, 12), gores([0xff4b3a, 0xffffff, 0xffd21f, 0xffffff, 0x2b7de9, 0xffffff]), o.x, o.y + o.radius, o.z, 0.5, 0.2);
     else rock(ctx, o.x, o.z, o.radius * 1.25, 0x8f8a84, o.y);
-  }
+  });
 
   // ---- sea (north), wet sand and foam ----
   const SEA = 168;

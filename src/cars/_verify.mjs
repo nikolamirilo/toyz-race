@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { CARS, createCarMesh, Car, AIDriver, resolveCarCollisions, maxYawRate } from './index.js';
 import { createMockTrack } from './_mockTrack.mjs';
+import { TRACKS, buildTrack } from '../tracks/index.js';
 
 const DT = 1 / 60;
 let failures = 0;
@@ -312,6 +313,53 @@ console.log('\n(f) misc: walls, jump, spin, boost pad, large dt, collisions');
   const r = runSolo(CARS[5], 0.8, 60, t2);
   ok(r.laps > 1.5 && r.maxLat <= 7, `reversed-right track laps ${fmt(r.laps, 2)}`);
   console.log(`  track with mirrored 'right' vector: ${fmt(r.laps, 2)} laps in 60 s, wallHits ${r.wallHits}`);
+}
+
+// ------------------------------------------------------------------------------------------ (g) jump ramps
+console.log('\n(g) jump ramps on the real tracks: ride up, fly, land; the sides are solid');
+{
+  const tracks = quick ? ['garden', 'beach'] : TRACKS.map((t) => t.id);
+  for (const id of tracks) {
+    const tr = buildTrack(id);
+    const L = tr.length;
+    // drive along a lane from `back` units before the ramp's front edge, full throttle
+    const drive = (r, back, carId) => {
+      const car = new Car(carId);
+      const rp = tr.project(new THREE.Vector3(r.x, 0, r.z));
+      const lat = rp.lateral, s = tr.sample(rp.t - back / L);
+      car.placeAt(new THREE.Vector3(s.pos.x + s.right.x * lat, 0, s.pos.z + s.right.z * lat), Math.atan2(s.tangent.x, s.tangent.z), tr);
+      let launch = 0, from = null, to = null, peak = 0, boosted = false, sideHit = 0;
+      for (let i = 0; i < 5 / DT && !to; i++) {
+        const sp = tr.sample(car.trackT + 12 / L);
+        let e = Math.atan2(sp.pos.x + sp.right.x * lat - car.pos.x, sp.pos.z + sp.right.z * lat - car.pos.z) - car.heading;
+        e = Math.atan2(Math.sin(e), Math.cos(e));
+        car.controls.throttle = 1; car.controls.steer = Math.max(-1, Math.min(1, e * 3));
+        car.update(DT, tr); checkCar(car, `${id} ramp`);
+        if (car.boostPadHit) boosted = true;
+        if (!from && car.wallHit > 1) sideHit = Math.max(sideHit, car.wallHit);
+        if (car.rampJump > 0) { launch = car.rampJump; from = car.pos.clone(); }
+        if (from) { peak = Math.max(peak, car.pos.y - tr.project(car.pos, car.trackT).y); if (car.onGround) to = car.pos.clone(); }
+      }
+      const flight = from && to ? Math.hypot(to.x - from.x, to.z - from.z) : 0;
+      return { car, launch, flight, peak, boosted, sideHit };
+    };
+    tr.ramps.forEach((r, i) => {
+      const slow = drive(r, 10, 'mudmuffin'), fast = drive(r, 60, 'mudmuffin'); // 10: past the speed strip
+      ok(!slow.boosted && slow.launch > 0 && slow.flight > 8 && slow.sideHit === 0, `${id} ramp ${i}: short run-up jumps (${fmt(slow.flight)}u)`);
+      ok(fast.boosted && fast.launch > 0 && fast.flight > slow.flight + 5 && fast.peak > 1.5 && fast.peak < 8,
+        `${id} ramp ${i}: speed strip -> longer jump (${fmt(fast.flight)}u, peak ${fmt(fast.peak, 2)})`);
+      ok(Math.abs(fast.car.lateral) <= tr.sample(fast.car.trackT).halfWidth + 0.01, `${id} ramp ${i}: lands on the road`);
+      // ram the side of the wedge: pushed back out, never climbs on top through a wall
+      const car = new Car('mudmuffin'), u = r.len * 0.75;
+      car.placeAt(new THREE.Vector3(r.x + r.fx * u + r.lx * (r.hw + 4), 0, r.z + r.fz * u + r.lz * (r.hw + 4)), Math.atan2(-r.lx, -r.lz), tr);
+      let hit = 0, top = 0;
+      for (let k = 0; k < 90; k++) { car.controls.throttle = 1; car.controls.steer = 0; car.update(DT, tr); hit = Math.max(hit, car.wallHit); top = Math.max(top, car.pos.y - tr.project(car.pos, car.trackT).y); }
+      const c = tr.rampContact(car.pos.x, car.pos.z, 0);
+      ok(hit > 1 && top < r.h * 0.6 && !(c && c.inside), `${id} ramp ${i}: solid side (hit ${fmt(hit)}, max height ${fmt(top, 2)})`);
+      console.log(`  ${id.padEnd(8)} ramp ${i}: run-up 10 -> ${fmt(slow.flight)}u @ ${fmt(slow.launch)}  |  with speed strip -> ${fmt(fast.flight)}u @ ${fmt(fast.launch)}, peak ${fmt(fast.peak, 2)}  |  side hit ${fmt(hit)}`);
+    });
+    tr.dispose();
+  }
 }
 function freeCarAt(def) { const c = new Car(def.id); c.placeAt(new THREE.Vector3(0, 0, 0), 0, null); return c; }
 function clampSteer(car, trk) { // tiny centring controller for the straight
