@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { TRACKS, KART_TRACKS, buildTrack } from './tracks/index.js';
-import { CARS, KART, createCarMesh } from './cars/index.js';
+import { TRACKS, buildTrack } from './tracks/index.js';
+import { CARS, createCarMesh } from './cars/index.js';
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
@@ -15,7 +15,6 @@ import { initPWA } from './pwa/register.js';
 
 const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 const MAX_STEP = 1 / 60;
-const isKarting = (mode) => mode === 'karting';
 
 const stage = initStage();
 initPWA(); // offline cache + background updates; the notices are part of the UI (src/pwa/PwaLayer.jsx)
@@ -101,7 +100,7 @@ function loadTrack(id) {
   scene.fog = track.fog || null;
   // The visible barrier sits outside ±halfWidth (kerb strip in between) while cars clamp their
   // centre at halfWidth - radius, so widen the physics band until bodywork just touches the wall.
-  const pad = Math.min(1.3, track.wallOffset - 0.2); // (kart circuits have a slimmer kerb)
+  const pad = Math.min(1.3, track.wallOffset - 0.2);
   const sample0 = track.sample, project0 = track.project;
   track.sample = (t, out) => { const r = sample0(t, out); r.halfWidth += pad; return r; };
   track.project = (p, hint, out) => { const r = project0(p, hint, out); r.halfWidth += pad; return r; };
@@ -181,15 +180,12 @@ function startRace(config) {
   endRace();
   camera.clearViewOffset();
   game.config = config;
-  const karting = isKarting(config.mode);
   const track = loadTrack(config.trackId);
   const timetrial = config.mode === 'timetrial';
   const race = new Race({
     scene,
     track,
-    playerCarId: karting ? KART.id : config.carId,
-    oneMake: karting ? KART.id : undefined, // everybody in the same go-kart
-    items: !karting,
+    playerCarId: config.carId,
     playerName: config.playerName || 'You',
     laps: config.laps || track.defaultLaps || 3,
     opponents: timetrial ? 0 : Math.max(0, Math.min(7, config.opponents ?? 7)),
@@ -208,7 +204,6 @@ function startRace(config) {
   ui.hideMenu();
   ui.hideResults();
   ui.hidePause();
-  ui.setManualGas(karting); // karting is about working the gas: no auto accelerate on touch
   ui.showHUD();
   gameCam.snap();
   audio.stopMusic();
@@ -237,7 +232,6 @@ function wireRace(race) {
   race.on('go', () => {
     ui.showCountdown('GO!');
     audio.play('go');
-    if (isKarting(game.config.mode)) setTimeout(() => { if (game.race === race && game.state === 'racing') ui.flashMessage('EASE OFF THE GAS TO TURN IN', 2600); }, 1100);
   });
   race.on('lap', (car, lapNumber, lapTime, isBest) => {
     if (car !== race.player) return;
@@ -271,6 +265,19 @@ function wireRace(race) {
     if (car === race.player) gameCam.addShake(0.8);
   });
   race.on('boost', (car) => { if (car === race.player) audio.play('boost'); });
+  // light props knocked flying, ramp jumps, hard landings
+  race.on('kick', (car, kind, strength) => {
+    const v = distVolume(car) * Math.min(1, 0.35 + (strength || 0) / 30);
+    if (v > 0.05) audio.play('kick', { volume: v });
+    if (car === race.player) gameCam.addShake(Math.min(0.25, (strength || 0) / 120));
+  });
+  race.on('jump', (car) => { const v = distVolume(car); if (v > 0.05) audio.play('jump', { volume: v }); });
+  race.on('touchdown', (car, impact) => {
+    if (car !== race.player) return;
+    const s = Math.min(1, (impact || 0) / 22);
+    audio.play('bump', { volume: 0.3 + s * 0.6 });
+    gameCam.addShake(s * 0.5);
+  });
   race.on('crash', (car, strength) => {
     if (car !== race.player) return;
     const s = Math.min(1, (strength || 0) / 20);
@@ -506,7 +513,6 @@ function resume() {
 // ---------------------------------------------------------------- UI
 const ui = createUI(document.getElementById('ui-root'), {
   tracks: TRACKS,
-  kartTracks: KART_TRACKS,
   cars: CARS,
   items: ITEMS,
   handlers: {
@@ -727,4 +733,4 @@ audio.startMusic('menu');
 requestAnimationFrame(frame);
 
 // Debug handle for automated testing.
-window.__game = { game, net, mp, gfx, mpEnter, mpStart, ui, audio, renderer, scene, camera, startRace, toMenu, TRACKS, KART_TRACKS, CARS, KART, ITEMS };
+window.__game = { game, net, mp, gfx, mpEnter, mpStart, ui, audio, renderer, scene, camera, startRace, toMenu, TRACKS, CARS, ITEMS };

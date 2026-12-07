@@ -173,8 +173,6 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-stars i.on{color:var(--orange); text-shadow:0 0 .02em var(--ink)}
 .tr-trkdetail{display:flex; flex-direction:column; gap:.45em}
 .tr-td-desc{font-size:.95em; color:var(--cream); opacity:.9; min-height:2.5em; line-height:1.3}
-.tr-td-kart{font-size:.82em; line-height:1.3; color:var(--cream); margin-top:.5em; padding:.45em .7em; border-left:.25em solid var(--yellow); background:rgba(255,208,46,.1); border-radius:.3em}
-.tr-td-kart b{color:var(--yellow); text-transform:uppercase; letter-spacing:.06em; margin-right:.5em}
 .tr-td-meta{display:flex; gap:1.6em; align-items:flex-end}
 .tr-meta{display:flex; flex-direction:column; gap:.1em}
 .tr-meta small{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.68em; letter-spacing:.1em; color:var(--muted)}
@@ -441,8 +439,6 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tc-item.empty{background:rgba(11,15,34,.3); border-color:rgba(255,246,224,.28); color:rgba(255,246,224,.5); box-shadow:none}
 .tr-tc-item.empty i{display:none}
 .tr-tc-item.empty small{font-size:.8em}
-/* karting: no pickups, so no item button */
-.tr-tc.kart .tr-tc-item{display:none}
 /* auto accelerate: no gas pedal, the brake takes its place */
 .tr-tc.auto .tr-tc-gas{display:none}
 .tr-tc.auto .tr-tc-brake{right:calc(1em + var(--sar)); width:8.2em; height:9.6em}
@@ -539,7 +535,6 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-trktile{padding:.3em .7em}
   .tr-trkdetail{gap:.3em}
   .tr-td-desc{font-size:.85em; min-height:0; line-height:1.2; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
-  .tr-td-kart{font-size:.72em; line-height:1.2; margin-top:0; padding:.3em .6em}
   .tr-td-meta{gap:1.2em}
   .tr-meta b{font-size:1em}
 

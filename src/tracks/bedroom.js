@@ -30,8 +30,14 @@ export const bedroom = {
   chevron: { bg: '#ffc928', fg: '#2c2350' },
   gantry: { beam: 0x6a4bd6, bannerBg: '#2c2350', bannerFg: '#ffe9a8', accent: '#ff6fa8' },
   boostAt: [{ t: 0.06 }, { t: 0.36, lat: -2 }, { t: 0.82, lat: 2 }],
-  pickupAt: [0.1, 0.22, 0.4, 0.55, 0.68, 0.9],
-  obstaclesAt: [{ t: 0.28, lat: 3, r: 1.2, kind: 'block' }, { t: 0.6, lat: -3, r: 1.2, kind: 'ball' }, { t: 0.86, lat: 3, r: 1.1, kind: 'block' }],
+  pickupAt: [0.1, 0.22, 0.4, 0.55, 0.68, 0.875],
+  // toy blocks and balls are light: knock them about
+  obstaclesAt: [
+    { t: 0.28, lat: 3, r: 1.2, kind: 'block' }, { t: 0.6, lat: -3, r: 1.2, kind: 'ball' }, { t: 0.86, lat: 3, r: 1.1, kind: 'block' },
+    { t: 0.15, lat: -2, r: 0.8, kind: 'ball' }, { t: 0.285, lat: -1, r: 0.9, kind: 'block' },
+  ],
+  rampAt: [{ t: 1 - 45 / 605, lat: 2.5 }],
+  ramp: { top: [0xffc928, 0x2b7de9], side: 0xe53a2f },
   decorate,
 };
 
@@ -45,11 +51,11 @@ function decorate(ctx) {
   ctx.ground(ctx.tex(512, 512, TX.drawWood('#a8743f')), 0xa8743f, 900, 26, { roughness: 0.6 });
 
   const blockCols = [0xe53a2f, 0x2b7de9, 0xffc928, 0x35b56a, 0xff8a1e, 0xb57bff];
-  for (const o of ctx.obstacles) {
+  for (const o of ctx.obstacles) ctx.drawObstacle(o, (b) => {
     if (o.kind === 'block') {
       b.box('matte', o.radius * 1.5, o.radius * 1.5, o.radius * 1.5, o.x, o.y, o.z, r.pick(blockCols), 0.4);
     } else b.add('gloss', new THREE.SphereGeometry(o.radius, 14, 10), gores([0xff4b3a, 0xffffff, 0x2b7de9, 0xffd21f]), o.x, o.y + o.radius, o.z, 0.6, 0.3);
-  }
+  });
 
   // ---- room shell: wallpaper walls, skirting, window with the moon ----
   const RX = 230, RZ = 190, H = 170;

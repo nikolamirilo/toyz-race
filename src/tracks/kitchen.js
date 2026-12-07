@@ -29,9 +29,15 @@ export const kitchen = {
   chevronCurvature: 1 / 26,
   chevron: { bg: '#ffffff', fg: '#e53a2f' },
   gantry: { beam: 0x2b7de9, bannerBg: '#b3261e', bannerFg: '#fff8e1', accent: '#ffc928' },
-  boostAt: [{ t: 0.05 }, { t: 0.42 }, { t: 0.72, lat: 2 }],
-  pickupAt: [0.1, 0.24, 0.36, 0.56, 0.67, 0.92],
-  obstaclesAt: [{ t: 0.3, lat: -3.5, r: 1.2, kind: 'salt' }, { t: 0.62, lat: 3.5, r: 1.2, kind: 'sugar' }, { t: 0.86, lat: -3, r: 1.2, kind: 'salt' }],
+  boostAt: [{ t: 0.42 }, { t: 0.72, lat: 2 }],
+  pickupAt: [0.1, 0.24, 0.36, 0.56, 0.67, 0.9],
+  // shakers and the sugar cube: static. oranges: light, they roll off when hit
+  obstaclesAt: [
+    { t: 0.3, lat: -3.5, r: 1.2, kind: 'salt' }, { t: 0.62, lat: 3.5, r: 1.2, kind: 'sugar' }, { t: 0.86, lat: -3, r: 1.2, kind: 'salt' },
+    { t: 0.18, lat: 2, r: 0.9, kind: 'orange' }, { t: 0.185, lat: -3, r: 0.9, kind: 'orange' }, { t: 0.665, lat: -3, r: 0.9, kind: 'orange' },
+  ],
+  rampAt: [{ t: 1 - 45 / 676, lat: 2.5 }, { t: 0.055, lat: -2.5 }],
+  ramp: { top: [0xff8a1e, 0xffffff], side: 0x2b7de9 },
   decorate,
 };
 
@@ -54,14 +60,18 @@ function decorate(ctx) {
   ctx.bucket('atlas', new THREE.MeshLambertMaterial({ map: ctx.atlasTex, vertexColors: true }));
 
   // ---- obstacles ----
-  for (const o of ctx.obstacles) {
+  for (const o of ctx.obstacles) ctx.drawObstacle(o, (b) => {
     if (o.kind === 'salt') {
       b.cyl('gloss', o.radius * 0.8, o.radius, 2.4, o.x, o.y, o.z, 0xf6f6f2, 12);
       b.sphere('gloss', o.radius * 0.82, o.x, o.y + 2.4, o.z, 0xb9c0c8, 1, 0.7, 1, 12, 8);
+    } else if (o.kind === 'orange') {
+      b.sphere('matte', o.radius, o.x, o.y + o.radius, o.z, 0xff8a1e, 1, 1, 1, 14, 10);
+      b.cyl('matte', 0.07, 0.1, 0.28, o.x, o.y + o.radius * 1.95, o.z, 0x5a3a1e, 5);
+      b.sphere('matte', 0.24, o.x + 0.22, o.y + o.radius * 2.02, o.z, 0x4fb043, 1.4, 0.35, 0.7, 6, 4);
     } else {
       b.box('matte', o.radius * 1.5, o.radius * 1.5, o.radius * 1.5, o.x, o.y, o.z, 0xffffff, 0.6);
     }
-  }
+  });
 
   // ---- room shell ----
   const RX = 210, RZ0 = -170, RZ1 = 175, H = 230;

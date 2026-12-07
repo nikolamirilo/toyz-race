@@ -1,5 +1,5 @@
 // Shared track builder: centerline, road ribbon, kerbs, walls, gantry, chevrons, boost pads,
-// start grid, pickups, lighting helpers and the scenery placement context.
+// jump ramps, start grid, pickups, kickable props, lighting helpers and the scenery placement context.
 import * as THREE from 'three';
 import { Batch, QuadSoup, makeRng, canvasTex, col, disposeObject } from './util.js';
 import * as TX from './textures.js';
@@ -282,6 +282,8 @@ export class TrackContext {
     this.footprints = []; // every decorative object: {name,x,z,r}
     this.solids = []; // big footprints, used to keep scattered props apart
     this.anims = []; // (dt, time) => void
+    this.kickBatches = []; // [{ o, batch }] light obstacles drawn as their own movable props
+    this.ramps = [];
     this.edge = { kerb: 0.9, wall: 0.6, ...(def.edge || {}) };
     this.edgeTotal = this.edge.kerb + this.edge.wall;
     this.sample = makeSample(this.line);
@@ -321,6 +323,18 @@ export class TrackContext {
   }
   onUpdate(fn) {
     this.anims.push(fn);
+  }
+  /**
+   * Draw an obstacle's look with draw(batch) in world coordinates. Light ones (o.kick) get their own batch so the
+   * builder can turn them into a movable prop; `ctx.batch` points at that batch while draw() runs, so prop helpers
+   * that write to ctx.batch work unchanged.
+   */
+  drawObstacle(o, draw) {
+    if (!o.kick) { draw(this.batch); return; }
+    const main = this.batch;
+    const b = (this.batch = new Batch());
+    try { draw(b); } finally { this.batch = main; }
+    this.kickBatches.push({ o, batch: b });
   }
 
   // ---- placement -------------------------------------------------------------------------
@@ -662,8 +676,10 @@ function buildBoostPads(ctx) {
   const { def, line } = ctx;
   const pads = [], geos = [];
   const half = Math.max(2, Math.round(3 / line.seg));
-  for (const b of def.boostAt || []) {
-    const i = Math.round(b.t * line.N) % line.N, lat = b.lat || 0;
+  // every ramp gets a speed strip in its lane a little before it (unless the ramp says pad: false)
+  const rampPads = ctx.ramps.filter((r) => r.pad).map((r) => ({ t: r.t - r.padGap / line.L, lat: r.lat }));
+  for (const b of (def.boostAt || []).concat(rampPads)) {
+    const i = ((Math.round(b.t * line.N) % line.N) + line.N) % line.N, lat = b.lat || 0;
     geos.push(ribbonGeo(line, i - half, half * 2, () => lat - 2.3, () => lat + 2.3, 0.05, 1, 2));
     pads.push({
       x: line.px[i] + line.rx[i] * lat, z: line.pz[i] + line.rz[i] * lat, radius: 2.7,
@@ -692,14 +708,89 @@ function buildBoostPads(ctx) {
   return pads;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Jump ramps: rigid wedges ("kickers") standing on the road, low edge first. In ramp space u runs along the
+// ramp's heading from the low front edge (0) to the lip (len), v across it (+ = left). The surface sits
+// h * u / len above the road; the sides and the back are solid. Cars use rampContact() via track.rampContact.
+// ---------------------------------------------------------------------------------------------
+
+/** First ramp whose footprint, grown by `pad`, contains (x, z): fills `out` and returns it, else null. */
+export function rampContact(ramps, x, z, pad = 0, out = {}) {
+  for (let i = 0; i < ramps.length; i++) {
+    const r = ramps[i];
+    const dx = x - r.x, dz = z - r.z;
+    const u = dx * r.fx + dz * r.fz;
+    if (u < -pad || u > r.len + pad) continue;
+    const v = dx * r.lx + dz * r.lz;
+    if (v < -r.hw - pad || v > r.hw + pad) continue;
+    const uc = u < 0 ? 0 : u > r.len ? r.len : u;
+    out.index = i; out.ramp = r; out.u = u; out.v = v;
+    out.h = (r.h * uc) / r.len;                      // surface height above the road at (clamped) u
+    out.inside = u >= 0 && u <= r.len && v >= -r.hw && v <= r.hw;
+    return out;
+  }
+  return null;
+}
+
+function buildRamps(ctx) {
+  const { def, line } = ctx;
+  for (const d of def.rampAt || []) {
+    const i = ((Math.round(d.t * line.N) % line.N) + line.N) % line.N;
+    const lat = d.lat || 0, head = line.head[i];
+    const fx = Math.sin(head), fz = Math.cos(head);
+    ctx.ramps.push({
+      x: line.px[i] + line.rx[i] * lat, z: line.pz[i] + line.rz[i] * lat, y: line.py[i],
+      heading: head, fx, fz, lx: fz, lz: -fx,
+      len: d.len || 7, hw: (d.w || 5) / 2, h: d.h || 1.7,
+      t: i / line.N, lat, pad: d.pad !== false, padGap: d.padGap || 16,
+    });
+  }
+  if (!ctx.ramps.length) return;
+  const C = { top: [0xffd21f, 0xe53a2f], side: 0x2b7de9, lip: 0xffffff, ...(def.ramp || {}) };
+  const top = C.top.map(col), side = col(C.side), lip = col(C.lip), dark = col(C.side).multiplyScalar(0.62);
+  const pos = [], colr = [];
+  const tri = (a, b, c, k) => { pos.push(...a, ...b, ...c); for (let q = 0; q < 3; q++) colr.push(k.r, k.g, k.b); };
+  const quad = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
+  const tmp = new THREE.Vector3();
+  for (const r of ctx.ramps) {
+    // world point at ramp (u, v), `up` above the road surface there (the wedge follows the road under it)
+    const P = (u, v, up) => {
+      const x = r.x + r.fx * u + r.lx * v, z = r.z + r.fz * u + r.lz * v;
+      return [x, ctx.project(tmp.set(x, 0, z), r.t).y + up, z];
+    };
+    const S = 8; // stripes along the slope
+    for (let k = 0; k < S; k++) {
+      const u0 = (k / S) * r.len, u1 = ((k + 1) / S) * r.len;
+      const h0 = (r.h * u0) / r.len + 0.03, h1 = (r.h * u1) / r.len + 0.03;
+      const c = k === S - 1 ? lip : top[k % top.length];
+      // top (counter-clockwise seen from above: normal up)
+      quad(P(u0, -r.hw, h0), P(u1, -r.hw, h1), P(u1, r.hw, h1), P(u0, r.hw, h0), c);
+      // sides
+      quad(P(u0, r.hw, -0.05), P(u0, r.hw, h0), P(u1, r.hw, h1), P(u1, r.hw, -0.05), side);
+      quad(P(u0, -r.hw, -0.05), P(u1, -r.hw, -0.05), P(u1, -r.hw, h1), P(u0, -r.hw, h0), side);
+    }
+    // back face under the lip
+    const H = r.h + 0.03;
+    quad(P(r.len, -r.hw, -0.05), P(r.len, r.hw, -0.05), P(r.len, r.hw, H), P(r.len, -r.hw, H), dark);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colr), 3));
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.05 }));
+  m.castShadow = true;
+  m.receiveShadow = true;
+  m.name = 'ramp';
+  ctx.add(m);
+}
+
 function buildGrid(ctx) {
   const { line, sample } = ctx;
   const grid = [];
   for (let i = 0; i < 8; i++) {
     const back = 4.5 + i * 3.3;
     const s = sample(1 - back / line.L);
-    // (kart circuits: the road is barely two karts wide, keep the pairs from overlapping)
-    const lat = (i % 2 === 0 ? -1 : 1) * Math.max(s.halfWidth * 0.38, 1.05);
+    const lat = (i % 2 === 0 ? -1 : 1) * s.halfWidth * 0.38;
     grid.push({
       pos: new THREE.Vector3(s.pos.x + s.right.x * lat, s.pos.y, s.pos.z + s.right.z * lat),
       heading: Math.atan2(s.tangent.x, s.tangent.z),
@@ -724,8 +815,52 @@ function buildObstacles(ctx) {
   const out = [];
   for (const o of ctx.def.obstaclesAt || []) {
     const p = ctx.at(o.t, o.lat);
-    out.push({ x: p.x, z: p.z, radius: o.r, y: p.y, kind: o.kind, heading: p.heading });
+    out.push({ x: p.x, z: p.z, radius: o.r, y: p.y, kind: o.kind, heading: p.heading, kick: !!KICK_KINDS[o.kind] });
   }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Kickable props: light obstacles (balls, cones, presents…) are not static colliders. Each becomes its own
+// small group (origin at its centre of mass) that the race knocks about (src/race/kickables.js).
+//   rest: centre height above the road when standing, height: total height (both x radius)
+//   mass: car masses are 0.7-1.8 · bounce: restitution off the road · roll: rolls like a ball (else tumbles
+//   and settles upright)
+// ---------------------------------------------------------------------------------------------
+export const KICK_KINDS = {
+  ball: { rest: 1, height: 2, mass: 0.12, bounce: 0.72, roll: true },
+  orange: { rest: 1, height: 2, mass: 0.16, bounce: 0.45, roll: true },
+  snowball: { rest: 0.85, height: 1.7, mass: 0.22, bounce: 0.25, roll: true },
+  cone: { rest: 1.0, height: 2.9, mass: 0.14, bounce: 0.35, roll: false },
+  present: { rest: 0.75, height: 1.6, mass: 0.2, bounce: 0.4, roll: false },
+  block: { rest: 0.75, height: 1.5, mass: 0.24, bounce: 0.4, roll: false },
+  shell: { rest: 0.76, height: 1.6, mass: 0.12, bounce: 0.35, roll: false },
+  wetfloor: { rest: 1.2, height: 2.9, mass: 0.18, bounce: 0.3, roll: false },
+};
+
+function buildKickables(ctx) {
+  const out = [];
+  for (const { o, batch } of ctx.kickBatches) {
+    const k = KICK_KINDS[o.kind];
+    const meshes = batch.build(ctx.mats, ctx.flags);
+    if (!meshes.length) continue;
+    const rest = k.rest * o.radius;
+    const group = new THREE.Group();
+    group.name = 'kickable';
+    for (const m of meshes) {
+      m.geometry.translate(-o.x, -(o.y + rest), -o.z);
+      m.geometry.computeBoundingSphere();
+      m.name = 'kickable';
+      group.add(m);
+    }
+    group.position.set(o.x, o.y + rest, o.z);
+    ctx.add(group);
+    out.push({
+      kind: o.kind, mesh: group, x: o.x, y: o.y, z: o.z, radius: o.radius,
+      rest, height: k.height * o.radius, mass: k.mass, bounce: k.bounce, roll: k.roll,
+    });
+  }
+  ctx.kickBatches.length = 0;
   return out;
 }
 
@@ -740,6 +875,7 @@ export function createTrack(def) {
   buildEdges(ctx);
   buildGantry(ctx);
   buildChevrons(ctx);
+  buildRamps(ctx);
   const boostPads = buildBoostPads(ctx);
   const startGrid = buildGrid(ctx);
   const pickupSpots = buildPickups(ctx);
@@ -747,6 +883,8 @@ export function createTrack(def) {
   ctx.obstacles = obstacles;
 
   def.decorate(ctx); // theme: lights, sky, ground, scenery, obstacle visuals
+  const kickables = buildKickables(ctx);
+  const ramps = ctx.ramps;
 
   for (const m of ctx.batch.build(ctx.mats, ctx.flags)) ctx.group.add(m);
   ctx.group.updateMatrixWorld(true);
@@ -779,9 +917,13 @@ export function createTrack(def) {
     project: ctx.project,
     startGrid,
     pickupSpots,
-    obstacles: obstacles.map((o) => ({ x: o.x, z: o.z, radius: o.radius })),
+    obstacles: obstacles.filter((o) => !o.kick).map((o) => ({ x: o.x, z: o.z, radius: o.radius })),
     boostPads: boostPads.map((p) => ({ x: p.x, z: p.z, radius: p.radius, heading: p.heading })),
     minimap,
+    // ---- extras: jump ramps + kickable props ----
+    ramps, // [{ x, z, y, heading, fx, fz, lx, lz, len, hw, h, t, lat }] see rampContact()
+    rampContact: (x, z, pad, out) => (ramps.length ? rampContact(ramps, x, z, pad, out) : null),
+    kickables, // [{ kind, mesh, x, y, z, radius, rest, height, mass, bounce, roll }] (x, y, z = home on the road)
     update(dt, time) {
       for (const f of ctx.anims) f(dt, time);
     },

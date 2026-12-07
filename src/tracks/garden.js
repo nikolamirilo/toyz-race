@@ -25,8 +25,15 @@ export const garden = {
   chevron: { bg: '#ffd21f', fg: '#1b1b22' },
   gantry: { beam: 0xe23b2e, bannerBg: '#2e7d32', bannerFg: '#fff59d', accent: '#ffd21f' },
   boostAt: [{ t: 0.12 }, { t: 0.47, lat: -3 }, { t: 0.8, lat: 3 }],
-  pickupAt: [0.07, 0.22, 0.37, 0.53, 0.68, 0.9],
-  obstaclesAt: [{ t: 0.3, lat: 4, r: 1.3, kind: 'pot' }, { t: 0.74, lat: -4, r: 1.2, kind: 'ball' }],
+  pickupAt: [0.02, 0.22, 0.37, 0.53, 0.68, 0.885],
+  // pot: static collider. balls: light, kicked about (see KICK_KINDS in builder.js)
+  obstaclesAt: [
+    { t: 0.3, lat: 4, r: 1.3, kind: 'pot' }, { t: 0.74, lat: -4, r: 1.2, kind: 'ball' },
+    { t: 0.2, lat: 3, r: 0.9, kind: 'ball' }, { t: 0.43, lat: -1.5, r: 0.8, kind: 'ball' },
+  ],
+  // two kickers on the long straight: one just before the line, one just after it (speed strip in front of each)
+  rampAt: [{ t: 1 - 45 / 668, lat: -3, w: 5.5 }, { t: 0.055, lat: 3.5, w: 5.5 }],
+  ramp: { top: [0xffd21f, 0xe53a2f], side: 0x2e7d32 },
   decorate,
 };
 
@@ -39,7 +46,7 @@ function decorate(ctx) {
   ctx.ground(ctx.tex(512, 512, TX.drawGrass()), 0x5fae3c, 1700, 95);
 
   // ---- obstacles on the road ----
-  for (const o of ctx.obstacles) {
+  for (const o of ctx.obstacles) ctx.drawObstacle(o, (b) => {
     if (o.kind === 'pot') {
       b.cyl('matte', o.radius, o.radius * 0.72, 1.9, o.x, o.y, o.z, 0xc8663a, 14);
       b.cyl('matte', o.radius * 1.08, o.radius * 1.08, 0.3, o.x, o.y + 1.75, o.z, 0xd97a4a, 14);
@@ -49,7 +56,7 @@ function decorate(ctx) {
     } else {
       b.add('gloss', new THREE.SphereGeometry(o.radius, 16, 12), gores([0xff4b3a, 0xffffff, 0x2b7de9, 0xffd21f, 0xffffff, 0x35b56a]), o.x, o.y + o.radius, o.z, 0.6, 0.3);
     }
-  }
+  });
 
   // ---- house wall (south side) ----
   const HZ = -142;

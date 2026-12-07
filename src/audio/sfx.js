@@ -124,6 +124,17 @@ export const SOUNDS = {
     tone(ctx, out, { type: 'sine', f: 170, f2: 72, t, dur: 0.13, vol: 0.3 * v });
     noise(ctx, out, nb, { t, dur: 0.07, vol: 0.12 * v, type: 'lowpass', f: 1400 });
   } },
+  // a light prop punted away: rubbery plastic boing
+  kick: { gap: 0.06, fn(ctx, out, nb, t, v) {
+    tone(ctx, out, { type: 'triangle', f: 520, f2: 180, t, dur: 0.16, vol: 0.22 * v });
+    tone(ctx, out, { type: 'sine', f: 260, f2: 620, t: t + 0.03, dur: 0.12, vol: 0.12 * v });
+    noise(ctx, out, nb, { t, dur: 0.05, vol: 0.1 * v, type: 'bandpass', f: 2400, q: 1.2 });
+  } },
+  // leaving a ramp lip: rising whoosh
+  jump: { gap: 0.25, fn(ctx, out, nb, t, v) {
+    noise(ctx, out, nb, { t, dur: 0.45, vol: 0.16 * v, type: 'bandpass', f: 500, f2: 2600, q: 0.9, attack: 0.05 });
+    tone(ctx, out, { type: 'sine', f: 220, f2: 520, t, dur: 0.3, vol: 0.12 * v, attack: 0.02 });
+  } },
   lap: { gap: 0.2, fn(ctx, out, nb, t, v) {
     bell(ctx, out, t, 88, 0.3, 0.2 * v);
     bell(ctx, out, t + 0.12, 93, 0.5, 0.2 * v);

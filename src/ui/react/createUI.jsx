@@ -40,14 +40,14 @@ function App({ hub, menu, overlays, kit, bump, onMount }) {
   );
 }
 
-export function createUI(root, { tracks = [], kartTracks = [], cars = [], items = [], handlers = {} } = {}) {
+export function createUI(root, { tracks = [], cars = [], items = [], handlers = {} } = {}) {
   const store = createStore();
 
   // Headless (node) fallback: same API, no DOM.
   if (typeof document === 'undefined' || !root) {
     const noop = () => {};
     return {
-      showMenu: noop, hideMenu: noop, setManualGas: noop, showHUD: noop, hideHUD: noop, updateHUD: noop, showCountdown: noop,
+      showMenu: noop, hideMenu: noop, showHUD: noop, hideHUD: noop, updateHUD: noop, showCountdown: noop,
       flashMessage: noop, showPause: noop, hidePause: noop, showResults: noop, hideResults: noop,
       showLobby: noop, updateLobby: noop, showMpError: noop, isLobbyVisible: () => false, getMenuScreen: () => null,
       getSettings: () => store.getSettings(),
@@ -77,7 +77,7 @@ export function createUI(root, { tracks = [], kartTracks = [], cars = [], items 
     return out;
   };
 
-  const menu = createMenuModel({ tracks, kartTracks, cars, items, handlers, store, bump });
+  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump });
   const overlays = createOverlays({ handlers, bump });
   const { pause, results } = overlays;
   const sound = (n) => { if (handlers.onUiSound) handlers.onUiSound(n); };
@@ -85,10 +85,9 @@ export function createUI(root, { tracks = [], kartTracks = [], cars = [], items 
 
   let hud = null;
   let touchc = null;
-  let manualGas = false; // karting: the player always works the gas, whatever the auto accelerate option says
   const onMount = ({ hud: hudNode, fx, touch }) => {
     hud = createHUD(hudNode, fx);
-    touchc = createTouchControls(touch, { handlers, getAutoGas: () => !manualGas && store.getSettings().autoGas, itemSlot: hud.itemEl });
+    touchc = createTouchControls(touch, { handlers, getAutoGas: () => store.getSettings().autoGas, itemSlot: hud.itemEl });
   };
 
   const reactRoot = createRoot(root);
@@ -157,8 +156,6 @@ export function createUI(root, { tracks = [], kartTracks = [], cars = [], items 
       });
       syncTouch();
     },
-    /** (karting) true: touch controls ignore the auto accelerate option until set back to false */
-    setManualGas(on) { manualGas = !!on; touchc.node.classList.toggle('kart', manualGas); syncTouch(); },
     showHUD() { hud.show(); syncTouch(); },
     hideHUD() { hud.hide(); syncTouch(); },
     updateHUD(data) {

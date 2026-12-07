@@ -25,9 +25,15 @@ export const toyshop = {
   chevronCurvature: 1 / 20,
   chevron: { bg: '#12142c', fg: '#27f0ff' },
   gantry: { beam: 0xff3fd0, post: 0x2a2f55, bannerBg: '#0c0e24', bannerFg: '#27f0ff', accent: '#ff3fd0' },
-  boostAt: [{ t: 0.04 }, { t: 0.5 }, { t: 0.84 }],
-  pickupAt: [0.09, 0.22, 0.33, 0.46, 0.63, 0.92],
-  obstaclesAt: [{ t: 0.25, lat: 3, r: 1.0, kind: 'cone' }, { t: 0.705, lat: -3, r: 1.0, kind: 'cone' }, { t: 0.78, lat: 2.5, r: 1.1, kind: 'wetfloor' }],
+  boostAt: [{ t: 0.5 }, { t: 0.84 }],
+  pickupAt: [0.09, 0.22, 0.33, 0.46, 0.63, 0.9],
+  // cones, the wet floor sign and the bouncy balls are all light: knock them about
+  obstaclesAt: [
+    { t: 0.25, lat: 3, r: 1.0, kind: 'cone' }, { t: 0.705, lat: -3, r: 1.0, kind: 'cone' }, { t: 0.78, lat: 2.5, r: 1.1, kind: 'wetfloor' },
+    { t: 0.4, lat: -2, r: 0.8, kind: 'ball' }, { t: 0.405, lat: 2.2, r: 0.7, kind: 'ball' },
+  ],
+  rampAt: [{ t: 1 - 45 / 808, lat: -2 }, { t: 0.045, lat: 2 }],
+  ramp: { top: [0xff3fd0, 0x27f0ff], side: 0x1b1f3b, lip: 0xfff04a },
   decorate,
 };
 
@@ -83,13 +89,15 @@ function decorate(ctx) {
   ctx.bucket('atlas', am, true, true);
 
   // ---- obstacles ----
-  for (const o of ctx.obstacles) {
+  for (const o of ctx.obstacles) ctx.drawObstacle(o, (b) => {
     if (o.kind === 'cone') trafficCone(ctx, o.x, o.y, o.z, o.radius * 1.05);
-    else {
+    else if (o.kind === 'ball') {
+      b.add('gloss', new THREE.SphereGeometry(o.radius, 14, 10), gores([NEON[0], 0xffffff, NEON[2], 0xffffff]), o.x, o.y + o.radius, o.z, 0.4, 0.7);
+    } else {
       for (const s of [-1, 1]) b.box('matte', 1.7, 2.6, 0.12, o.x + Math.cos(o.heading) * 0 + s * 0.45 * Math.sin(o.heading), o.y, o.z + s * 0.45 * Math.cos(o.heading), 0xffd21f, o.heading, -s * 0.33);
       b.box('glow', 0.9, 0.9, 0.05, o.x, o.y + 2.75, o.z, 0xffe14a, o.heading);
     }
-  }
+  });
 
   // ---- shelves between the aisles ----
   shelf(ctx, 0, -50, 160, 14, 0, 62, NEON[0]);

@@ -1,7 +1,7 @@
 // Toyz Race — AI driver: pure-pursuit steering on the centreline (with lane offset), corner speed from a
 // precomputed curvature profile, obstacle / traffic avoidance, stuck + wrong-way recovery, mild rubber band.
 import { Vector3 } from 'three';
-import { maxYawRate, maxLateralAccel, brakeDecel, powerSteerFactor, wrapAngle } from './car.js';
+import { maxYawRate, maxLateralAccel, brakeDecel, wrapAngle } from './car.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -42,7 +42,12 @@ function analyseTrack(track) {
     const p = track.project(new Vector3(o.x, 0, o.z));
     return { t: p.t, lateral: p.lateral, radius: o.radius };
   });
-  info = { length, n, ds, curv, hw, rightSign, obstacles, pads };
+  // jump ramps: t of the low front edge, lane, half width, length along the road
+  const ramps = (track.ramps || []).map((r) => {
+    const p = track.project(new Vector3(r.x, 0, r.z));
+    return { t: p.t, lateral: p.lateral, hw: r.hw, len: r.len };
+  });
+  info = { length, n, ds, curv, hw, rightSign, obstacles, pads, ramps };
   trackCache.set(track, info);
   return info;
 }
@@ -75,6 +80,8 @@ export class AIDriver {
     this._wrongTime = 0;
     this._fireCooldown = 1.5 + (seed % 5) * 0.6;
     this._laneInit = false;
+    /** jump ramp decision: { i: ramp index, take } for the ramp ahead */
+    this._rampPlan = null;
     /** (extra) debug: current target speed */
     this.targetSpeed = 0;
   }
@@ -123,8 +130,7 @@ export class AIDriver {
       let v = Math.sqrt(aLat / ak);
       if (v < top) {
         // also respect the steering authority at that speed
-        // (karts: assume about half throttle through the corner)
-        for (let it = 0; it < 6 && ak * v > 0.85 * maxYawRate(def, v) * powerSteerFactor(def, v, 0.5); it++) v *= 0.93;
+        for (let it = 0; it < 6 && ak * v > 0.85 * maxYawRate(def, v); it++) v *= 0.93;
         const d = Math.max(0, k * ds - margin);
         const vNow = Math.sqrt(v * v + 2 * aBrake * d);
         if (vNow < vTarget) vTarget = vNow;
@@ -197,6 +203,38 @@ export class AIDriver {
         }
       }
     }
+    // jump ramps: the sides are solid. Each ramp gets one decision when it comes into view: good drivers take
+    // the jump when they can line up in time, everyone else steers clear of the wedge. Keeping the decision
+    // stops a car swerving back and forth across the wedge's side; it only changes when a car is knocked off
+    // its line at the last moment (steer clear on the side it is on) or is lined up anyway (go over).
+    for (let i = 0; i < info.ramps.length; i++) {
+      const r = info.ramps[i];
+      const d = along(car.trackT, r.t, L);
+      if (d < -r.len - 1 || d > 14 + aspeed * 1.1) {
+        if (this._rampPlan && this._rampPlan.i === i) this._rampPlan = null; // passed (or not reached yet)
+        continue;
+      }
+      const off = Math.abs(car.lateral - r.lateral);
+      let plan = this._rampPlan;
+      if (!plan || plan.i !== i) {
+        const reach = Math.min(r.hw + 3, r.hw - 0.4 + 0.16 * Math.max(0, d - 4));
+        plan = this._rampPlan = { i, take: skill > 0.25 && d > 4 && off < reach };
+      }
+      if (plan.take && d < 2.5 && off > r.hw - 0.3) plan.take = false;
+      else if (!plan.take && d < 1.5 && off < r.hw - 0.4) plan.take = true;
+      if (plan.take) {
+        laneT = r.lateral;
+      } else {
+        const clear = r.hw + car.radius + 0.8;
+        if (Math.abs(laneT - r.lateral) < clear) {
+          const left = r.lateral - clear, right = r.lateral + clear;
+          const okL = left > -usable - 0.3, okR = right < usable + 0.3;
+          if (okL && okR) laneT = car.lateral < r.lateral ? left : right;
+          else laneT = okL ? left : right;
+        }
+      }
+      break;
+    }
     laneT = clamp(laneT, -usable, usable);
     const laneRate = 5 + 4 * skill;
     this._lane += clamp(laneT - this._lane, -laneRate * dt, laneRate * dt);
@@ -218,7 +256,7 @@ export class AIDriver {
     else {
       const vv = Math.max(aspeed, 4);
       const yawWanted = (2 * vv * Math.sin(err)) / dist;
-      steer = clamp((yawWanted / Math.max(0.3, maxYawRate(def, vv) * powerSteerFactor(def, vv, Math.max(0, car.controls.throttle)))) * 1.25, -1, 1);
+      steer = clamp((yawWanted / Math.max(0.3, maxYawRate(def, vv))) * 1.25, -1, 1);
     }
     steer += (1 - skill) * 0.14 * Math.sin(this._time * 2.3 + this._phase) * Math.min(1, aspeed / 10);
 

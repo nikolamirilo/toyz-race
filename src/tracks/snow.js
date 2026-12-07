@@ -23,9 +23,15 @@ export const snow = {
   chevronCurvature: 1 / 34,
   chevron: { bg: '#e53a2f', fg: '#ffffff' },
   gantry: { beam: 0xe53a2f, bannerBg: '#1f6f4a', bannerFg: '#ffffff', accent: '#ffd21f' },
-  boostAt: [{ t: 0.1 }, { t: 0.5, lat: 2.5 }, { t: 0.86, lat: -2.5 }],
-  pickupAt: [0.06, 0.2, 0.36, 0.55, 0.7, 0.92],
-  obstaclesAt: [{ t: 0.27, lat: -3.5, r: 1.3, kind: 'snowball' }, { t: 0.63, lat: 3.5, r: 1.2, kind: 'present' }],
+  boostAt: [{ t: 0.5, lat: 2.5 }, { t: 0.86, lat: -2.5 }],
+  pickupAt: [0.06, 0.22, 0.36, 0.55, 0.7, 0.92],
+  // snowballs and the present are light: they get knocked flying
+  obstaclesAt: [
+    { t: 0.27, lat: -3.5, r: 1.3, kind: 'snowball' }, { t: 0.63, lat: 3.5, r: 1.2, kind: 'present' },
+    { t: 0.45, lat: 2, r: 0.8, kind: 'snowball' }, { t: 0.455, lat: -2, r: 0.8, kind: 'snowball' },
+  ],
+  rampAt: [{ t: 0.15, lat: -2 }],
+  ramp: { top: [0xe53a2f, 0xffffff], side: 0x2b7de9, lip: 0xffd21f },
   decorate,
 };
 
@@ -38,12 +44,12 @@ function decorate(ctx) {
   ctx.skyDome([[0, 0xeef4fb], [0.15, 0xcfe0f2], [0.5, 0x9fc0e6], [1, 0x6d9bd6]]);
   ctx.ground(null, 0xf3f7fc, 1700, 1, { roughness: 0.85 });
 
-  for (const o of ctx.obstacles) {
+  for (const o of ctx.obstacles) ctx.drawObstacle(o, (b) => {
     if (o.kind === 'present') {
       b.box('gloss', o.radius * 1.5, o.radius * 1.5, o.radius * 1.5, o.x, o.y, o.z, 0xe53a2f, 0.5);
       b.box('gloss', o.radius * 1.56, o.radius * 0.3, o.radius * 1.56, o.x, o.y + o.radius * 0.6, o.z, 0xffd21f, 0.5);
     } else b.sphere('matte', o.radius, o.x, o.y + o.radius * 0.85, o.z, 0xffffff, 1, 0.9, 1, 12, 9);
-  }
+  });
 
   const pine = (x, z, s, key = 'matte') => {
     b.cyl(key, 1.1 * s, 1.5 * s, 6 * s, x, 0, z, 0x6b4a32, 6);
