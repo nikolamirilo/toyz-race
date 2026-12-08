@@ -252,6 +252,7 @@ function Options({ m, kit, bump }) {
       get: () => settings.quality,
       set: set('quality'),
     }),
+    kit.selector('autores', 'Auto resolution', { options: onOff, get: () => settings.autoRes, set: set('autoRes') }),
     kit.selector('view', 'Camera view', {
       options: () => [{ value: 'close', label: 'Close' }, { value: 'medium', label: 'Medium' }, { value: 'far', label: 'Far' }],
       get: () => store.getSettings().cameraView,

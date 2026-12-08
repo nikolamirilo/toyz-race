@@ -30,7 +30,9 @@ for (const def of CARS) {
     const p = o.geometry.attributes.position;
     tris += (o.geometry.index ? o.geometry.index.count : p.count) / 3;
     for (let i = 0; i < p.array.length; i++) if (!Number.isFinite(p.array[i])) nan = true;
-    if (!o.castShadow) shadow = false;
+    // body, glass and wheels cast shadows; lamps, glow strips and the antenna sit inside them and do not (draw calls)
+    const caster = !['head', 'tail', 'glow', 'antenna'].includes(o.name);
+    if (o.castShadow !== caster) shadow = false;
     if (!o.material.isMeshStandardMaterial) shadow = false;
   });
   g.updateMatrixWorld(true);
@@ -44,7 +46,7 @@ for (const def of CARS) {
   ok(wp[0].x > 0 && wp[0].z > 0 && wp[1].x < 0 && wp[1].z > 0 && wp[2].x > 0 && wp[2].z < 0 && wp[3].x < 0 && wp[3].z < 0, `${def.id} wheel order`);
   ok(ud.wheels.every((w, i) => Math.abs(wp[i].y - w.userData.radius) < 1e-6), `${def.id} wheels touch ground`);
   ok(!nan, `${def.id} NaN in geometry`);
-  ok(shadow, `${def.id} castShadow/MeshStandardMaterial on all meshes`);
+  ok(shadow, `${def.id} castShadow on body/glass/wheels only, MeshStandardMaterial on all meshes`);
   ok(meshes <= 15, `${def.id} draw calls ${meshes}`);
   ok(Math.abs(box.min.y) < 0.02, `${def.id} sits on ground (min y ${fmt(box.min.y, 3)})`);
   console.log(`  ${def.id.padEnd(13)} ${def.name.padEnd(14)} drawcalls ${String(meshes).padStart(2)}  tris ${String(Math.round(tris)).padStart(5)}  size x ${fmt(box.max.x - box.min.x, 2)} y ${fmt(box.max.y, 2)} z ${fmt(box.max.z - box.min.z, 2)}`);

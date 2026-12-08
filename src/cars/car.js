@@ -3,6 +3,10 @@ import * as THREE from 'three';
 import { getCarDef } from './defs.js';
 import { createCarMesh } from './mesh.js';
 
+// reused every frame instead of a fresh result object per call (less garbage to collect mid-race)
+const _proj = {};
+const _wallS = { pos: new THREE.Vector3(), tangent: new THREE.Vector3(), right: new THREE.Vector3(), halfWidth: 0 };
+
 export const GRAVITY = 30;
 export const BOOST_TOP = 1.35;      // top speed multiplier while boosting
 export const BOOST_ACCEL = 1.8;     // acceleration multiplier while boosting
@@ -272,7 +276,7 @@ export class Car {
     let groundY = this._groundY;
     if (track) {
       // ---- track projection (once per update) ---------------------------------------------------------
-      const p = track.project(this.pos, this._hasTrack ? this.trackT : undefined);
+      const p = track.project(this.pos, this._hasTrack ? this.trackT : undefined, _proj);
       this._hasTrack = true;
       this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
       groundY = this._groundY = p.y;
@@ -281,7 +285,7 @@ export class Car {
       const lim = Math.max(0.2, p.halfWidth - this.radius);
       if (this.lateral > lim || this.lateral < -lim) {
         const side = this.lateral > 0 ? 1 : -1;
-        const s = track.sample(this.trackT);
+        const s = track.sample(this.trackT, _wallS);
         const nx = s.right.x * side, nz = s.right.z * side;     // outward wall normal
         const over = Math.abs(this.lateral) - lim;
         this.pos.x -= nx * over; this.pos.z -= nz * over;
@@ -474,7 +478,7 @@ export class Car {
     this.steerAngle += clamp(steerIn - this.steerAngle, -12 * dt, 12 * dt);
 
     if (track) {
-      const p = track.project(this.pos, this._hasTrack ? this.trackT : undefined);
+      const p = track.project(this.pos, this._hasTrack ? this.trackT : undefined, _proj);
       this._hasTrack = true;
       this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
       let gy = p.y;

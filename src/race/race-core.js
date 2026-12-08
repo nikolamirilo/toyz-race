@@ -9,6 +9,8 @@ import { PuppetTrack } from './puppet.js';
 import { Kickables } from './kickables.js';
 import { HostNet, ClientNet } from './net.js';
 
+const _wrongS = { pos: new THREE.Vector3(), tangent: new THREE.Vector3(), right: new THREE.Vector3(), halfWidth: 0 }; // reused: no garbage per car per frame
+
 export const DRIVER_NAMES = [
   'Zippy Zoe', 'Sprocket Sam', 'Captain Cog', 'Nitro Nell', 'Dizzy Dax', 'Pip Piston',
   'Wobbly Wes', 'Turbo Tam', 'Bolt Benny', 'Lulu Lugnut', 'Axel Fizz', 'Greta Grip',
@@ -678,7 +680,7 @@ export class RaceCore {
     // wrong way: heading against the track direction while driving forward for > 1 s
     let wrong = false;
     if (!st.finished && car.speed > 2.5 && !(car.spinTime > 0)) {
-      const sp = track.sample(st.lastT);
+      const sp = track.sample(st.lastT, _wrongS);
       const tg = sp && sp.tangent;
       if (tg) wrong = Math.sin(car.heading) * tg.x + Math.cos(car.heading) * tg.z < -0.25;
     }
@@ -1035,6 +1037,11 @@ export class RaceCore {
   }
 
   // ------------------------------------------------------------- dispose
+  /** throwaway objects drawn with every material the items use, for compiling shaders up front (see Weapons) */
+  warmupObjects() {
+    return this.weapons ? this.weapons.warmupObjects() : [];
+  }
+
   dispose() {
     if (this._disposed) return;
     this._disposed = true;

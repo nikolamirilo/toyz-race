@@ -4,6 +4,10 @@ import * as THREE from 'three';
 import { ITEM_TUNING as T } from './items.js';
 import { canvasTexture } from './particles.js';
 
+// reused every frame by rockets and marbles instead of a fresh result object per call
+const _wpr = {};
+const _wsp = { pos: new THREE.Vector3(), tangent: new THREE.Vector3(), right: new THREE.Vector3(), halfWidth: 0 };
+
 const TAU = Math.PI * 2;
 const _v = new THREE.Vector3();
 const _axis = new THREE.Vector3();
@@ -290,16 +294,44 @@ export class Weapons {
     return p;
   }
 
-  _pulse(st) {
-    const race = this.race;
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x9fd8ff,
+  /** material of an expanding shock ring (pulse, pogo landing): one per ring, it fades on its own */
+  _ringMat(color, opacity) {
+    return new THREE.MeshBasicMaterial({
+      color,
       transparent: true,
-      opacity: 0.95,
+      opacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+  }
+
+  /**
+   * One throwaway object per kind of material the items draw with, sharing the real geometry and materials.
+   * The integrator compiles their shaders before the race starts: a shader compiled on first use (the first
+   * rocket, ring or storm cloud of the race) stalls that frame.
+   */
+  warmupObjects() {
+    if (!this._warmRing) this._warmRing = this._res[this._res.push(this._ringMat(0xffffff, 1)) - 1];
+    const marble = new THREE.Mesh(this.marbleGeo, this.marbleMat);
+    marble.castShadow = true;
+    return [
+      new THREE.Mesh(this.rocketGeo.body, this.rocketMat.body),
+      new THREE.Mesh(this.rocketGeo.nose, this.rocketMat.nose),
+      new THREE.Mesh(this.rocketGeo.stick, this.rocketMat.stick),
+      new THREE.Sprite(this.glowMat),
+      marble,
+      new THREE.Mesh(this.gooGeo, this.gooMat),
+      new THREE.Mesh(this.ringGeo, this._warmRing),
+      new THREE.Mesh(this.shieldGeo, this.shieldMat),
+      new THREE.Mesh(this.beamGeo, this.beamMat),
+      new THREE.Mesh(this.cloudGeo, this.cloudMat),
+    ];
+  }
+
+  _pulse(st) {
+    const race = this.race;
+    const mat = this._ringMat(0x9fd8ff, 0.95);
     const mesh = new THREE.Mesh(this.ringGeo, mat);
     mesh.renderOrder = 9;
     mesh.scale.setScalar(0.1);
@@ -436,14 +468,7 @@ export class Weapons {
 
   _pogoLand(st) {
     const race = this.race, S = race.states, P = T.pogo, p = st.car.pos;
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffd76a,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    const mat = this._ringMat(0xffd76a, 0.9);
     const mesh = new THREE.Mesh(this.ringGeo, mat);
     mesh.renderOrder = 9;
     mesh.position.set(p.x, p.y + 0.2, p.z);
@@ -676,7 +701,7 @@ export class Weapons {
       r.life -= dt;
       r.age += dt;
       let dead = r.life <= 0;
-      let pr = track.project(r.pos, r.t);
+      let pr = track.project(r.pos, r.t, _wpr);
       if (pr && Number.isFinite(pr.t)) r.t = pr.t;
       else pr = null;
 
@@ -691,7 +716,7 @@ export class Weapons {
       if (ax !== ax) {
         let lt = (r.t + 16 / len) % 1;
         if (lt < 0) lt += 1;
-        const sp = track.sample(lt);
+        const sp = track.sample(lt, _wsp);
         if (sp && sp.pos) { ax = sp.pos.x; az = sp.pos.z; }
       }
       if (ax === ax) {
@@ -754,10 +779,10 @@ export class Weapons {
 
       m.pos.x += m.dx * m.speed * dt;
       m.pos.z += m.dz * m.speed * dt;
-      const pr = track.project(m.pos, m.t);
+      const pr = track.project(m.pos, m.t, _wpr);
       if (pr && Number.isFinite(pr.t)) {
         m.t = pr.t;
-        const sp = track.sample(m.t);
+        const sp = track.sample(m.t, _wsp);
         if (sp && sp.right && sp.tangent) {
           const rx = sp.right.x, rz = sp.right.z;
           const lim = Math.max(0.5, pr.halfWidth - R);

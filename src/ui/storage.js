@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS = {
   musicVolume: 0.6,
   sfxVolume: 0.9,
   quality: 'high',
+  autoRes: true, // lower the render resolution automatically when a race runs below ~52 fps
   playerName: 'Player',
   cameraShake: true,
   cameraView: null, // 'close' | 'medium' | 'far'. null = not chosen yet -> medium on touch, far on desktop
@@ -74,6 +75,7 @@ function sanitizeSettings(raw) {
     musicVolume: num01(r.musicVolume, d.musicVolume),
     sfxVolume: num01(r.sfxVolume, d.sfxVolume),
     quality: ['low', 'medium', 'high'].includes(r.quality) ? r.quality : d.quality,
+    autoRes: typeof r.autoRes === 'boolean' ? r.autoRes : d.autoRes,
     playerName: cleanName(r.playerName),
     cameraShake: typeof r.cameraShake === 'boolean' ? r.cameraShake : d.cameraShake,
     autoGas: typeof r.autoGas === 'boolean' ? r.autoGas : null,

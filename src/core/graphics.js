@@ -83,6 +83,27 @@ export function createGraphics(renderer, scene, camera) {
         }
       });
     },
+    /**
+     * Compile now every shader the scene (hidden objects included) and the `extra` objects will need, instead
+     * of on first use: a shader compiled mid-race stalls that frame. Programs differ between drawing into the
+     * post-processing buffer and straight to the screen, so compile against the same target the frames use.
+     * Where the browser compiles in parallel this only queues the work.
+     */
+    warmUp(extra = []) {
+      const prev = renderer.getRenderTarget();
+      renderer.setRenderTarget(composer ? composer.readBuffer : null);
+      try {
+        renderer.compile(scene, camera);
+        if (extra.length) {
+          const g = new THREE.Group();
+          for (const o of extra) g.add(o);
+          renderer.compile(g, camera, scene);
+          g.clear();
+        }
+      } finally {
+        renderer.setRenderTarget(prev);
+      }
+    },
     render(dt) {
       if (composer) composer.render(dt);
       else renderer.render(scene, camera);

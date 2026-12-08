@@ -7,6 +7,7 @@ import { createAudio } from './audio/index.js';
 import { createInput } from './core/input.js';
 import { GameCamera } from './core/camera.js';
 import { createGraphics } from './core/graphics.js';
+import { AutoScale } from './core/autoscale.js';
 import { createNet } from './net/index.js';
 import { MULTIPLAYER } from './flags.js';
 import { createNameTags } from './core/nametags.js';
@@ -57,16 +58,70 @@ const game = {
   sunOffset: new THREE.Vector3(),
 };
 
+// ---------------------------------------------------------------- automatic render resolution
+// When the GPU cannot hold ~52 fps in a race, render fewer pixels (src/core/autoscale.js). The level each
+// quality setting ended on is remembered, so the next race starts there instead of re-learning it.
+const AUTOSCALE_KEY = 'toyzrace.autoscale';
+const autoLevels = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(AUTOSCALE_KEY));
+    return v && typeof v === 'object' ? v : {};
+  } catch (e) {
+    return {};
+  }
+})();
+const autoScale = new AutoScale({ onChange: () => applyPixelRatio() });
+
+/** remember the level once it is a result (a trial step up is not, until it has held) */
+function rememberAutoLevel() {
+  const q = game.quality;
+  if (!q || autoLevels[q] === autoScale.level || (autoScale.pending && autoScale.pending.dir > 0)) return;
+  autoLevels[q] = autoScale.level;
+  try { localStorage.setItem(AUTOSCALE_KEY, JSON.stringify(autoLevels)); } catch (e) { /* storage unavailable: keep in memory */ }
+}
+
+/** the quality setting's pixel ratio times the automatic scale */
+function applyPixelRatio() {
+  if (!game.basePixelRatio) return;
+  const ratio = game.basePixelRatio * autoScale.scale;
+  if (Math.abs(renderer.getPixelRatio() - ratio) < 1e-3) return;
+  renderer.setPixelRatio(ratio);
+  gfx.resize(stage.width, stage.height);
+}
+
+/** measure frame times only while racing in view: menus, pause and hidden tabs say nothing about the GPU */
+function measuringFrames() {
+  const race = game.race;
+  return game.state === 'racing' && !game.overlay && !document.hidden && !!race && (race.state === 'racing' || race.state === 'countdown');
+}
+
 function applyQuality(q) {
   const dpr = window.devicePixelRatio || 1;
   // Phones get a lighter pipeline at the same setting: fewer pixels and no post-processing below "high".
   const cap = stage.isTouch ? (q === 'low' ? 1 : q === 'high' ? 1.75 : 1.35) : (q === 'low' ? 1 : q === 'high' ? 2 : 1.5);
-  renderer.setPixelRatio(Math.min(dpr, cap));
+  game.basePixelRatio = Math.min(dpr, cap);
+  autoScale.restart({ level: autoLevels[q] }); // each quality setting has its own remembered level
+  renderer.setPixelRatio(game.basePixelRatio * autoScale.scale);
   gfx.setQuality(stage.isTouch ? (q === 'high' ? 'medium' : 'low') : q);
   gfx.resize(stage.width, stage.height);
   renderer.shadowMap.enabled = q !== 'low';
-  if (game.track && game.track.sun) game.track.sun.castShadow = q !== 'low';
+  if (game.track) applyShadowQuality(game.track);
   scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+  // Shadows on / off changes every shader: rebuild them now, not one by one as things appear.
+  if (game.race) gfx.warmUp(game.race.warmupObjects ? game.race.warmupObjects() : []);
+}
+
+/** Sun shadows by quality: off on low; a 2048 map only on desktop "high", 1024 elsewhere (a quarter of the pixels). */
+function applyShadowQuality(track) {
+  const sun = track.sun;
+  if (!sun) return;
+  const q = game.quality;
+  sun.castShadow = q !== 'low';
+  const size = q === 'high' && !stage.isTouch ? 2048 : 1024;
+  if (sun.shadow.mapSize.x !== size) {
+    sun.shadow.mapSize.set(size, size);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } // rebuilt at the new size
+  }
 }
 
 function applySettings(s) {
@@ -75,6 +130,7 @@ function applySettings(s) {
   gameCam.shakeEnabled = s.cameraShake !== false;
   if (s.cameraView) gameCam.setMode(s.cameraView);
   if (s.quality !== game.quality) { game.quality = s.quality; applyQuality(s.quality); }
+  autoScale.setEnabled(s.autoRes !== false);
 }
 
 function resize() {
@@ -104,7 +160,7 @@ function loadTrack(id) {
   const sample0 = track.sample, project0 = track.project;
   track.sample = (t, out) => { const r = sample0(t, out); r.halfWidth += pad; return r; };
   track.project = (p, hint, out) => { const r = project0(p, hint, out); r.halfWidth += pad; return r; };
-  if (track.sun) track.sun.castShadow = game.quality !== 'low';
+  applyShadowQuality(track);
   gfx.prepareTrack(track);
   gameCam.resetFly();
   gameCam.snap();
@@ -210,6 +266,9 @@ function startRace(config) {
   audio.startMusic('race');
   // Prime transforms so the first rendered frame is correct.
   race.update(0.0001, controls);
+  // Compile the race's shaders during the countdown rather than the first time an item is used.
+  gfx.warmUp(race.warmupObjects ? race.warmupObjects() : []);
+  autoScale.restart(); // judge this race afresh, starting from the remembered level
 }
 
 function distVolume(car) {
@@ -635,6 +694,8 @@ function updateHUD() {
 function frame(now) {
   requestAnimationFrame(frame);
   lastFrameAt = performance.now();
+  if (measuringFrames()) { autoScale.frame(now - last); rememberAutoLevel(); } // the real interval, before clamping and smoothing
+  else autoScale.frame(0, false);
   let dt = (now - last) / 1000;
   last = now;
   if (dt > 0.1) dt = 0.1;
@@ -733,4 +794,4 @@ audio.startMusic('menu');
 requestAnimationFrame(frame);
 
 // Debug handle for automated testing.
-window.__game = { game, net, mp, gfx, mpEnter, mpStart, ui, audio, renderer, scene, camera, startRace, toMenu, TRACKS, CARS, ITEMS };
+window.__game = { game, net, mp, gfx, autoScale, mpEnter, mpStart, ui, audio, renderer, scene, camera, startRace, toMenu, TRACKS, CARS, ITEMS };

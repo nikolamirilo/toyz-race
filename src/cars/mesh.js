@@ -580,7 +580,8 @@ export function createCarMesh(carId, colorOverride) {
     const g = b.build(bucket);
     if (!g) return;
     const mesh = new THREE.Mesh(g, material);
-    mesh.castShadow = true;
+    // Lamps and glow strips sit inside the body's shadow: drawing them into the shadow map only costs draw calls.
+    mesh.castShadow = bucket === 'paint' || bucket === 'glass';
     mesh.name = bucket;
     body.add(mesh);
   };
@@ -596,7 +597,7 @@ export function createCarMesh(carId, colorOverride) {
   ab.cyl(0.03, 0.04, 0, 0.02, 0, 'y', GREY, 'paint', 6);
   ab.sphere(0.05, 0, 0.58, 0, A === '#ffffff' || A === '#fff3d6' ? '#ff5a36' : A, 'paint', 1, 1, 1, 8);
   const antenna = new THREE.Mesh(ab.build('paint'), M.paint);
-  antenna.castShadow = true;
+  antenna.castShadow = false; // a hair-thin shadow, a draw call per car per frame
   antenna.name = 'antenna';
   antenna.position.set(info.antenna[0], info.antenna[1], info.antenna[2]);
   antenna.rotation.x = -0.12;

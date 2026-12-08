@@ -23,6 +23,8 @@ const _q = new THREE.Quaternion();
 const _qUp = new THREE.Quaternion();
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _rc = {};
+const _pr = {};
+const _sp = { pos: new THREE.Vector3(), tangent: new THREE.Vector3(), right: new THREE.Vector3(), halfWidth: 0 };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 export class Kickables {
@@ -143,7 +145,7 @@ export class Kickables {
     v.y -= G * dt;
     p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt;
 
-    const pr = track.project(p, Number.isFinite(it.t) ? it.t : undefined);
+    const pr = track.project(p, Number.isFinite(it.t) ? it.t : undefined, _pr);
     if (!pr || !Number.isFinite(pr.y)) { this._home(it); return; }
     it.t = pr.t;
     let ground = pr.y;
@@ -152,7 +154,7 @@ export class Kickables {
     const lim = Math.max(0.3, pr.halfWidth - k.radius * 0.9);
     if (pr.lateral > lim || pr.lateral < -lim) {
       const side = pr.lateral > 0 ? 1 : -1;
-      const sp = track.sample(pr.t);
+      const sp = track.sample(pr.t, _sp);
       const nx = sp.right.x * side, nz = sp.right.z * side;   // outward
       const over = Math.abs(pr.lateral) - lim;
       p.x -= nx * over; p.z -= nz * over;

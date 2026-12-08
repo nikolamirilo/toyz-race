@@ -473,13 +473,15 @@ export class TrackContext {
     sun.target.position.set(target.x, 0, target.z);
     sun.position.set(target.x, 0, target.z).addScaledVector(this.sunDir, 320);
     sun.target.updateMatrixWorld();
-    if (range !== this._shadowRange) {
+    const size = sun.shadow.mapSize.x; // the integrator may lower it on slower settings
+    if (range !== this._shadowRange || size !== this._shadowSize) {
       this._shadowRange = range;
+      this._shadowSize = size;
       const cam = sun.shadow.camera;
       cam.left = -range; cam.right = range; cam.top = range; cam.bottom = -range;
       cam.near = 10; cam.far = 320 + range * 2.2 + 120;
       cam.updateProjectionMatrix();
-      sun.shadow.normalBias = Math.min(0.3, ((range * 2) / 2048) * 1.6);
+      sun.shadow.normalBias = Math.min(0.3, ((range * 2) / size) * 1.6); // about 1.6 shadow texels
     }
   }
   /** Gradient sky dome (world aligned). stops: [[height 0..1, hex], ...] from horizon (0) to zenith (1). */

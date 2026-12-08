@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 // Three chase distances. 'far' is the original default view.
 export const CAMERA_VIEWS = ['close', 'medium', 'far'];
+const _ground = {}; // reused road projection
+
 const MODES = [
   { id: 'close', name: 'Close', dist: 3.0, height: 1.3, look: 3.2, lookY: 0.65, stiff: 7.0, fovAdd: 0 },
   { id: 'medium', name: 'Medium', dist: 4.7, height: 2.0, look: 3.1, lookY: 0.8, stiff: 6.2, fovAdd: 0 },
@@ -59,7 +61,7 @@ export class GameCamera {
     this._pos.set(car.pos.x - sx * m.dist, car.pos.y + m.height, car.pos.z - cz * m.dist);
     // Keep the camera above the road surface behind the car.
     if (track && m.dist > 0) {
-      const p = track.project(this._pos, car.trackT);
+      const p = track.project(this._pos, car.trackT, _ground);
       if (this._pos.y < p.y + 1.2) this._pos.y = p.y + 1.2;
     }
     this._look.set(car.pos.x + sx * m.look, car.pos.y + m.lookY, car.pos.z + cz * m.look);

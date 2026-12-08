@@ -43,8 +43,9 @@ Track object:
   background,       // THREE.Color or THREE.Texture for scene.background
   fog,              // THREE.Fog | null
   length,           // centerline length in units
-  sample(t),        // -> { pos: Vector3 (on road surface), tangent: Vector3 (unit), right: Vector3 (unit, horizontal), halfWidth }
-  project(pos, hintT), // -> { t, lateral, y, halfWidth }  nearest centerline point. lateral is signed along `right`.
+  sample(t, out?),  // -> { pos: Vector3 (on road surface), tangent: Vector3 (unit), right: Vector3 (unit, horizontal), halfWidth }
+                    //    pass `out` (same shape, own Vector3s) to fill it instead of allocating: do so in per-frame code
+  project(pos, hintT, out?), // -> { t, lateral, y, halfWidth }  nearest centerline point. lateral is signed along `right`.
                        //    y = road surface height there. hintT (optional) = previous t for a fast local search;
                        //    without hintT do a global search. Must be fast (called ~10x per frame) and allocation-free-ish.
   startGrid,        // 8 x { pos: Vector3, heading: number } — 2-wide staggered grid BEHIND the line (t slightly < 1), slot 0 = pole
@@ -170,6 +171,8 @@ race.on(event, cb);  // events:
                      //  'kick' (car, kind, strength) — a car knocked a kickable prop flying
                      //  'jump' (car, speed) — left a ramp's lip; 'touchdown' (car, strength) — hard landing after air time
                      //  (kick / jump / touchdown are cosmetic: computed on every peer, never sent over the network)
+race.warmupObjects(); // -> Object3D[] one of each mesh the race can spawn later (item projectiles, rings, clouds),
+                     //    so the integrator can compile their shaders before GO instead of stalling mid-race
 race.dispose();      // removes everything it added to the scene
 ```
 
@@ -206,7 +209,7 @@ ui.showPause(); ui.hidePause();    // pause overlay with Resume / Restart / Quit
 ui.showResults({ standings, mode, trackName, newRecord, championship /* {round, rounds, table:[{name, points, isPlayer}], final} | null */ });
                                    // buttons: Next race (championship) / Race again / Menu  -> onNextRace / onRestart / onQuit
 ui.hideResults();
-ui.getSettings();                  // { masterVolume 0..1, musicVolume 0..1, sfxVolume 0..1, quality: 'low'|'medium'|'high', playerName, cameraShake: bool }
+ui.getSettings();                  // { masterVolume 0..1, musicVolume 0..1, sfxVolume 0..1, quality: 'low'|'medium'|'high', autoRes: bool, playerName, cameraShake: bool }
 ui.records;                        // helper: { getBestLap(trackId), setBestLap(trackId, t), getBestRace(trackId, laps), setBestRace(...) } via localStorage
 ```
 
@@ -239,6 +242,17 @@ audio.setMuted(bool);
 
 Renderer, scene lifecycle, game state machine (menu / racing / paused / results), chase + alternative cameras,
 keyboard input, attract mode, championship flow, wiring events to UI + audio.
+
+Smoothness rules:
+- `gfx.warmUp(extra)` compiles every shader the scene (plus `race.warmupObjects()`) needs, for the target it is
+  really drawn into (the post-processing buffer or the screen). Called at race start and after a quality change:
+  three.js otherwise compiles a shader the first time something is drawn, and that frame stalls.
+- Sun shadows follow quality: none on low, a 1024 map on medium and on touch devices, 2048 only on desktop high.
+  Small emissive parts (lights, glow, antenna) do not cast shadows.
+- Automatic render resolution (src/core/autoscale.js, setting `autoRes`, on by default): during races, when the
+  median frame time stays above ~19 ms (52 fps) the pixel ratio steps down (×0.85 … ×0.5 of the quality's cap);
+  after a smooth stretch it tries one step up again. Two steps that do not make frames faster (a browser frame cap,
+  a CPU-bound device) are undone. The level per quality is remembered in localStorage `toyzrace.autoscale`.
 
 ## PWA (src/pwa/)
 

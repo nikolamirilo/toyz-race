@@ -3,6 +3,9 @@
 import { Vector3 } from 'three';
 import { maxYawRate, maxLateralAccel, brakeDecel, wrapAngle } from './car.js';
 
+// reused every frame instead of a fresh result object per call (less garbage to collect mid-race)
+const _look = { pos: new Vector3(), tangent: new Vector3(), right: new Vector3(), halfWidth: 0 };
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 // ---- per-track cached analysis ---------------------------------------------------------------------------
@@ -243,7 +246,7 @@ export class AIDriver {
     const Ld = clamp(4.5 + aspeed * 0.32, 5, 17);
     let tl = car.trackT + Ld / L;
     tl -= Math.floor(tl);
-    const s = track.sample(tl);
+    const s = track.sample(tl, _look);
     const lane = clamp(this._lane, -(s.halfWidth - car.radius - 0.6), s.halfWidth - car.radius - 0.6);
     const dx = s.pos.x + s.right.x * lane - car.pos.x;
     const dz = s.pos.z + s.right.z * lane - car.pos.z;
