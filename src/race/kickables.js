@@ -6,7 +6,12 @@
 //
 // Cosmetic physics: every machine simulates its own copy (multiplayer included), and the car that hits a
 // prop only feels a light thump (CAR_SHARE of the real recoil), so copies drifting apart changes nothing.
+//
+// Temporary props (`spawn()`, e.g. the Block Party item): same physics, no home. They pop in, live for `life`
+// seconds, shrink away and are removed; heavier ones (`mass`, `share`) really cost the car speed. The default
+// mesh is a pooled toy block (one geometry, four paints) under race.root.
 import * as THREE from 'three';
+import { canvasTexture } from './particles.js';
 
 const G = 28;              // a touch floatier than the cars (30)
 const CAR_TOP = 0.95;      // height of a car body above its ground point, for the vertical overlap test
@@ -17,6 +22,8 @@ const POP_MIN = 2.5, POP_GAIN = 0.3, POP_MAX = 15;   // upward kick: POP_MIN + P
 const REST_TIME = 3.5;     // a displaced prop lying still this long goes home
 const MAX_AWAY = 16;       // ...and after this long whatever it is doing
 const SHRINK_TIME = 0.25, GROW_TIME = 0.4;
+const MAX_TEMPS = 24;      // temporary props alive at once (the oldest makes room)
+const BLOCK_COLORS = [0xff4d4d, 0x3d8bff, 0xffd23f, 0x41d67a];
 
 const _axis = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -42,6 +49,122 @@ export class Kickables {
     }));
     this.time = 0;
     for (const it of this.items) this._home(it);
+    this.temps = [];           // temporary props (spawn())
+    this._all = this.items.slice(); // items + temps: what update() walks
+    this._free = [];           // pooled block groups
+    this._blockGeo = null; this._blockMats = null; this._blockTex = null;
+    this._blockN = 0;
+  }
+
+  // ---- temporary props ----------------------------------------------------------------------------------
+  _blockRes() {
+    if (this._blockGeo) return;
+    this._blockGeo = new THREE.BoxGeometry(1, 1, 1);
+    // one greyscale face (frame + a big dot) tinted by the four paints
+    this._blockTex = canvasTexture(64, (ctx, S) => {
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, S, S);
+      ctx.fillStyle = '#9a9a9a'; ctx.fillRect(0, 0, S, 7); ctx.fillRect(0, S - 7, S, 7); ctx.fillRect(0, 0, 7, S); ctx.fillRect(S - 7, 0, 7, S);
+      ctx.fillStyle = '#c4c4c4'; ctx.beginPath(); ctx.arc(S / 2, S / 2, S * 0.24, 0, Math.PI * 2); ctx.fill();
+    });
+    this._blockMats = BLOCK_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, map: this._blockTex, roughness: 0.55, metalness: 0.02 }));
+  }
+
+  _blockMesh(size, paint) {
+    this._blockRes();
+    let g = this._free.pop();
+    if (!g) {
+      g = new THREE.Group();
+      g.name = 'kickable-temp';
+      const m = new THREE.Mesh(this._blockGeo, this._blockMats[0]);
+      m.castShadow = true;
+      g.add(m);
+    }
+    const m = g.children[0];
+    m.material = this._blockMats[((paint % 4) + 4) % 4];
+    m.scale.setScalar(size);
+    return g;
+  }
+
+  /**
+   * A temporary prop: `spawn({ kind, x, y, z, radius, life })` (y = road surface under it). Optional: `mesh` (your
+   * own Object3D pivoted at the prop's centre, already in the scene; default: a pooled toy block), `heading`, `paint`
+   * (0..3), `mass`, `bounce`, `roll`, `rest`, `height` (defaults: a block of that radius), `share` (how much of the
+   * recoil the car feels, default 0.3), `vy` (initial pop), `onEnd(prop)`. Returns the prop, or null.
+   */
+  spawn(o) {
+    if (!o || !Number.isFinite(o.x) || !Number.isFinite(o.z)) return null;
+    while (this.temps.length >= MAX_TEMPS) this._drop(this.temps[0]);
+    const radius = o.radius > 0 ? o.radius : 0.8;
+    const own = !o.mesh;
+    const mesh = o.mesh || this._blockMesh(radius * 1.5, o.paint != null ? o.paint | 0 : this._blockN++);
+    const rest = o.rest > 0 ? o.rest : 0.75 * radius;
+    const k = {
+      kind: o.kind || 'block', mesh, x: o.x, y: +o.y || 0, z: o.z, radius,
+      rest, height: o.height > 0 ? o.height : rest * 2,
+      mass: o.mass > 0 ? o.mass : 0.24, bounce: o.bounce >= 0 ? o.bounce : 0.4, roll: !!o.roll,
+      share: o.share > 0 ? o.share : CAR_SHARE,
+    };
+    const it = {
+      k, mesh,
+      pos: new THREE.Vector3(k.x, k.y + rest, k.z), vel: new THREE.Vector3(0, o.vy > 0 ? o.vy : 0, 0), spin: new THREE.Vector3(),
+      t: NaN, ground: k.y, onGround: !(o.vy > 0),
+      awake: true, still: 0, away: 0,
+      phase: 2, phaseT: 0,
+      lastHit: null, lastHitAt: -1,
+      temp: true, own, life: o.life > 0 ? o.life : 10, dead: false, onEnd: typeof o.onEnd === 'function' ? o.onEnd : null,
+    };
+    mesh.position.copy(it.pos);
+    mesh.quaternion.identity();
+    if (o.heading) mesh.rotation.y = o.heading;
+    mesh.scale.setScalar(0.001);
+    if (own && this.race.root) this.race.root.add(mesh);
+    this.temps.push(it);
+    this._all.push(it);
+    return it;
+  }
+
+  /** remove a temporary prop right now */
+  _drop(it) {
+    if (!it || !it.temp) return;
+    let i = this.temps.indexOf(it);
+    if (i >= 0) this.temps.splice(i, 1);
+    i = this._all.indexOf(it);
+    if (i >= 0) this._all.splice(i, 1);
+    it.dead = true;
+    const m = it.mesh;
+    if (m && m.parent) m.parent.remove(m);
+    if (it.own && m) this._free.push(m);
+    if (it.onEnd) { const f = it.onEnd; it.onEnd = null; f(it); }
+  }
+
+  /** a shock at (x, z): every prop within `radius` (and not far above / below `y`) jumps away from it */
+  blast(x, y, z, radius, speed = 9, up = 7) {
+    const all = this._all;
+    for (let i = 0; i < all.length; i++) {
+      const it = all[i];
+      if (it.phase === 1) continue;
+      const dx = it.pos.x - x, dz = it.pos.z - z, d = Math.hypot(dx, dz);
+      if (d > radius || Math.abs(it.pos.y - y) > 4) continue;
+      const f = 1 - 0.6 * (d / radius), inv = d > 1e-3 ? 1 / d : 0;
+      if (!it.awake) this._wake(it);
+      it.vel.x += dx * inv * speed * f; it.vel.z += dz * inv * speed * f;
+      it.vel.y = Math.max(it.vel.y, up * f);
+      it.onGround = false;
+      it.spin.set(dz * inv * 6, 0, -dx * inv * 6);
+      it.still = 0; it.away = 0;
+    }
+  }
+
+  /** one instance of everything a temporary block shows, for the shader warm-up (see Weapons.warmGroup) */
+  warm(group) {
+    this._blockRes();
+    for (let i = 0; i < this._blockMats.length; i++) {
+      const m = new THREE.Mesh(this._blockGeo, this._blockMats[i]);
+      m.castShadow = true;
+      m.frustumCulled = false;
+      group.add(m);
+    }
+    return group;
   }
 
   _home(it) {
@@ -61,19 +184,31 @@ export class Kickables {
 
   /** put everything back where it started (race over / disposed) */
   reset() {
+    while (this.temps.length) this._drop(this.temps[this.temps.length - 1]);
+    this._free.length = 0;
+    if (this._blockGeo) {
+      this._blockGeo.dispose();
+      for (const m of this._blockMats) m.dispose();
+      if (this._blockTex) this._blockTex.dispose();
+      this._blockGeo = this._blockMats = this._blockTex = null;
+    }
     for (const it of this.items) { it.phase = 0; this._home(it); }
   }
 
+  dispose() { this.reset(); }
+
   update(dt, cars) {
-    if (!this.items.length || !(dt > 0)) return;
+    if (!this._all.length || !(dt > 0)) return;
     this.time += dt;
-    const items = this.items;
-    for (let i = 0; i < items.length; i++) {
+    const items = this._all;
+    for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
+      if (it.temp && !it.dead && it.phase !== 1 && (it.life -= dt) <= 0) { it.phase = 1; it.phaseT = 0; }
       if (it.phase) this._animatePhase(it, dt);
+      if (it.dead) continue; // (a temporary prop that just shrank away: already off the list)
       if (it.phase !== 1) for (let c = 0; c < cars.length; c++) this._hitCar(it, cars[c]);
     }
-    for (let i = 0; i < items.length; i++) if (items[i].awake) this._step(items[i], dt);
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].awake) this._step(items[i], dt); // (backwards: a step can drop a temp)
     // props bump into each other
     for (let i = 0; i < items.length; i++) {
       const a = items[i];
@@ -105,7 +240,7 @@ export class Kickables {
     const vrel = (it.vel.x - cv.x) * nx + (it.vel.z - cv.z) * nz;
     if (!it.awake) this._wake(it);
     if (vrel >= 0) return;
-    const mp = k.mass, mc = (car.def && car.def.mass) || 1;
+    const mp = k.mass, mc = ((car.def && car.def.mass) || 1) * (car.massMul > 0 ? car.massMul : 1);
     const j = (-(1 + CAR_RESTITUTION) * vrel) / (1 / mp + 1 / mc);
     it.vel.x += (nx * j) / mp;
     it.vel.z += (nz * j) / mp;
@@ -119,8 +254,9 @@ export class Kickables {
     if (!k.roll) { it.spin.x += (rnd() - 0.5) * 6; it.spin.z += (rnd() - 0.5) * 6; }
     // the car feels a little thump (remote cars belong to their owners: leave them alone)
     if (!car.puppet && !car.frozen) {
-      const dv = ((j / mc) * CAR_SHARE);
+      const dv = ((j / mc) * (k.share || CAR_SHARE));
       cv.x -= nx * dv; cv.z -= nz * dv;
+      if (k.share > CAR_SHARE && Number.isFinite(car.speed)) car.speed -= dv * (nx * Math.sin(car.heading || 0) + nz * Math.cos(car.heading || 0));
     }
     it.still = 0; it.away = 0;
     if (s > 3 && (it.lastHit !== car || this.time - it.lastHitAt > 0.3)) {
@@ -144,7 +280,7 @@ export class Kickables {
     p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt;
 
     const pr = track.project(p, Number.isFinite(it.t) ? it.t : undefined);
-    if (!pr || !Number.isFinite(pr.y)) { this._home(it); return; }
+    if (!pr || !Number.isFinite(pr.y)) { if (it.temp) this._drop(it); else this._home(it); return; }
     it.t = pr.t;
     let ground = pr.y;
 
@@ -272,6 +408,12 @@ export class Kickables {
     it.away += dt;
     const sp = Math.hypot(hs, v.y);
     if (it.onGround && sp < 0.5) it.still += dt; else it.still = 0;
+    if (it.temp) {
+      // no home: it sleeps where it stopped until something hits it, and its life runs out in update()
+      if (p.y < -40) this._drop(it);
+      else if (it.still > 0.8) { it.awake = false; v.set(0, 0, 0); it.spin.set(0, 0, 0); it.mesh.position.copy(p); }
+      return;
+    }
     const atHome = Math.hypot(p.x - k.x, p.z - k.z) < 0.4;
     if (atHome && it.still > 0.6 && !it.phase) {
       // knocked over and stopped right where it lives: just stand it back up
@@ -296,6 +438,7 @@ export class Kickables {
     if (it.phase === 1) {
       const a = Math.min(1, it.phaseT / SHRINK_TIME);
       it.mesh.scale.setScalar(Math.max(0.001, 1 - a));
+      if (a >= 1 && it.temp) { this._drop(it); return; }
       if (a >= 1) { this._home(it); it.phase = 2; it.phaseT = 0; it.mesh.scale.setScalar(0.001); }
     } else if (it.phase === 2) {
       const a = Math.min(1, it.phaseT / GROW_TIME);

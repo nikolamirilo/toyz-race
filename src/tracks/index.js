@@ -1,5 +1,7 @@
 // Toyz Race — tracks module. See CONTRACT.md.
 import { buildCenterline, createTrack } from './builder.js';
+
+export { SURFACES } from './builder.js';
 import { garden } from './garden.js';
 import { kitchen } from './kitchen.js';
 import { toyshop } from './toyshop.js';
@@ -18,6 +20,7 @@ const meta = (d) => {
     difficulty: d.difficulty,
     defaultLaps: d.defaultLaps,
     lengthLabel: `${Math.round(line.L)} m`,
+    features: (d.features || []).slice(), // short labels for the track-select screen
   };
 };
 

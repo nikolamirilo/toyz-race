@@ -5,6 +5,16 @@ import { clamp, fmtTime, ordinalSuffix, retrigger } from './util.js';
 
 const MAP_INTERVAL_MS = 50;
 const SPEED_SCALE = 3.6; // units/s -> "km/h" style number
+const TOAST_KINDS = ['trick', 'boost', 'bonus', 'warn'];
+const TOAST_MS = 1900;
+
+/** 12450 -> "12,450" */
+function fmtScore(n) {
+  const neg = n < 0;
+  let s = String(Math.abs(n));
+  for (let i = s.length - 3; i > 0; i -= 3) s = s.slice(0, i) + ',' + s.slice(i);
+  return neg ? '-' + s : s;
+}
 
 /**
  * Per-frame HUD controller over the markup rendered by react/Hud.jsx (`node` = .tr-hud, `fx` = countdown / banner layer).
@@ -35,6 +45,44 @@ export function createHUD(node, fx) {
   const speedEl = q('.tr-h-speed');
   const arcEl = q('.tr-h-arc');
   const wrongEl = q('.tr-h-wrong');
+  const powerEl = q('.tr-h-power');
+  const pwFill = q('.tr-h-pwbar i');
+  const darcsEl = q('.tr-h-darcs');
+  const darcEls = Array.from(node.querySelectorAll('.tr-h-darc'));
+  const pipsEl = q('.tr-h-pips');
+  const pipEls = Array.from(node.querySelectorAll('.tr-h-pips span i'));
+  const draftEl = q('.tr-h-draft');
+  const draftFill = q('.tr-h-draft span i');
+  const timerEl = q('.tr-h-timer');
+  const elimEl = q('.tr-h-elim');
+  const ghostEl = q('.tr-h-ghost');
+  const jamEl = q('.tr-h-jam');
+  const comboEl = q('.tr-h-combo');
+  const comboFill = q('.tr-h-combobar i');
+  const toastsEl = q('.tr-h-toasts');
+  const toastEls = Array.from(node.querySelectorAll('.tr-h-toast'));
+  const sfx = {
+    mud: fx.querySelector('.tr-sfx-mud'),
+    jam: fx.querySelector('.tr-sfx-jam'),
+    squash: fx.querySelector('.tr-sfx-squash'),
+    flash: fx.querySelector('.tr-sfx-flash'),
+  };
+  const mudBlobs = Array.from(sfx.mud.children);
+  /** class toggle behind a cached value */
+  function flag(key, el, cls, on) {
+    if (last[key] !== on) {
+      last[key] = on;
+      el.classList.toggle(cls, on);
+    }
+  }
+  /** 0..1 fill of a bar (<i> scaled from the left), in 2% steps */
+  function fill(key, el, v) {
+    const p = Math.round(clamp(v || 0, 0, 1) * 50);
+    if (last[key] !== p) {
+      last[key] = p;
+      el.style.transform = 'scaleX(' + p / 50 + ')';
+    }
+  }
   const countEl = fx.querySelector('.tr-h-count');
   const flashEl = fx.querySelector('.tr-h-flash');
   const mapBox = q('.tr-h-map');
@@ -267,6 +315,130 @@ export function createHUD(node, fx) {
       wrongEl.classList.toggle('on', wrong);
     }
 
+    // ---- "game feel" widgets (CONTRACT-FEEL.md 5.1): absent / null hides the widget
+    flag('lvl2', itemEl, 'lvl2', d.itemLevel === 2 && !!d.item);
+
+    const hasMeter = d.meter != null;
+    flag('pw', powerEl, 'on', hasMeter);
+    if (hasMeter) {
+      fill('pwf', pwFill, d.meter);
+      flag('pwr', powerEl, 'ready', !!d.meterReady);
+      const sp = d.special;
+      const spKey = sp ? (sp.name || '') + '|' + (sp.icon || '') : '';
+      if (last.sp !== spKey) {
+        last.sp = spKey;
+        text.pwn.data = (sp && sp.name) || 'POWER';
+        text.pwic.data = (sp && sp.icon) || '★';
+      }
+    }
+
+    // drift charge: segment i is full below the current tier, fills with driftCharge at it
+    const tier = clamp(d.driftTier | 0, 0, 3);
+    const charge = tier >= 3 ? 1 : clamp(d.driftCharge || 0, 0, 1);
+    const drifting = tier > 0 || charge > 0.02;
+    if (last.dOn !== drifting) {
+      last.dOn = drifting;
+      darcsEl.classList.toggle('on', drifting);
+      pipsEl.classList.toggle('on', drifting);
+    }
+    if (drifting || last.dq !== 0) {
+      if (last.dTier !== tier) {
+        darcsEl.classList.remove('t' + (last.dTier | 0));
+        pipsEl.classList.remove('t' + (last.dTier | 0));
+        darcsEl.classList.add('t' + tier);
+        pipsEl.classList.add('t' + tier);
+        if (tier > (last.dTier | 0)) {
+          retrigger(darcsEl, 'up');
+          retrigger(pipsEl, 'up');
+        }
+        last.dTier = tier;
+      }
+      const dq = drifting ? tier * 100 + Math.round(charge * 50) : 0;
+      if (last.dq !== dq) {
+        last.dq = dq;
+        for (let i = 0; i < 3; i++) {
+          const f = !drifting ? 0 : tier > i ? 1 : tier === i ? Math.round(charge * 50) / 50 : 0;
+          darcEls[i].style.strokeDashoffset = String(100 - f * 100);
+          pipEls[i].style.transform = 'scaleX(' + f + ')';
+        }
+      }
+    }
+
+    const draft = d.draft > 0.03 ? d.draft : 0;
+    flag('draft', draftEl, 'on', draft > 0);
+    if (draft > 0) {
+      fill('draftf', draftFill, draft);
+      flag('draftfull', draftEl, 'full', draft >= 0.98);
+    }
+
+    // stunt mode: big timer + score
+    const stunt = d.timeLeft != null;
+    flag('stunt', node, 'stunt', stunt);
+    if (stunt) {
+      const ds = Math.max(0, Math.ceil(d.timeLeft * 10 - 1e-6)); // tenths
+      if (last.tl !== ds) {
+        last.tl = ds;
+        const sec = Math.floor(ds / 10);
+        const ss = sec % 60;
+        text.tleft.data = Math.floor(sec / 60) + ':' + (ss < 10 ? '0' : '') + ss + '.' + (ds % 10);
+        flag('tlow', timerEl, 'low', ds <= 100);
+      }
+    }
+    const score = d.score != null ? Math.round(d.score) : null;
+    if (score != null && last.score !== score) {
+      last.score = score;
+      const str = fmtScore(score);
+      text.score.data = str;
+      text.cscore.data = str;
+      if (stunt && last.scoreInit) retrigger(text.score.parentNode, 'pop');
+      last.scoreInit = true;
+    }
+    const combo = d.combo > 1 && (d.comboTime == null || d.comboTime > 0) ? Math.round(d.combo) : 0;
+    flag('combo', comboEl, 'on', combo > 0);
+    if (combo > 0) {
+      if (last.combon !== combo) {
+        last.combon = combo;
+        text.combo.data = 'x' + combo;
+        comboEl.setAttribute('data-x', String(Math.min(5, combo)));
+        retrigger(comboEl, 'pop');
+      }
+      fill('combof', comboFill, d.comboTime == null ? 1 : d.comboTime);
+    } else last.combon = 0;
+
+    // elimination countdown
+    const el = d.elim || null;
+    flag('elim', elimEl, 'on', !!el);
+    if (el) {
+      const secs = Math.max(0, Math.ceil((el.secondsLeft || 0) - 1e-6));
+      if (last.elims !== secs) {
+        last.elims = secs;
+        text.elims.data = String(secs);
+        flag('elimhot', elimEl, 'hot', secs <= 5);
+        if (secs <= 5) retrigger(elimEl, 'tick');
+      }
+      if (el.alive != null && last.elima !== el.alive) {
+        last.elima = el.alive;
+        text.elima.data = el.alive + ' LEFT';
+      }
+      const danger = !!el.danger;
+      if (last.elimd !== danger) {
+        last.elimd = danger;
+        elimEl.classList.toggle('danger', danger);
+        text.elimt.data = danger ? "YOU'RE LAST! OUT IN" : 'KNOCKOUT IN';
+      }
+    }
+
+    flag('jam', jamEl, 'on', !!d.jammed);
+
+    const gd = d.ghostDelta != null && isFinite(d.ghostDelta) ? Math.round(d.ghostDelta * 100) : null;
+    flag('ghost', ghostEl, 'on', gd != null);
+    if (gd != null && last.gd !== gd) {
+      last.gd = gd;
+      const a = Math.abs(gd);
+      text.ghost.data = (gd > 0 ? '+' : gd < 0 ? '-' : '') + Math.floor(a / 100) + '.' + (a % 100 < 10 ? '0' : '') + (a % 100);
+      flag('ghosta', ghostEl, 'ahead', gd < 0);
+    }
+
     if (d.minimap) drawMap(d.minimap, now);
   }
 
@@ -293,7 +465,59 @@ export function createHUD(node, fx) {
     }, dur);
   }
 
+  // ---- stacking toasts (ui.popup): a small pool of nodes, the newest is appended at the bottom
+  let toastNext = 0;
+  function popup(str, opts) {
+    const o = opts || {};
+    const n = toastEls[toastNext];
+    toastNext = (toastNext + 1) % toastEls.length;
+    const kind = TOAST_KINDS.includes(o.kind) ? o.kind : 'trick';
+    n.firstChild.textContent = String(str == null ? '' : str);
+    const pts = o.points;
+    n.lastChild.textContent = pts == null || pts === '' ? '' : typeof pts === 'number' ? (pts >= 0 ? '+' : '') + fmtScore(Math.round(pts)) : String(pts);
+    n.className = 'tr-h-toast ' + kind;
+    toastsEl.appendChild(n);
+    retrigger(n, 'run');
+    clearTimeout(n._t);
+    n._t = setTimeout(() => n.classList.remove('run'), TOAST_MS);
+  }
+
+  // ---- full-screen effects (ui.screenFx), on the always-on fx layer
+  const SFX_MS = { mud: 2400, jam: 1500, flash: 260, squash: 1200 };
+  function screenFx(name, ms) {
+    const n = sfx[name];
+    if (!n) return;
+    const dur = ms > 0 ? ms : SFX_MS[name];
+    n.style.setProperty('--d', Math.round(dur) + 'ms');
+    if (name === 'mud') {
+      // new splat pattern every time; the centre of the picture stays readable
+      for (let i = 0; i < mudBlobs.length; i++) {
+        const b = mudBlobs[i];
+        const side = i % 2 ? 1 : -1;
+        const x = 50 + side * (12 + Math.random() * 34);
+        const y = 6 + Math.random() * 62;
+        const size = 9 + Math.random() * 13;
+        b.style.cssText = 'left:' + x.toFixed(1) + '%;top:' + y.toFixed(1) + '%;width:' + size.toFixed(1) + 'em;height:' + (size * (0.75 + Math.random() * 0.4)).toFixed(1) +
+          'em;animation-delay:' + Math.round(Math.random() * 140) + 'ms;--rot:' + Math.round(Math.random() * 360) + 'deg';
+      }
+    }
+    retrigger(n, 'run');
+    clearTimeout(n._t);
+    n._t = setTimeout(() => n.classList.remove('run'), dur + 260);
+  }
+  function clearFx() {
+    for (const k in sfx) {
+      clearTimeout(sfx[k]._t);
+      sfx[k].classList.remove('run');
+    }
+    for (let i = 0; i < toastEls.length; i++) {
+      clearTimeout(toastEls[i]._t);
+      toastEls[i].classList.remove('run');
+    }
+  }
+
   function reset() {
+    clearFx();
     clearTimeout(flashTimer);
     clearTimeout(flashTimer2);
     clearTimeout(countTimer);
@@ -302,6 +526,7 @@ export function createHUD(node, fx) {
     wrongEl.classList.remove('on');
     last.wrong = false;
     last.posInit = false;
+    last.scoreInit = false;
   }
 
   return {
@@ -310,6 +535,9 @@ export function createHUD(node, fx) {
     update,
     showCountdown,
     flashMessage,
+    popup,
+    screenFx,
+    powerEl,
     show() {
       if (visible) return;
       visible = true;

@@ -221,7 +221,9 @@ function duel(gap, opts = {}) {
 const count = (log, e, car, id) => log.filter((l) => l[0] === e && (!car || l[1] === car) && (!id || l[2] === id)).length;
 const sim = (race, secs, pc = null) => { for (let i = 0; i < secs * 60; i++) { race.update(DT, pc); } };
 
-ok(ITEMS.length === 9 && ITEMS.every((i) => i.id && i.name && i.icon && i.description) && new Set(ITEMS.map((i) => i.id)).size === 9, 'ITEMS: 9 well-formed entries');
+const ORIGINAL = ['rocket', 'turbo', 'glue', 'pulse', 'marble', 'shield', 'zaptow', 'shockcloud', 'pogo'];
+ok(ITEMS.length >= 9 && ITEMS.every((i) => i.id && i.name && i.icon && i.description) && new Set(ITEMS.map((i) => i.id)).size === ITEMS.length, 'ITEMS: ' + ITEMS.length + ' well-formed entries');
+ok(ORIGINAL.every((id, i) => ITEMS[i].id === id), 'ITEMS: the original nine come first, in the wire order');
 ok(['zaptow', 'shockcloud', 'pogo'].every((id) => ITEMS.some((i) => i.id === id) && ITEM_TUNING[id]), 'new items present: zaptow, shockcloud, pogo');
 
 { // rocket + edge-triggered fire
@@ -514,7 +516,7 @@ ok(['zaptow', 'shockcloud', 'pogo'].every((id) => ITEMS.some((i) => i.id === id)
   const lead = tally(1), last = tally(8);
   ok(lead.shield > last.shield * 2 && lead.glue > last.glue * 2, 'leaders get more defensive items');
   ok(last.turbo > lead.turbo * 2 && last.rocket > lead.rocket * 2, 'back markers get more turbo / rockets');
-  ok(ITEMS.every((i) => lead[i.id] > 0 && last[i.id] > 0), 'every item obtainable everywhere');
+  ok(ITEMS.every((i) => (lead[i.id] > 0 || i.id === 'bigpaw') && last[i.id] > 0), 'every item obtainable everywhere (the leader never gets the Big Paw)');
   ok(lead.shockcloud < 20000 * 0.015 && last.shockcloud > lead.shockcloud * 8, `storm is rare at the front (${lead.shockcloud} vs ${last.shockcloud} of 20000)`);
   ok(last.zaptow > lead.zaptow * 2 && lead.pogo > 1000 && last.pogo > 800, 'tow beam favours the pack, pogo everywhere');
   const pct = (c) => ITEMS.map((i) => i.id + ' ' + ((c[i.id] / 200) | 0) + '%').join(', ');

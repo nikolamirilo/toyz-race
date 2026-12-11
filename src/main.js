@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TRACKS, buildTrack } from './tracks/index.js';
+import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh } from './cars/index.js';
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
@@ -12,9 +13,22 @@ import { MULTIPLAYER } from './flags.js';
 import { createNameTags } from './core/nametags.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
+import { powerFor } from './race/powers.js';
+import { createPerf } from './core/perf.js';
+import { createSkidMarks } from './core/skidmarks.js';
+import { createTrails, TRAIL_COLORS } from './core/trails.js';
+import { createSpeedLines } from './core/speedfx.js';
+import { createHaptics } from './core/haptics.js';
+import { createGhosts } from './core/ghost.js';
+import { createProgress } from './core/progress.js';
 
 const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 const MAX_STEP = 1 / 60;
+const DRIFT_TIERS = carsModule.DRIFT_TIERS || [0.6, 1.3, 2.2];
+const TIER_COLORS = [TRAIL_COLORS.boost, TRAIL_COLORS.tier1, TRAIL_COLORS.tier2, TRAIL_COLORS.tier3];
+const BOOST_NAMES = ['', 'MINI BOOST', 'SUPER BOOST', 'ULTRA BOOST'];
+// every car shows its signature power on the select screen
+for (const c of CARS) c.power = powerFor(c.id);
 
 const stage = initStage();
 initPWA(); // offline cache + background updates; the notices are part of the UI (src/pwa/PwaLayer.jsx)
@@ -34,11 +48,28 @@ const gameCam = new GameCamera(camera);
 const gfx = createGraphics(renderer, scene, camera);
 const net = MULTIPLAYER ? createNet() : null;
 const nameTags = createNameTags(scene);
+const skids = createSkidMarks(scene);
+const trails = createTrails(scene);
+const speedLines = createSpeedLines(scene, camera);
+const haptics = createHaptics();
+const ghosts = createGhosts(scene);
+const progress = createProgress({ cars: CARS, tracks: TRACKS });
+let basePixelRatio = 1;
+// Adaptive resolution: drops the render scale when frames run long, probes back up when there is headroom.
+const perf = createPerf({
+  minScale: stage.isTouch ? 0.6 : 0.68,
+  apply(scale) {
+    renderer.setPixelRatio(basePixelRatio * scale);
+    gfx.resize(stage.width, stage.height);
+  },
+});
 const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 3, difficulty: 1, bots: 7 }, peerIds: [] };
 
 const input = createInput();
 const audio = createAudio();
-const controls = { throttle: 0, steer: 0, handbrake: false, fire: false };
+const controls = { throttle: 0, steer: 0, handbrake: false, fire: false, special: false };
+// hit-stop and slow motion scale the simulation clock only (single player, "motion effects" setting on)
+const timeFx = { hitStop: 0, slow: 0, slowLen: 1, slowScale: 1, scale: 1 };
 
 // ---------------------------------------------------------------- state
 const game = {
@@ -61,7 +92,9 @@ function applyQuality(q) {
   const dpr = window.devicePixelRatio || 1;
   // Phones get a lighter pipeline at the same setting: fewer pixels and no post-processing below "high".
   const cap = stage.isTouch ? (q === 'low' ? 1 : q === 'high' ? 1.75 : 1.35) : (q === 'low' ? 1 : q === 'high' ? 2 : 1.5);
-  renderer.setPixelRatio(Math.min(dpr, cap));
+  basePixelRatio = Math.min(dpr, cap);
+  renderer.setPixelRatio(basePixelRatio * perf.scale);
+  perf.reset();
   gfx.setQuality(stage.isTouch ? (q === 'high' ? 'medium' : 'low') : q);
   gfx.resize(stage.width, stage.height);
   renderer.shadowMap.enabled = q !== 'low';
@@ -73,6 +106,11 @@ function applySettings(s) {
   if (!s) return;
   audio.setVolumes({ master: s.masterVolume, music: s.musicVolume, sfx: s.sfxVolume });
   gameCam.shakeEnabled = s.cameraShake !== false;
+  game.motionFx = s.motionFx !== false;
+  gameCam.motion = game.motionFx;
+  speedLines.enabled = game.motionFx;
+  haptics.enabled = s.haptics !== false;
+  game.ghostOn = s.ghost !== false;
   if (s.cameraView) gameCam.setMode(s.cameraView);
   if (s.quality !== game.quality) { game.quality = s.quality; applyQuality(s.quality); }
 }
@@ -106,6 +144,9 @@ function loadTrack(id) {
   track.project = (p, hint, out) => { const r = project0(p, hint, out); r.halfWidth += pad; return r; };
   if (track.sun) track.sun.castShadow = game.quality !== 'low';
   gfx.prepareTrack(track);
+  skids.clear();
+  trails.clear();
+  perf.reset();
   gameCam.resetFly();
   gameCam.snap();
   game.flyT = 0;
@@ -130,16 +171,18 @@ function clearPreviewCar() {
   }
 }
 
-function ensurePreviewCar(carId) {
-  if (game.previewCarId === carId && game.previewCar) return;
+function ensurePreviewCar(carId, paintId) {
+  const key = carId + ':' + (paintId || '');
+  if (game.previewCarId === key && game.previewCar) return;
   clearPreviewCar();
-  const mesh = createCarMesh(carId);
+  const paint = paintId ? progress.paintFor(carId, paintId) : null;
+  const mesh = paint && paint.id !== 'stock' ? createCarMesh(carId, paint.color, paint.accent) : createCarMesh(carId);
   const slot = game.track.startGrid[0];
   mesh.position.copy(slot.pos);
   mesh.rotation.y = slot.heading;
   scene.add(mesh);
   game.previewCar = mesh;
-  game.previewCarId = carId;
+  game.previewCarId = key;
 }
 
 function onPreview(p) {
@@ -168,6 +211,11 @@ function isCarScreen() {
 // ---------------------------------------------------------------- race flow
 function endRace() {
   nameTags.clear();
+  ghosts.end();
+  speedLines.hide();
+  gfx.setSpeed(0);
+  setTimeScale(1);
+  timeFx.hitStop = 0; timeFx.slow = 0;
   if (game.race) {
     try { game.race.dispose(); } catch (e) { console.warn(e); }
     game.race = null;
@@ -181,20 +229,37 @@ function startRace(config) {
   camera.clearViewOffset();
   game.config = config;
   const track = loadTrack(config.trackId);
-  const timetrial = config.mode === 'timetrial';
+  const networked = !!config.net;
+  const mode = !networked && ['timetrial', 'elimination', 'stunt'].includes(config.mode) ? config.mode : 'race';
+  const timetrial = mode === 'timetrial';
+  const paint = networked ? null : progress.paintFor(config.carId, config.paintId || progress.getPaint(config.carId));
   const race = new Race({
     scene,
     track,
     playerCarId: config.carId,
     playerName: config.playerName || 'You',
     laps: config.laps || track.defaultLaps || 3,
-    opponents: timetrial ? 0 : Math.max(0, Math.min(7, config.opponents ?? 7)),
+    opponents: timetrial || mode === 'stunt' ? 0 : Math.max(0, Math.min(7, config.opponents ?? 7)),
     difficulty: config.difficulty ?? 1,
-    mode: timetrial ? 'timetrial' : 'race',
+    mode,
+    playerColor: paint && paint.id !== 'stock' ? paint.color : undefined,
+    playerAccent: paint && paint.id !== 'stock' ? paint.accent : undefined,
     autopilot: !!config.autopilot, // debug/testing only
     net: config.net || undefined,
   });
   game.race = race;
+  game.mode = mode;
+  game.paint = paint;
+  if (track.setHazardsEnabled) track.setHazardsEnabled(!timetrial && !networked);
+  if (track.setHazardTime) track.setHazardTime(race.clock || 0);
+  skids.clear();
+  trails.clear();
+  ghosts.begin(track.id, timetrial && game.ghostOn !== false);
+  game.ghostDelta = null;
+  game.intensity = 1;
+  // Upload every shader / texture the race can show later while the countdown hides the hitch.
+  if (race.prewarm) { try { gfx.warm(race.prewarm()); } catch (e) { console.warn(e); } }
+  perf.reset();
   wireRace(race);
   nameTags.set((race.states || race.cars.map((car) => ({ car }))).filter((st) => st.car !== race.player)
     .map((st) => ({ car: st.car, name: st.car.name, human: !!config.net && !!st.human })));
@@ -208,6 +273,7 @@ function startRace(config) {
   gameCam.snap();
   audio.stopMusic();
   audio.startMusic('race');
+  if (audio.setMusicIntensity) audio.setMusicIntensity(1);
   // Prime transforms so the first rendered frame is correct.
   race.update(0.0001, controls);
 }
@@ -226,16 +292,49 @@ function fmtTime(t) {
   return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
 }
 
+// ---------------------------------------------------------------- feel helpers
+const timeFxAllowed = () => game.motionFx !== false && !mp.active && !(game.config && game.config.net);
+function hitStop(seconds) { if (timeFxAllowed()) timeFx.hitStop = Math.max(timeFx.hitStop, seconds); }
+function slowMo(seconds, scale) {
+  if (!timeFxAllowed()) return;
+  timeFx.slow = seconds; timeFx.slowLen = seconds; timeFx.slowScale = scale;
+}
+function setTimeScale(v) {
+  if (timeFx.audioScale === v) return;
+  timeFx.audioScale = v;
+  if (audio.setTimeScale) audio.setTimeScale(v);
+}
+function popup(text, opts) {
+  if (ui.popup) ui.popup(text, opts || {});
+  else ui.flashMessage(text, 1000);
+}
+function screenFx(name, ms) { if (ui.screenFx) ui.screenFx(name, ms); }
+function play(name, opts) { try { audio.play(name, opts); } catch (e) { /* sound not in this build */ } }
+function sideKick(car, amount) {
+  // knock the camera sideways relative to the car (random side), or along the car's motion when it is moving
+  const sgn = Math.random() < 0.5 ? -1 : 1;
+  gameCam.addKick(Math.cos(car.heading) * sgn, -Math.sin(car.heading) * sgn, amount);
+}
+
 function wireRace(race) {
   const trackId = game.track.id;
+  const me = (car) => car === race.player;
   race.on('countdown', (n) => { ui.showCountdown(String(n)); audio.play('count'); });
   race.on('go', () => {
     ui.showCountdown('GO!');
     audio.play('go');
+    ghosts.lapStart();
   });
   race.on('lap', (car, lapNumber, lapTime, isBest) => {
     if (car !== race.player) return;
     audio.play('lap');
+    if (game.mode === 'timetrial') {
+      const p = game.paint;
+      if (ghosts.lapDone(lapTime, { carId: car.def.id, color: p && p.id !== 'stock' ? p.color : undefined, accent: p && p.id !== 'stock' ? p.accent : undefined })) {
+        setTimeout(() => popup('NEW GHOST SAVED', { kind: 'bonus' }), 900);
+      }
+      ghosts.lapStart();
+    }
     const prev = ui.records.getBestLap(trackId);
     if (lapTime > 1 && (!prev || lapTime < prev)) {
       ui.records.setBestLap(trackId, lapTime);
@@ -250,40 +349,68 @@ function wireRace(race) {
   race.on('finalLap', (car) => {
     if (car !== race.player) return;
     audio.play('final-lap');
+    game.intensity = 2;
+    if (audio.setMusicIntensity) audio.setMusicIntensity(2);
     setTimeout(() => ui.flashMessage('FINAL LAP', 1800), 1500);
   });
   race.on('finish', (car, position) => {
     if (car !== race.player) return;
+    // photo finish: someone right on the player's bumper (or just ahead) when the line is crossed
+    const close = race.cars.some((c) => c !== car && c.mesh.visible !== false && c.pos.distanceTo(car.pos) < 9);
+    if (game.mode !== 'stunt' && game.mode !== 'elimination') slowMo(close ? 1.7 : 0.9, close ? 0.25 : 0.4);
+    if (close && game.mode !== 'timetrial') popup('PHOTO FINISH!', { kind: 'bonus' });
+    haptics.pulse(0.6, 120);
     audio.play(position === 1 ? 'win' : 'finish');
     ui.flashMessage(position === 1 ? 'YOU WIN!' : 'FINISHED!', 2500);
   });
-  race.on('pickup', (car) => { if (car === race.player) audio.play('pickup'); });
+  race.on('pickup', (car, item, level) => {
+    if (car !== race.player) return;
+    audio.play('pickup');
+    if (level === 2) {
+      const it = ITEMS.find((x) => x.id === item);
+      popup(`${it ? it.name.toUpperCase() : 'ITEM'} x2`, { kind: 'bonus' });
+    }
+  });
   race.on('fire', (car) => { const v = distVolume(car); if (v > 0.05) audio.play('fire', { volume: v }); });
   race.on('hit', (car, itemId) => {
     const v = distVolume(car);
     if (v > 0.05) audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: v });
-    if (car === race.player) gameCam.addShake(0.8);
+    if (car === race.player) {
+      gameCam.addShake(0.8);
+      sideKick(car, 1);
+      hitStop(0.07);
+      haptics.pulse(0.9, 140);
+    }
   });
   race.on('boost', (car) => { if (car === race.player) audio.play('boost'); });
   // light props knocked flying, ramp jumps, hard landings
   race.on('kick', (car, kind, strength) => {
     const v = distVolume(car) * Math.min(1, 0.35 + (strength || 0) / 30);
     if (v > 0.05) audio.play('kick', { volume: v });
-    if (car === race.player) gameCam.addShake(Math.min(0.25, (strength || 0) / 120));
+    if (car === race.player) {
+      gameCam.addShake(Math.min(0.25, (strength || 0) / 120));
+      haptics.pulse(Math.min(0.5, (strength || 0) / 40), 40);
+    }
   });
   race.on('jump', (car) => { const v = distVolume(car); if (v > 0.05) audio.play('jump', { volume: v }); });
   race.on('touchdown', (car, impact) => {
     if (car !== race.player) return;
     const s = Math.min(1, (impact || 0) / 22);
     audio.play('bump', { volume: 0.3 + s * 0.6 });
-    gameCam.addShake(s * 0.5);
+    gameCam.addShake(s * 0.35);
+    gameCam.addDip(impact || 0);
+    haptics.pulse(0.2 + s * 0.6, 50 + s * 60);
   });
   race.on('crash', (car, strength) => {
     if (car !== race.player) return;
     const s = Math.min(1, (strength || 0) / 20);
     audio.play(s > 0.45 ? 'crash' : 'bump', { volume: 0.4 + s * 0.6 });
-    gameCam.addShake(s * 0.7);
+    gameCam.addShake(s * 0.55);
+    if (s > 0.2) gameCam.addKick(-car.vel.x, -car.vel.z, s * 0.8);
+    if (s > 0.6) hitStop(0.05);
+    haptics.pulse(0.25 + s * 0.75, 60 + s * 80);
   });
+  wireFeel(race, me);
   race.on('raceOver', (standings) => onRaceOver(standings));
   if (MULTIPLAYER && game.config && game.config.net) race.on('net', (msg, toId) => {
     // Client packets without a target are meant for the host only.
@@ -291,6 +418,143 @@ function wireRace(race) {
     net.send('r', msg, toId || undefined);
   });
   game.newRecord = false;
+}
+
+// New events (docs/CONTRACT-FEEL.md): earned boosts, stunts, powers, items, hazards, modes.
+function wireFeel(race, me) {
+  const near = (car) => distVolume(car);
+  const tierColor = (t) => TIER_COLORS[Math.max(0, Math.min(3, t | 0))];
+  race.on('driftTier', (car, tier) => {
+    if (!me(car)) return;
+    play('drift-tier', { tier });
+    haptics.pulse(0.12 + 0.08 * tier, 25);
+  });
+  race.on('driftBoost', (car, tier) => {
+    car._trailColor = tierColor(tier);
+    if (!me(car)) { const v = near(car); if (v > 0.1) play('drift-boost', { volume: v * 0.6 }); return; }
+    play('drift-boost', { tier });
+    popup(BOOST_NAMES[tier] || 'BOOST', { kind: 'boost' });
+    gameCam.punch(0.35 + 0.2 * tier);
+    haptics.pulse(0.3 + 0.15 * tier, 70);
+  });
+  race.on('draft', (car, phase) => {
+    if (!me(car)) return;
+    if (phase === 'sling') {
+      car._trailColor = TRAIL_COLORS.tier1;
+      play('sling');
+      popup('SLINGSHOT!', { kind: 'boost' });
+      gameCam.punch(0.6);
+      haptics.pulse(0.45, 80);
+    } else play('draft');
+  });
+  race.on('startBoost', (car, level) => {
+    if (!me(car)) return;
+    if (level >= 2) { popup('PERFECT START!', { kind: 'boost' }); play('start-boost'); gameCam.punch(1); haptics.pulse(0.7, 120); }
+    else if (level === 1) { popup('GOOD START', { kind: 'boost' }); play('start-boost', { volume: 0.7 }); gameCam.punch(0.5); haptics.pulse(0.4, 80); }
+    else { popup('BURNOUT!', { kind: 'warn' }); play('burnout'); haptics.pulse(0.5, 300); }
+  });
+  race.on('stunt', (car, a) => {
+    if (!me(car) || !a) return;
+    const combo = a.combo > 1 ? `  x${a.combo}` : '';
+    popup(`${a.name} +${Math.round(a.points)}${combo}`, { kind: 'trick', points: a.points });
+  });
+  race.on('meterFull', (car) => {
+    if (!me(car)) return;
+    play('meter-full');
+    popup(`${(powerFor(car.def.id).name || 'POWER').toUpperCase()} READY`, { kind: 'bonus' });
+    haptics.pulse(0.35, 60);
+  });
+  race.on('special', (car, power) => {
+    const v = near(car);
+    if (v > 0.05) play('special', { volume: v });
+    if (!me(car)) return;
+    popup((power && power.name ? power.name : 'POWER').toUpperCase() + '!', { kind: 'boost' });
+    gameCam.punch(1);
+    gameCam.addShake(0.25);
+    haptics.pulse(0.7, 140);
+  });
+  race.on('hoop', (car) => {
+    car._trailColor = TRAIL_COLORS.hoop;
+    if (!me(car)) return;
+    play('hoop');
+    gameCam.punch(0.7);
+    haptics.pulse(0.35, 50);
+  });
+  race.on('hazard', (car, kind) => {
+    const v = near(car);
+    if (v > 0.05) play('hazard', { volume: v });
+    if (!me(car)) return;
+    gameCam.addShake(0.6);
+    sideKick(car, 1);
+    hitStop(0.06);
+    haptics.pulse(0.85, 140);
+  });
+  race.on('rescue', (car) => {
+    if (!me(car)) return;
+    play('rescue');
+    popup('RESCUED', { kind: 'warn' });
+    gameCam.snap();
+  });
+  race.on('shortcut', (car) => {
+    if (!me(car)) return;
+    play('whoosh');
+    popup('SHORTCUT!', { kind: 'bonus' });
+    haptics.pulse(0.5, 90);
+  });
+  race.on('elimWarn', (secondsLeft) => { play('elim-tick', { volume: secondsLeft <= 1 ? 1 : 0.7 }); });
+  race.on('eliminated', (car) => {
+    play('eliminated', { volume: Math.max(0.35, near(car)) });
+    if (me(car)) { screenFx('flash', 400); haptics.pulse(0.9, 250); }
+    else ui.flashMessage(`${String(car.name).toUpperCase()} IS OUT`, 1300);
+    const alive = race.cars.filter((c) => c.mesh.visible !== false).length;
+    if (alive <= 3 && game.intensity < 2) { game.intensity = 2; if (audio.setMusicIntensity) audio.setMusicIntensity(2); }
+  });
+  race.on('paw', (target, phase, x, z) => {
+    const p = race.player;
+    const d = Math.hypot(p.pos.x - x, p.pos.z - z);
+    if (phase === 'warn') {
+      if (me(target)) { play('paw-warn'); popup('BIG PAW INCOMING!', { kind: 'warn' }); }
+      else if (d < 40) play('paw-warn', { volume: 0.4 });
+    } else {
+      play('paw-slam', { volume: Math.max(0.15, 1 - d / 80) });
+      if (d < 25) { gameCam.addShake(0.7 * (1 - d / 25)); haptics.pulse(0.6 * (1 - d / 25), 90); }
+    }
+  });
+  race.on('squash', (car) => {
+    const v = near(car);
+    if (v > 0.05) play('squash', { volume: v });
+    if (me(car)) { screenFx('squash', 1200); hitStop(0.09); haptics.pulse(1, 160); }
+  });
+  race.on('jam', (car, time) => {
+    if (!me(car)) return;
+    play('jam');
+    screenFx('jam', Math.round((time || 1.5) * 1000));
+    haptics.pulse(0.5, 200);
+  });
+  race.on('grow', (car) => { const v = near(car); if (v > 0.05) play('grow', { volume: v }); if (me(car)) gameCam.punch(-0.6); });
+  race.on('glide', (car) => { const v = near(car); if (v > 0.05) play('glide', { volume: v }); });
+  race.on('blocks', (car) => { const v = near(car); if (v > 0.05) play('blocks', { volume: v }); });
+  race.on('mud', (car) => {
+    if (!me(car)) return;
+    play('mud');
+    screenFx('mud', 1800);
+    haptics.pulse(0.4, 90);
+  });
+}
+
+// Per-step flags of the player's car (they reset every simulation step, so they are read after each step).
+function pollPlayerStep(car) {
+  if (car.trickDone) play('trick');
+  if (car.trickFailed) {
+    play('trick-fail');
+    popup('WIPEOUT', { kind: 'warn' });
+    gameCam.addShake(0.5);
+    haptics.pulse(0.7, 120);
+  } else if (car.trickLanded > 0) {
+    play('trick-land');
+    gameCam.punch(0.5 + 0.15 * car.trickLanded);
+    haptics.pulse(0.4, 70);
+  }
 }
 
 function onRaceOver(standings) {
@@ -303,6 +567,9 @@ function onRaceOver(standings) {
   ui.hideHUD();
   audio.setEngine({ rpm: 0, throttle: 0, active: false });
   audio.setSkid(0);
+  if (audio.setWind) audio.setWind(0);
+  if (audio.setSurface) audio.setSurface(null, 0);
+  ghosts.end();
 
   const cfg = game.config;
   const me = standings.find((s) => s.isPlayer);
@@ -330,8 +597,31 @@ function onRaceOver(standings) {
     championship = { round: ch.round + 1, rounds: ch.order.length, table, final: ch.round >= ch.order.length - 1 };
   }
 
+  // medals, unlocks, paints (single player only)
+  let prog = null;
+  let score = null;
+  if (!mp.active && !cfg.net && me) {
+    const info = race.info(race.player);
+    score = me.score != null ? me.score : info.score != null ? info.score : null;
+    try {
+      prog = progress.record({
+        mode: game.mode, trackId: game.track.id, carId: cfg.carId, position: me.position, total: standings.length,
+        finished: !!me.finished || game.mode === 'elimination', bestLap: info.bestLap, score: score || 0,
+        championshipWon: !!(championship && championship.final && championship.table[0] && championship.table[0].isPlayer),
+      });
+    } catch (e) { console.warn(e); }
+  }
+  if (prog && prog.rewards.length) {
+    setTimeout(() => play(prog.rewards.some((r) => r.kind !== 'medal') ? 'unlock' : 'medal'), 700);
+  }
+
   closeOverlay();
-  ui.showResults({ standings, mode: cfg.mode, trackName: game.track.name, newRecord, championship, multiplayer: MULTIPLAYER && mp.active ? { isHost: net.isHost } : undefined });
+  ui.showResults({
+    standings, mode: cfg.mode, trackName: game.track.name, newRecord, championship,
+    multiplayer: MULTIPLAYER && mp.active ? { isHost: net.isHost } : undefined,
+    medal: prog ? prog.medal : null, rewards: prog ? prog.rewards : [], score,
+    stuntBest: game.mode === 'stunt' ? progress.stuntBest(game.track.id) : null,
+  });
 }
 
 function startChampionshipRound() {
@@ -515,9 +805,11 @@ const ui = createUI(document.getElementById('ui-root'), {
   tracks: TRACKS,
   cars: CARS,
   items: ITEMS,
+  progress,
   handlers: {
     onStart(config) {
       audio.unlock();
+      if (!progress.isCarUnlocked(config.carId)) config = { ...config, carId: CARS.find((c) => progress.isCarUnlocked(c.id)).id };
       if (config.mode === 'championship') {
         game.championship = { round: 0, order: TRACKS.map((t) => t.id), points: new Map(), base: { ...config }, scored: false };
         startChampionshipRound();
@@ -597,6 +889,46 @@ function resetPlayer() {
   gameCam.snap();
 }
 
+// ---------------------------------------------------------------- per-car effects: skid marks, light trails
+const skidTint = new Map();
+function skidColorFor(surface) {
+  if (!surface || surface.color == null) return 0x1d1d22;
+  let c = skidTint.get(surface.color);
+  if (c == null) {
+    // a darker groove in the surface colour (sand ruts, dark lines on snow / ice)
+    const r = (surface.color >> 16) & 255, g = (surface.color >> 8) & 255, b = surface.color & 255;
+    c = (Math.round(r * 0.55) << 16) | (Math.round(g * 0.55) << 8) | Math.round(b * 0.55);
+    skidTint.set(surface.color, c);
+  }
+  return c;
+}
+function updateCarFx(race, dt) {
+  for (const c of race.cars) {
+    if (c.mesh && c.mesh.visible === false) { skids.track(c, 0); trails.emit(c, 0, 0, dt); continue; }
+    const top = (c.def && c.def.topSpeed) || 35;
+    const slip = Math.abs(c.slip || 0);
+    let mark = 0;
+    if (c.onGround && Math.abs(c.speed) > 4) {
+      if (c.drifting) mark = Math.min(1, 0.45 + slip / 10);
+      else if (slip > 3.5) mark = Math.min(1, (slip - 3.5) / 6);
+      else if (c.surface && c.surface.kind === 'sand') mark = 0.35; // ruts even without sliding
+    }
+    skids.track(c, mark, skidColorFor(c.surface));
+    let str = 0, col = TRAIL_COLORS.boost;
+    if (c.boostTime > 0) {
+      str = Math.min(1, 0.55 + c.boostTime * 0.6) * Math.min(1, Math.abs(c.speed) / (top * 0.5));
+      if (c._trailColor) col = c._trailColor;
+    } else {
+      c._trailColor = 0;
+      const tier = c.driftTier | 0;
+      if (tier > 0 && c.drifting) { str = 0.25 + 0.12 * tier; col = TIER_COLORS[Math.min(3, tier)]; }
+    }
+    trails.emit(c, str, col, dt);
+  }
+  skids.update(dt);
+  trails.update(dt);
+}
+
 // ---------------------------------------------------------------- frame loop
 const hud = { minimap: { points: null, cars: [] } };
 let last = performance.now();
@@ -621,6 +953,24 @@ function updateHUD() {
   hud.item = info.item;
   hud.wrongWay = info.wrongWay;
   hud.boost = car.boostTime > 0;
+  // game-feel upgrade fields (absent / null hides the widget)
+  hud.itemLevel = info.itemLevel || 1;
+  hud.meter = info.meter != null ? info.meter : null;
+  hud.meterReady = !!info.meterReady;
+  hud.special = info.special || null;
+  const tier = car.driftTier | 0;
+  hud.driftTier = car.drifting || tier ? tier : 0;
+  const charge = car.driftCharge || 0;
+  hud.driftCharge = tier >= 3 ? 1 : Math.max(0, Math.min(1, (charge - (tier ? DRIFT_TIERS[tier - 1] : 0)) / (DRIFT_TIERS[tier] - (tier ? DRIFT_TIERS[tier - 1] : 0))));
+  hud.draft = info.draft || 0;
+  hud.score = info.score != null ? info.score : null;
+  hud.combo = info.combo || 1;
+  hud.comboTime = info.comboTime || 0;
+  hud.timeLeft = info.timeLeft != null ? info.timeLeft : null;
+  hud.elim = info.elimIn != null ? { secondsLeft: info.elimIn, alive: info.alive, danger: info.position >= (info.alive || info.total) && !info.eliminated } : null;
+  hud.jammed = !!info.jammed;
+  hud.ghostDelta = game.ghostDelta;
+  hud.airborne = !car.onGround && (car.airTime || 0) > 0.15;
   hud.minimap.points = game.track.minimap;
   const cars = hud.minimap.cars;
   cars.length = race.cars.length;
@@ -637,6 +987,7 @@ function frame(now) {
   lastFrameAt = performance.now();
   let dt = (now - last) / 1000;
   last = now;
+  perf.frame(dt, game.state === 'racing' && !game.overlay);
   if (dt > 0.1) dt = 0.1;
   if (dt <= 0) return;
   // Filter timer jitter so motion is even on high-refresh displays; real hitches pass straight through.
@@ -650,23 +1001,49 @@ function frame(now) {
     input.read(controls);
     const touch = ui.touch;
     if (touch && touch.active) {
-      if (touch.throttle) controls.throttle = touch.throttle;
+      // countdown: only a physically held pedal counts (auto-gas would always burn out the rocket start)
+      const tThr = race.state === 'countdown' && typeof touch.gas === 'boolean' ? (touch.gas ? 1 : 0) : touch.throttle;
+      if (tThr) controls.throttle = tThr;
       if (touch.steer) controls.steer = touch.steer;
       if (touch.handbrake) controls.handbrake = true;
       if (touch.fire) controls.fire = true;
+      if (touch.special) controls.special = true;
     }
-    if (game.state === 'results') { controls.throttle = 0; controls.steer = 0; controls.handbrake = false; controls.fire = false; }
-    if (game.overlay) { controls.throttle = 0; controls.steer = 0; controls.handbrake = false; controls.fire = false; }
+    if (game.state === 'results' || game.overlay) {
+      controls.throttle = 0; controls.steer = 0; controls.handbrake = false; controls.fire = false; controls.special = false;
+    }
+    // time effects: hit-stop (a few frames almost frozen) and slow motion (eases back to full speed)
+    let scale = 1;
+    if (timeFx.hitStop > 0) { timeFx.hitStop -= dt; scale = 0.05; }
+    else if (timeFx.slow > 0) {
+      timeFx.slow -= dt;
+      const k = Math.max(0, timeFx.slow / timeFx.slowLen); // 1 -> 0
+      const e = k > 0.4 ? 1 : k / 0.4;                    // hold, then ease out over the last 40 %
+      scale = 1 - (1 - timeFx.slowScale) * e;
+    }
+    timeFx.scale = scale;
+    setTimeScale(timeFx.slow > 0 ? Math.max(0.25, scale) : 1);
+    const simDt = dt * scale;
     // Simulate exactly up to "now" every frame (sub-stepping long frames) so there is no 60 Hz judder on 120 Hz screens.
-    const steps = Math.max(1, Math.ceil(dt / MAX_STEP - 0.01));
-    const h = dt / steps;
-    for (let i = 0; i < steps; i++) race.update(h, controls);
+    const steps = Math.max(1, Math.ceil(simDt / MAX_STEP - 0.01));
+    const h = simDt / steps;
+    for (let i = 0; i < steps; i++) {
+      race.update(h, controls);
+      if (game.state === 'racing') pollPlayerStep(race.player);
+    }
     input.consumeFire();
-    track.update(dt, time);
+    if (track.setHazardTime) track.setHazardTime(race.clock != null ? race.clock : race.time);
+    track.update(simDt, time);
     const car = race.player;
     focusSun(car.pos);
     camera.clearViewOffset();
+    updateCarFx(race, dt);
     if (game.state === 'racing') {
+      if (game.mode === 'timetrial' && race.state === 'racing') {
+        const st = race._pst;
+        const inf = race.info(car);
+        game.ghostDelta = ghosts.update(simDt, car, inf.lapTime, st ? st.progress - st.lapsDone : 0);
+      }
       gameCam.follow(car, dt, track);
       updateHUD();
       const top = car.def.topSpeed || 35;
@@ -677,8 +1054,18 @@ function frame(now) {
         active,
       });
       audio.setSkid(car.drifting && car.onGround ? Math.min(1, Math.abs(car.speed) / (top * 0.6)) : 0);
+      const ratio = Math.abs(car.speed) / top;
+      const boosting = car.boostTime > 0 ? 1 : 0;
+      if (audio.setWind) audio.setWind(Math.min(1, (car.onGround ? 0 : 0.35 + Math.min(0.5, (car.airTime || 0) * 0.5)) + boosting * 0.3 + Math.max(0, ratio - 0.85) * 1.5));
+      if (audio.setSurface) audio.setSurface(car.onGround && car.surface ? car.surface.kind : null, Math.min(1, Math.abs(car.speed) / 20));
+      // speed lines + edge blur at boost / top speed
+      const rush = game.motionFx !== false ? Math.min(1, Math.max(0, (ratio - 0.9) * 4) * 0.5 + boosting * 0.65) : 0;
+      speedLines.update(rush, Math.abs(car.speed), dt);
+      gfx.setSpeed(rush * 0.8);
     } else {
       gameCam.orbit(car.pos, dt, { radius: 7.5, height: 2.6, speed: 0.35 });
+      speedLines.update(0, 0, dt);
+      gfx.setSpeed(0);
     }
   } else if (game.state === 'paused') {
     // world frozen, keep rendering
@@ -686,7 +1073,8 @@ function frame(now) {
     // menu / attract mode
     track.update(dt, time);
     if (isCarScreen()) {
-      ensurePreviewCar(game.preview.carId || CARS[0].id);
+      const pc = game.preview.carId || CARS[0].id;
+      ensurePreviewCar(pc, game.preview.paintId || progress.getPaint(pc));
       const p = game.previewCar.position;
       focusSun(p);
       gameCam.orbit(p, dt, { radius: 5.6, height: 1.7, speed: 0.6, lookY: 0.45 });
@@ -733,4 +1121,4 @@ audio.startMusic('menu');
 requestAnimationFrame(frame);
 
 // Debug handle for automated testing.
-window.__game = { game, net, mp, gfx, mpEnter, mpStart, ui, audio, renderer, scene, camera, startRace, toMenu, TRACKS, CARS, ITEMS };
+window.__game = { game, net, mp, gfx, perf, progress, ghosts, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera, startRace, toMenu, TRACKS, CARS, ITEMS };

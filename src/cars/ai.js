@@ -69,7 +69,7 @@ export class AIDriver {
     /** set by the race: AI progress minus player progress in track lengths (+ = AI ahead) */
     this.playerProgressDelta = 0;
 
-    const seed = aiSeed++;
+    const seed = opts.seed === undefined ? aiSeed++ : +opts.seed;   // opts.seed: repeatable driver (tests)
     this._phase = seed * 1.913;
     this._lanePref = (((seed * 0.61803) % 1) - 0.5) * 1.4;  // -0.7..0.7 of usable half width
     this._lane = 0;

@@ -9,6 +9,7 @@ import { flushSync } from 'react-dom';
 import { useLayoutEffect, useRef } from 'react';
 import { injectStyles } from '../styles.js';
 import { createStore } from '../storage.js';
+import { createHeadlessUI } from '../headless.js';
 import { createHUD } from '../hud.js';
 import { createTouchControls } from '../touch.js';
 import { isTouch } from '../util.js';
@@ -40,24 +41,11 @@ function App({ hub, menu, overlays, kit, bump, onMount }) {
   );
 }
 
-export function createUI(root, { tracks = [], cars = [], items = [], handlers = {} } = {}) {
-  const store = createStore();
-
+/** progress: the integrator's medals / unlocks / paints object (CONTRACT-FEEL.md 5.3); may be absent — then nothing is locked. */
+export function createUI(root, { tracks = [], cars = [], items = [], handlers = {}, progress = null } = {}) {
   // Headless (node) fallback: same API, no DOM.
-  if (typeof document === 'undefined' || !root) {
-    const noop = () => {};
-    return {
-      showMenu: noop, hideMenu: noop, showHUD: noop, hideHUD: noop, updateHUD: noop, showCountdown: noop,
-      flashMessage: noop, showPause: noop, hidePause: noop, showResults: noop, hideResults: noop,
-      showLobby: noop, updateLobby: noop, showMpError: noop, isLobbyVisible: () => false, getMenuScreen: () => null,
-      getSettings: () => store.getSettings(),
-      setCameraView: noop,
-      touch: { active: false, throttle: 0, steer: 0, handbrake: false, fire: false },
-      records: store.records,
-      isCapturingInput: () => false,
-      destroy: noop,
-    };
-  }
+  if (typeof document === 'undefined' || !root) return createHeadlessUI();
+  const store = createStore();
 
   injectStyles();
   const hub = createStoreHub();
@@ -77,17 +65,19 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     return out;
   };
 
-  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump });
+  let touchc = null;
+  /** iOS motion permission, from a tap: 'granted' | 'denied' | 'unsupported' */
+  const requestTilt = () => (touchc ? touchc.requestTilt() : Promise.resolve('unsupported'));
+  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress, requestTilt });
   const overlays = createOverlays({ handlers, bump });
   const { pause, results } = overlays;
   const sound = (n) => { if (handlers.onUiSound) handlers.onUiSound(n); };
   const kit = makeKit({ sound, bump });
 
   let hud = null;
-  let touchc = null;
   const onMount = ({ hud: hudNode, fx, touch }) => {
     hud = createHUD(hudNode, fx);
-    touchc = createTouchControls(touch, { handlers, getAutoGas: () => store.getSettings().autoGas, itemSlot: hud.itemEl });
+    touchc = createTouchControls(touch, { handlers, getSettings: () => store.getSettings(), itemSlot: hud.itemEl, powerSlot: hud.powerEl });
   };
 
   const reactRoot = createRoot(root);
@@ -101,6 +91,8 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   const onNet = () => sync(menu.onNetworkChange);
   window.addEventListener('online', onNet);
   window.addEventListener('offline', onNet);
+  // something unlocked / a paint changed: repaint the menu
+  if (progress && typeof progress.onChange === 'function') progress.onChange(() => sync(bump));
 
   // Exactly one layer owns the keyboard: results > pause > menu. With none visible we do nothing at all.
   const activeLayer = () => (results.visible ? results : pause.visible ? pause : menu.visible ? menu : null);
@@ -120,6 +112,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     }
   }
   window.addEventListener('keydown', onKeyDown, true);
+  let revTimer = 0;
 
   return {
     /** opts: { joinCode } for screen 'mp' — pre-fills the join form and focuses "Join a game" */
@@ -157,13 +150,35 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
       syncTouch();
     },
     showHUD() { hud.show(); syncTouch(); },
-    hideHUD() { hud.hide(); syncTouch(); },
+    hideHUD() { hud.hide(); syncTouch(); touchc.setCountdown(false); },
+    /**
+     * Every frame. Original fields: speed, topSpeed, lap, laps, position, total, time, lapTime, bestLap, lastLap, item, wrongWay,
+     * boost, minimap. Added (all optional; absent / null hides the widget): itemLevel (2 -> "x2"), meter 0..1, meterReady,
+     * special { name, icon }, driftTier 0..3, driftCharge 0..1, draft 0..1, score, combo, comboTime 0..1, timeLeft (s, stunt),
+     * elim { secondsLeft, alive, danger } | null, jammed, ghostDelta (s, + = behind), airborne (touch: Drift -> Trick).
+     */
     updateHUD(data) {
       hud.update(data);
-      if (data && data.item !== undefined) touchc.setItem(data.item);
+      if (!data) return;
+      if (data.item !== undefined) touchc.setItem(data.item, data.itemLevel);
+      touchc.setPower(data.meter, data.meterReady, data.special);
+      touchc.setAirborne(data.airborne);
     },
-    showCountdown(text) { hud.showCountdown(text); },
+    /** '3' | '2' | '1' | 'GO!'. While the digits run the touch gas pedal is shown even under auto-gas (rocket start). */
+    showCountdown(text) {
+      hud.showCountdown(text);
+      clearTimeout(revTimer);
+      const counting = /^\d+$/.test(String(text));
+      touchc.setCountdown(counting);
+      if (counting) revTimer = setTimeout(() => touchc.setCountdown(false), 2500);
+    },
     flashMessage(text, ms) { hud.flashMessage(text, ms); },
+    /** small stacking toast next to the car, e.g. popup('BACKFLIP', { kind: 'trick', points: 250 }). kind: 'trick' | 'boost' | 'bonus' | 'warn' */
+    popup(text, opts) { hud.popup(text, opts); },
+    /** full-screen overlay for `ms`: 'mud' (splats that slide off) | 'jam' (glitch) | 'flash' | 'squash' */
+    screenFx(name, ms) { hud.screenFx(name, ms); },
+    /** ask for the motion sensor from a tap (iOS): Promise<'granted' | 'denied' | 'unsupported'> */
+    requestTilt,
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */
     showPause(opts) {
       if (!pause.visible) sync(() => pause.show(opts));
@@ -188,8 +203,9 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     },
     /**
      * On-screen touch controls, polled by the integrator every frame (stable object, never replaced):
-     * { active: bool — controls are on screen, throttle: -1|0|1, steer: -1|0|1 (+1 = left), handbrake: bool, fire: bool (held) }
-     * With the "Auto accelerate" option on, throttle is 1 unless BRAKE is held (-1).
+     * { active: bool — controls are on screen, throttle: -1|0|1, steer: float -1..1 (+1 = left; analog with the slider / tilt),
+     *   handbrake: bool, fire: bool (held), gas: bool — the gas pedal is physically held, special: bool (POWER held) }
+     * With the "Auto accelerate" option on, throttle is 1 unless BRAKE is held (-1); `gas` never counts auto-gas.
      * Top-edge buttons call handlers.onPauseRequest() / onCameraRequest() / onResetRequest().
      */
     touch: touchc.state,
@@ -207,6 +223,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
       window.removeEventListener('online', onNet);
       window.removeEventListener('offline', onNet);
       if (classWatch) classWatch.disconnect();
+      clearTimeout(revTimer);
       touchc.destroy();
       hud.destroy();
       reactRoot.unmount();

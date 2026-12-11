@@ -2,11 +2,11 @@
 // created by createOverlays(); the components render it.
 
 import { useLayoutEffect } from 'react';
-import { fmtTime, ordinal } from '../util.js';
+import { fmtTime, ordinal, CHAMPIONSHIP_POINTS } from '../util.js';
 import { Nav } from './store.js';
 import { Item, Hints } from './items.jsx';
 
-export const CHAMPIONSHIP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
+export { CHAMPIONSHIP_POINTS };
 const cx = (...a) => a.filter(Boolean).join(' ');
 
 /** Models for both overlays. `kit` builds button descriptors. */

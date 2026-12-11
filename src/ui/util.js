@@ -2,6 +2,9 @@
 
 export const hasDOM = typeof document !== 'undefined';
 
+/** championship points by finishing position */
+export const CHAMPIONSHIP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
+
 export function el(tag, cls, html) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;

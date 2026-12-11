@@ -5,6 +5,8 @@ import { canvasTexture } from './particles.js';
 const RESPAWN = 6;
 const COLLECT_R = 2.5;
 const PREDICT_R = 2.1; // client-side prediction is a little stricter than the host's test
+const AIR_R = 2.3;     // air crates (spot.air, hanging over a ramp): 3D distance, so only a jumping car gets them
+const AIR_PREDICT_R = 1.9;
 
 const _m = new THREE.Matrix4();
 const _p = new THREE.Vector3();
@@ -21,7 +23,7 @@ export class PickupField {
     this.spots = [];
     for (let i = 0; i < n; i++) {
       const v = spots[i];
-      this.spots.push({ x: v.x, y: v.y || 0, z: v.z, timer: 0, scale: 1, phase: i * 1.7, off: false, pred: 0 });
+      this.spots.push({ x: v.x, y: v.y || 0, z: v.z, timer: 0, scale: 1, phase: i * 1.7, off: false, pred: 0, air: !!v.air });
     }
 
     const tex = (this.tex = canvasTexture(128, (ctx, S) => {
@@ -116,8 +118,9 @@ export class PickupField {
       const s = spots[i];
       if (s.pred > 0) s.pred -= dt;
       if (canTake && !s.off && s.timer <= 0) {
-        const dx = cp.x - s.x, dz = cp.z - s.z;
-        if (dx * dx + dz * dz < PREDICT_R * PREDICT_R && Math.abs(cp.y - s.y) < 3) s.pred = 0.6;
+        const dx = cp.x - s.x, dz = cp.z - s.z, dy = cp.y - s.y;
+        if (s.air ? dx * dx + dy * dy + dz * dz < AIR_PREDICT_R * AIR_PREDICT_R
+          : dx * dx + dz * dz < PREDICT_R * PREDICT_R && Math.abs(dy) < 3) s.pred = 0.6;
       }
       const gone = s.off || s.pred > 0;
       if (gone && s.timer <= 0) {
@@ -139,16 +142,18 @@ export class PickupField {
       const S = race.states;
       for (let j = 0; j < S.length; j++) {
         const st = S[j];
-        if (st.item || st.finished) continue;
+        // a car holding a level 1 item takes a second crate too (it upgrades the item) — see race._canPickup
+        if (race._canPickup ? !race._canPickup(st) : st.item || st.finished) continue;
         const cp = st.car.pos;
         for (let i = 0; i < spots.length; i++) {
           const s = spots[i];
           if (s.timer > 0) continue;
-          const dx = cp.x - s.x, dz = cp.z - s.z;
-          if (dx * dx + dz * dz < COLLECT_R * COLLECT_R && Math.abs(cp.y - s.y) < 3) {
+          const dx = cp.x - s.x, dz = cp.z - s.z, dy = cp.y - s.y;
+          if (s.air ? dx * dx + dy * dy + dz * dz < AIR_R * AIR_R
+            : dx * dx + dz * dz < COLLECT_R * COLLECT_R && Math.abs(dy) < 3) {
             s.timer = RESPAWN;
-            fx.burst(s.x, s.y + 1.1, s.z, 22, 9, 0.5, 0.7, 0.1, 1.0, 0.75, 0.25, 1, 6, 1.5, 0.5, rnd);
-            race._givePickup(st);
+            fx.burst(s.x, s.y + (s.air ? 0 : 1.1), s.z, 22, 9, 0.5, 0.7, 0.1, 1.0, 0.75, 0.25, 1, 6, 1.5, 0.5, rnd);
+            race._givePickup(st, s);
             break;
           }
         }
@@ -169,16 +174,24 @@ export class PickupField {
       s.scale += (target - s.scale) * Math.min(1, dt * 10);
       const sc = s.scale < 0.01 ? 0 : s.scale;
       const bob = Math.sin(time * 2.4 + s.phase) * 0.18;
-      _p.set(s.x, s.y + 1.15 + bob, s.z);
+      _p.set(s.x, s.y + (s.air ? 0.35 : 1.15) + bob, s.z);
       _e.set(0.5, time * 1.9 + s.phase, 0.35);
       _q.setFromEuler(_e);
       _s.set(sc, sc, sc);
       _m.compose(_p, _q, _s);
       this.boxes.setMatrixAt(i, _m);
       const rs = sc * (1 + 0.12 * Math.sin(time * 5 + s.phase));
-      _p.set(s.x, s.y + 0.06, s.z);
-      _s.set(rs, rs, rs);
-      _m.compose(_p, _qFlat, _s);
+      if (s.air) { // no road under it: the ring is a halo spinning around the crate
+        _p.set(s.x, s.y + 0.35 + bob, s.z);
+        _e.set(0, time * 1.3 + s.phase, 0);
+        _q.setFromEuler(_e);
+        _s.set(rs * 1.25, rs * 1.25, rs * 1.25);
+        _m.compose(_p, _q, _s);
+      } else {
+        _p.set(s.x, s.y + 0.06, s.z);
+        _s.set(rs, rs, rs);
+        _m.compose(_p, _qFlat, _s);
+      }
       this.rings.setMatrixAt(i, _m);
     }
     while (this._sparkAcc >= 1 && spots.length) {
@@ -186,7 +199,7 @@ export class PickupField {
       const s = spots[(rnd() * spots.length) | 0];
       if (s.timer > 0) continue;
       fx.emit(
-        s.x + (rnd() - 0.5) * 1.4, s.y + 0.5 + rnd() * 1.2, s.z + (rnd() - 0.5) * 1.4,
+        s.x + (rnd() - 0.5) * 1.4, s.y + (s.air ? -0.5 : 0.5) + rnd() * 1.2, s.z + (rnd() - 0.5) * 1.4,
         0, 1.2 + rnd(), 0, 0.7, 0.35, 0.05, 1.0, 0.85, 0.4, 0.9, 0, 0
       );
     }
@@ -194,7 +207,23 @@ export class PickupField {
     this.rings.instanceMatrix.needsUpdate = true;
   }
 
+  /** one instance of each crate material for the shader warm-up (see race.prewarm) */
+  warmGroup() {
+    if (!this._warm) {
+      const g = (this._warm = new THREE.Group());
+      _m.makeScale(0.01, 0.01, 0.01);
+      for (const [geo, mat] of [[this.boxGeo, this.boxMat], [this.ringGeo, this.ringMat]]) {
+        const im = new THREE.InstancedMesh(geo, mat, 1);
+        im.setMatrixAt(0, _m);
+        im.frustumCulled = false;
+        g.add(im);
+      }
+    }
+    return this._warm;
+  }
+
   dispose() {
+    if (this._warm) { for (const o of this._warm.children) o.dispose(); this._warm.clear(); this._warm = null; }
     this.race.root.remove(this.boxes, this.rings);
     this.boxes.dispose();
     this.rings.dispose();

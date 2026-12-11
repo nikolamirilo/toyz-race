@@ -683,7 +683,7 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 4 laps, 3 huma
           spun = spun || B.player.spinTime > 0 || A.player.spinTime > 0;
           if (pa.towTarget) vPull = Math.max(vPull, A.player.speed);
           close = close || Math.hypot(A.player.pos.x - A.cars[iB].pos.x, A.player.pos.z - A.cars[iB].pos.z) < 4.5;
-          if (s.T > t0 + 0.7 && pb.slowTime > 0.1) overB = Math.max(overB, hsp(B.player) / topB);
+          if (s.T > t0 + 0.7 && pb.slowTime > 0.1 && !close) overB = Math.max(overB, hsp(B.player) / topB); // (once A has caught up it rams B along: not the cap's business)
         }
         return t0 >= 0 && s.T > t0 + 1.8;
       }, 4);

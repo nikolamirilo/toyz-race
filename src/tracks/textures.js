@@ -343,3 +343,70 @@ export const drawWindow = (sky1, sky2, frame) => (g, w, h) => {
   g.fillRect(0, 0, w, 14); g.fillRect(0, h - 14, w, 14); g.fillRect(0, 0, 14, h); g.fillRect(w - 14, 0, 14, h);
   g.fillRect(w / 2 - 6, 0, 12, h); g.fillRect(0, h / 2 - 6, w, 12);
 };
+
+/** Road decal for a surface zone (tileable). */
+export const drawSurface = (kind) => (g, w, h) => {
+  const S = {
+    sand: ['#e6c88c', ['#d8b678', '#f8e6b8', '#c9a468', '#fff3cf']],
+    ice: ['#d6efff', ['#ffffff', '#b9dcf5', '#eaf7ff']],
+    mud: ['#6b4a2b', ['#5a3c20', '#7d5a36', '#4a3018', '#8a6540']],
+    carpet: ['#c86a8a', ['#b85a7a', '#d87a9a', '#e08aa8', '#a84a6a']],
+    spill: ['#f4f1e6', ['#ffffff', '#e8e4d4']],
+    snow: ['#ffffff', ['#e6f0fa', '#f6fbff', '#d8e6f4']],
+    grass: ['#5fae3c', ['#4b9a32', '#6fc048', '#88d058', '#3f8a2c']],
+  }[kind];
+  g.fillStyle = S[0]; g.fillRect(0, 0, w, h);
+  speckle(g, w, h, kind === 'spill' || kind === 'ice' ? 120 : 1400, S[1], 1, kind === 'carpet' ? 2 : 4, 0.7);
+  if (kind === 'ice') {
+    g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 1.5;
+    for (let i = 0; i < 9; i++) {
+      let x = Math.random() * w, y = Math.random() * h;
+      g.beginPath(); g.moveTo(x, y);
+      for (let k = 0; k < 4; k++) { x += (Math.random() - 0.5) * 50; y += (Math.random() - 0.5) * 50; g.lineTo(x, y); }
+      g.stroke();
+    }
+  } else if (kind === 'sand' || kind === 'snow') {
+    g.lineWidth = 2; g.strokeStyle = kind === 'sand' ? 'rgba(170,130,80,0.4)' : 'rgba(170,195,225,0.5)';
+    for (let k = 0; k < 6; k++) {
+      const y0 = (k + 0.5) * (h / 6);
+      g.beginPath();
+      for (let x = 0; x <= w; x += 8) { const y = y0 + Math.sin((x / w) * Math.PI * 4 + k) * 4; if (x === 0) g.moveTo(x, y); else g.lineTo(x, y); }
+      g.stroke();
+    }
+  } else if (kind === 'mud') {
+    for (let i = 0; i < 14; i++) {
+      g.fillStyle = i % 2 ? 'rgba(40,24,10,0.45)' : 'rgba(150,110,70,0.35)';
+      g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 6 + Math.random() * 14, 3 + Math.random() * 7, Math.random() * 3, 0, 7); g.fill();
+    }
+  } else if (kind === 'carpet') {
+    g.globalAlpha = 0.25; g.fillStyle = '#ffffff';
+    for (let y = 0; y < h; y += 8) g.fillRect(0, y, w, 2);
+    for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 2, h);
+    g.globalAlpha = 1;
+  } else if (kind === 'grass') {
+    g.lineWidth = 2;
+    for (let i = 0; i < 500; i++) {
+      g.strokeStyle = S[1][(Math.random() * S[1].length) | 0];
+      const x = Math.random() * w, y = Math.random() * h;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 6, y - 4 - Math.random() * 8); g.stroke();
+    }
+  } else {
+    for (let i = 0; i < 5; i++) {
+      g.fillStyle = 'rgba(255,255,255,0.8)';
+      g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 10 + Math.random() * 16, 3 + Math.random() * 4, 0.6, 0, 7); g.fill();
+    }
+  }
+};
+
+/** Diagonal warning stripes on a transparent background (hazard crossings). */
+export const drawHazardStripes = (color = '#ffd21f') => (g, w, h) => {
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = color;
+  for (let i = -2; i < 6; i++) {
+    g.beginPath();
+    g.moveTo(i * (w / 4), 0); g.lineTo(i * (w / 4) + w / 8, 0); g.lineTo(i * (w / 4) + w / 8 + h, h); g.lineTo(i * (w / 4) + h, h);
+    g.closePath(); g.fill();
+  }
+  g.fillStyle = '#1b1b22';
+  g.fillRect(0, 0, w, 6); g.fillRect(0, h - 6, w, 6);
+};

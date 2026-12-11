@@ -65,7 +65,7 @@ export function createNameTags(scene) {
         const p = t.car.pos;
         const d = camera.position.distanceTo(p);
         const maxD = t.human ? 160 : 70;
-        if (d > maxD || d < 2.5) { t.sprite.visible = false; continue; }
+        if (d > maxD || d < 2.5 || (t.car.mesh && !t.car.mesh.visible)) { t.sprite.visible = false; continue; }
         t.sprite.visible = true;
         // Grow with distance so the label stays readable, but not fully constant-size.
         const h = Math.min(4.2, Math.max(0.55, d * 0.034)) * (t.human ? 1.15 : 0.9);

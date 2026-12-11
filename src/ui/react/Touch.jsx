@@ -52,12 +52,23 @@ export const Touch = memo(function Touch({ nodeRef }) {
         <div className="tr-tc-sm" data-act="onCameraRequest" role="button" aria-label="Change camera"><CameraIcon /></div>
         <div className="tr-tc-sm" data-act="onPauseRequest" role="button" aria-label="Pause"><PauseIcon /></div>
       </div>
+      {/* steerMode 'buttons' */}
       <div className="tr-tc-btn tr-tc-l" data-tc="left" role="button" aria-label="Steer left"><Arrow /></div>
       <div className="tr-tc-btn tr-tc-r" data-tc="right" role="button" aria-label="Steer right"><Arrow flip /></div>
-      <div className="tr-tc-btn tr-tc-drift" data-tc="drift" role="button" aria-label="Handbrake"><DriftIcon /><b>Drift</b></div>
-      <div className="tr-tc-btn tr-tc-item empty" data-tc="fire" role="button" aria-label="Use item"><i /><small>Item</small></div>
+      {/* steerMode 'slider' (and 'tilt' until the sensor answers): drag anywhere in the pad, the rail slides under the thumb */}
+      <div className="tr-tc-pad" role="slider" aria-label="Steering" aria-valuemin={-1} aria-valuemax={1} aria-valuenow={0}>
+        <div className="tr-tc-rail">
+          <Arrow /><span className="tr-tc-knob"><i /></span><Arrow flip />
+        </div>
+        <div className="tr-tc-tilthint">Tap to switch on tilt steering</div>
+      </div>
+      {/* steerMode 'tilt', sensor live: a bubble level instead of the pad */}
+      <div className="tr-tc-tilt"><span><i /></span><small>Tilt to steer</small></div>
+      <div className="tr-tc-btn tr-tc-power" data-tc="special" role="button" aria-label="Use signature power"><i>★</i><small>Power</small></div>
+      <div className="tr-tc-btn tr-tc-drift" data-tc="drift" role="button" aria-label="Handbrake / trick"><DriftIcon /><b className="tr-tc-dl">Drift</b><b className="tr-tc-tl">Trick</b></div>
+      <div className="tr-tc-btn tr-tc-item empty" data-tc="fire" role="button" aria-label="Use item"><i /><small>Item</small><em>x2</em></div>
       <div className="tr-tc-btn tr-tc-brake" data-tc="brake" role="button" aria-label="Brake / reverse"><BrakeIcon /><b>Brake</b></div>
-      <div className="tr-tc-btn tr-tc-gas" data-tc="gas" role="button" aria-label="Accelerate"><GasIcon /><b>Gas</b></div>
+      <div className="tr-tc-btn tr-tc-gas" data-tc="gas" role="button" aria-label="Accelerate"><GasIcon /><b>Gas</b><small className="tr-tc-revhint">Rocket start</small></div>
     </div>
   );
 });
