@@ -36,10 +36,31 @@ export const bedroom = {
     { t: 0.28, lat: 3, r: 1.2, kind: 'block' }, { t: 0.6, lat: -3, r: 1.2, kind: 'ball' }, { t: 0.86, lat: 3, r: 1.1, kind: 'block' },
     { t: 0.15, lat: -2, r: 0.8, kind: 'ball' }, { t: 0.285, lat: -1, r: 0.9, kind: 'block' },
   ],
-  rampAt: [{ t: 1 - 45 / 605, lat: 2.5 }],
+  rampAt: [
+    { t: 1 - 45 / 605, lat: 2.5 },
+    // storybook table-top on the straight past the window
+    { t: 0.5873, lat: 3.5, type: 'table', pad: false, colors: { top: [0xff6fa8, 0xfff6dc], side: 0x6a4bd6 } },
+  ],
   ramp: { top: [0xffc928, 0x2b7de9], side: 0xe53a2f },
+  surfacesAt: [
+    { t0: 0.235, t1: 0.27, lat0: -7, lat1: -1, kind: 'carpet', name: 'Fluffy rug' },
+    { t0: 0.5, t1: 0.53, lat0: 0, lat1: 7, kind: 'spill', name: 'Spilled bubble bath', tint: 0xbfe6ff },
+    { t0: 0.76, t1: 0.79, lat0: 1, lat1: 7, kind: 'carpet', name: 'Sock pile', tint: 0x6adcec },
+  ],
+  hazardsAt: [
+    { kind: 'top', name: 'Spinning top', mode: 'spin', path: 'orbit', t: 0.31, radius: 1.1, orbit: 3.2, period: 5.5, spin: 16, tilt: 0.1, glow: 0xffc928, draw: drawTop },
+  ],
+  features: ['Table ramp', 'Spinning top', 'Fluffy rug'],
   decorate,
 };
+
+function drawTop(b) {
+  b.add('gloss', new THREE.ConeGeometry(1.1, 1.3, 18).rotateX(Math.PI), 0xe53a2f, 0, 0.65, 0);
+  b.cyl('gloss', 1.12, 1.12, 0.28, 0, 1.3, 0, 0xffc928, 18);
+  b.add('gloss', new THREE.SphereGeometry(1.1, 18, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.45, 1), gores([0x2b7de9, 0xffffff, 0x35b56a, 0xffffff, 0xff6fa8, 0xffffff]), 0, 1.58, 0);
+  b.cyl('gloss', 0.12, 0.12, 0.9, 0, 2.0, 0, 0xfff6dc, 8);
+  b.sphere('gloss', 0.22, 0, 3.0, 0, 0xe53a2f, 1, 1, 1, 8, 6);
+}
 
 function decorate(ctx) {
   const b = ctx.batch, r = ctx.rng;

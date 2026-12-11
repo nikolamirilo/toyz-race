@@ -259,6 +259,7 @@ export class AIDriver {
       steer = clamp((yawWanted / Math.max(0.3, maxYawRate(def, vv))) * 1.25, -1, 1);
     }
     steer += (1 - skill) * 0.14 * Math.sin(this._time * 2.3 + this._phase) * Math.min(1, aspeed / 10);
+    if (!car.onGround && car.airTime >= 0.07) steer *= 0.6;   // gentle in the air (the car has more air authority now)
 
     // ---- speed control ----------------------------------------------------------------------------------
     if (aerr > 0.7) vTarget = Math.min(vTarget, 13 - 5 * Math.min(1, (aerr - 0.7) / 1.2));

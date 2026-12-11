@@ -1,4 +1,5 @@
 // Circle-vs-circle car collisions: positional push-apart + impulse exchange weighted by mass.
+// Honours car.massMul (x def.mass), car.sizeMul (through car.radius) and car.noCollide (skipped).
 
 const RESTITUTION = 0.45;
 
@@ -9,6 +10,7 @@ export function resolveCarCollisions(cars) {
     const a = cars[i];
     for (let j = i + 1; j < n; j++) {
       const b = cars[j];
+      if (a.noCollide || b.noCollide) continue;        // ghosted / knocked-out cars
       if (a.frozen && b.frozen) continue;
       if (Math.abs(a.pos.y - b.pos.y) > 0.9) continue; // one is flying over the other
       let dx = b.pos.x - a.pos.x;
@@ -21,7 +23,7 @@ export function resolveCarCollisions(cars) {
         dx = Math.sin(i * 2.4 + j); dz = Math.cos(i * 2.4 + j); d = 1;
       }
       const nx = dx / d, nz = dz / d;
-      const ma = a.def ? a.def.mass : 1, mb = b.def ? b.def.mass : 1;
+      const ma = (a.def ? a.def.mass : 1) * (a.massMul > 0 ? a.massMul : 1), mb = (b.def ? b.def.mass : 1) * (b.massMul > 0 ? b.massMul : 1);
       const ia = a.frozen ? 0 : 1 / ma, ib = b.frozen ? 0 : 1 / mb;
       const isum = ia + ib;
       if (isum <= 0) continue;

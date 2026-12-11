@@ -220,8 +220,20 @@ function wheelGeometry(r, w, rimColor, hubColor, knobbly) {
   return g;
 }
 
-function addWheels(root, spec) {
-  const m = mats();
+/** translucent copies of the shared materials for one time-trial ghost (never shared with a real car) */
+function ghostMats(opacity, glowColor) {
+  const mk = (o) => new THREE.MeshStandardMaterial({ transparent: true, opacity, depthWrite: false, ...o });
+  return {
+    paint: mk({ vertexColors: true, roughness: 0.5, metalness: 0, emissive: 0x9fd8ff, emissiveIntensity: 0.12 }),
+    wheel: mk({ vertexColors: true, roughness: 0.8, metalness: 0 }),
+    glass: mk({ color: 0x18283a, roughness: 0.2, metalness: 0.2 }),
+    head: mk({ color: 0xfff6d8, emissive: 0xfff0c0, emissiveIntensity: 0.6, roughness: 0.3 }),
+    tail: mk({ color: 0xff2a2a, emissive: 0xff1a1a, emissiveIntensity: 0.5, roughness: 0.3 }),
+    glowFor: glowColor ? mk({ color: glowColor, emissive: glowColor, emissiveIntensity: 0.8, roughness: 0.4 }) : null,
+  };
+}
+
+function addWheels(root, spec, m, shadow) {
   const wheels = [], pivots = [], radii = [];
   const defs = [
     { s: spec.front, side: 1, front: true }, { s: spec.front, side: -1, front: true },
@@ -230,7 +242,7 @@ function addWheels(root, spec) {
   for (const d of defs) {
     const geo = wheelGeometry(d.s.r, d.s.w, spec.rim || CHROME, spec.hub || GREY, !!spec.knobbly);
     const mesh = new THREE.Mesh(geo, m.wheel);
-    mesh.castShadow = true;
+    mesh.castShadow = shadow;
     mesh.name = (d.front ? 'wheel-f' : 'wheel-r') + (d.side > 0 ? 'l' : 'r');
     mesh.userData.radius = d.s.r;
     if (d.front) {
@@ -562,13 +574,21 @@ const BUILDERS = {
 };
 
 // ---------------------------------------------------------------------------------------------------
-export function createCarMesh(carId, colorOverride) {
+/**
+ * createCarMesh(carId, colorOverride, accentOverride, opts) -> THREE.Group (origin at ground centre, facing +Z).
+ * `colorOverride` / `accentOverride`: a paint (see CARS[i].paints). `opts.ghost === true`: a translucent
+ * time-trial ghost with its own materials (opacity `opts.opacity` = 0.35, depthWrite off, no shadows), listed in
+ * `group.userData.materials` so the caller can fade them.
+ */
+export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   const def = getCarDef(carId);
-  const M = mats();
+  const ghost = !!(opts && opts.ghost);
   const C = colorOverride || def.color;
-  const A = def.accent;
+  const A = accentOverride || def.accent;
   const b = new Builder();
   const info = (BUILDERS[def.type] || buildRally)(b, C, A);
+  const M = ghost ? ghostMats(opts.opacity > 0 ? +opts.opacity : 0.35, info.glow) : mats();
+  const shadow = !ghost;
 
   const group = new THREE.Group();
   group.name = 'car-' + def.id;
@@ -580,7 +600,8 @@ export function createCarMesh(carId, colorOverride) {
     const g = b.build(bucket);
     if (!g) return;
     const mesh = new THREE.Mesh(g, material);
-    mesh.castShadow = true;
+    mesh.castShadow = shadow;
+    if (ghost) mesh.renderOrder = 2;
     mesh.name = bucket;
     body.add(mesh);
   };
@@ -588,7 +609,7 @@ export function createCarMesh(carId, colorOverride) {
   addMesh('glass', M.glass);
   addMesh('head', M.head);
   addMesh('tail', M.tail);
-  if (info.glow) addMesh('glow', glowMat(info.glow));
+  if (info.glow) addMesh('glow', ghost ? M.glowFor : glowMat(info.glow));
 
   // RC antenna with a little ball, pivoting at its base so it can whip around
   const ab = new Builder();
@@ -596,21 +617,26 @@ export function createCarMesh(carId, colorOverride) {
   ab.cyl(0.03, 0.04, 0, 0.02, 0, 'y', GREY, 'paint', 6);
   ab.sphere(0.05, 0, 0.58, 0, A === '#ffffff' || A === '#fff3d6' ? '#ff5a36' : A, 'paint', 1, 1, 1, 8);
   const antenna = new THREE.Mesh(ab.build('paint'), M.paint);
-  antenna.castShadow = true;
+  antenna.castShadow = shadow;
   antenna.name = 'antenna';
   antenna.position.set(info.antenna[0], info.antenna[1], info.antenna[2]);
   antenna.rotation.x = -0.12;
   body.add(antenna);
 
-  addWheels(group, info.wheels);
+  addWheels(group, info.wheels, M, shadow);
 
   group.userData.carId = def.id;
   group.userData.body = body;
   group.userData.antenna = antenna;
   group.userData.color = C;
-  /** frees the per-car geometry (wheel geometry + materials are shared and kept) */
+  group.userData.accent = A;
+  group.userData.ghost = ghost;
+  /** (ghost only) the materials of this mesh: set `.opacity` on them to fade the ghost */
+  group.userData.materials = ghost ? [M.paint, M.wheel, M.glass, M.head, M.tail].concat(M.glowFor ? [M.glowFor] : []) : null;
+  /** frees the per-car geometry (wheel geometry + the regular materials are shared and kept) */
   group.userData.dispose = () => {
     body.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    if (ghost) for (const m of group.userData.materials) m.dispose();
   };
   return group;
 }

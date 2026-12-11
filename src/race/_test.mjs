@@ -692,5 +692,732 @@ section('kickable props');
   }
 }
 
+// ================================================================== game-feel upgrade (docs/CONTRACT-FEEL.md section 3) — mocks
+const FEEL_EVENTS = ['driftTier', 'driftBoost', 'draft', 'startBoost', 'stunt', 'meterFull', 'special', 'hoop', 'pickup', 'fire', 'hazard',
+  'hit', 'block', 'rescue', 'shortcut', 'elimWarn', 'eliminated', 'finish', 'raceOver', 'crash', 'lap', 'finalLap', 'boost', 'go'];
+function feel(raceOpts = {}, setup = null, trackOpts = {}) {
+  const track = mocks.makeMockTrack({ pickups: false, ...trackOpts });
+  if (setup) setup(track);
+  const scene = new THREE.Scene();
+  const race = new RaceCore({ scene, track, playerCarId: 'mock0', laps: 3, opponents: 0, mode: 'race', ...raceOpts }, mocks.deps);
+  const log = [];
+  for (const e of FEEL_EVENTS) race.on(e, (...a) => log.push([e, ...a]));
+  return { race, track, scene, log, car: race.player, st: race.states[0], ev: (name) => log.filter((l) => l[0] === name) };
+}
+function fakePowers(race, result = true, wants = false) {
+  const used = [];
+  race.powers = { used, use(st) { used.push(st); return result; }, update() {}, aiWants() { return wants; }, warmGroup() { return new THREE.Group(); }, dispose() {} };
+  return used;
+}
+const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
+
+// ------------------------------------------------------------------ F1. constructor, clock, prewarm, info
+section('feel: modes, paint, clock, prewarm, info / standings fields');
+{
+  const f = feel({ playerColor: '#123456', playerAccent: '#abcdef', opponents: 2 });
+  ok(f.car.color === '#123456' && f.car.accent === '#abcdef', 'playerColor / playerAccent reach the player car');
+  ok(f.race.clock === 0, 'clock starts at 0');
+  for (let i = 0; i < 30; i++) f.race.update(DT, null);
+  ok(near(f.race.clock, 0.5, 1e-9) && f.race.state === 'countdown' && f.race.time === 0, 'race.clock runs during the countdown (race.time does not)');
+  const i = f.race.info(f.car);
+  ok(i.itemLevel === 1 && i.meter === 0 && i.meterReady === false && i.special && typeof i.special.name === 'string' && i.draft === 0, 'info: itemLevel, meter, meterReady, special, draft');
+  ok(i.score === 0 && i.combo === 1 && i.comboTime === 0 && i.timeLeft === null && i.elimIn === null && i.alive === 3 && i.eliminated === false, 'info: score, combo, comboTime, timeLeft, elimIn, alive, eliminated');
+  ok(i.jammed === false && i.squashed === false && i.giant === false && i.gliding === false, 'info: jammed, squashed, giant, gliding');
+  f.st.jamTime = 1; f.st.squashTime = 1; f.st.jumboTime = 1; f.st.glideWings = true;
+  const j = f.race.info(f.car);
+  ok(j.jammed && j.squashed && j.giant && j.gliding, 'info: item status flags follow st.jamTime / squashTime / jumboTime / glideWings');
+  ok(f.race.standings().every((e) => e.eliminated === false && e.score === null), 'standings: eliminated false, score null outside stunt mode');
+  const g = f.race.prewarm();
+  ok(g && g.isGroup && !g.parent && g.children.length >= 3 && f.race.prewarm() === g, 'prewarm(): a detached group (weapons + powers + own effects), built once');
+  let mats = 0; g.traverse((o) => { if (o.material) mats++; });
+  ok(mats >= 2, 'prewarm(): carries materials (' + mats + ')');
+  ok(f.race.leader() === f.race._order[0], 'leader() = first place');
+  runCountdown(f.race);
+  ok(near(f.race.clock - f.race.time, 3.2, 0.03), 'clock = countdown + race time');
+  f.race.dispose(); ok(f.scene.children.length === 0, 'dispose clean (after prewarm)');
+  const g2 = feel({ mode: 'bogus' }); ok(g2.race.mode === 'race', 'unknown mode -> race'); g2.race.dispose();
+  const withCrates = feel({ opponents: 1 }, null, { pickups: true });
+  const wg = withCrates.race.prewarm(); let inst = 0; wg.traverse((o) => { if (o.isInstancedMesh) inst++; });
+  ok(inst === 2, 'prewarm(): crate + ring instanced materials included');
+  withCrates.race.dispose(); ok(withCrates.scene.children.length === 0, 'dispose clean (prewarm with crates)');
+}
+
+// ------------------------------------------------------------------ F2. drift events
+section('feel: drift tier events + sparks');
+{
+  const f = feel();
+  runCountdown(f.race);
+  f.car.script = { speed: 20 };
+  sim(f.race, 0.2);
+  ok(f.ev('driftTier').length === 0, 'no drift events while not charging');
+  const base = f.race.fx.count;
+  for (const tier of [1, 2, 3]) { f.car.driftTier = tier; sim(f.race, 0.3); }
+  ok(f.ev('driftTier').map((e) => e[2]).join() === '1,2,3' && f.ev('driftTier').every((e) => e[1] === f.car), "'driftTier' (car, tier) once per tier reached");
+  ok(f.race.fx.count > base + 10, 'tier sparks at the rear wheels (' + (f.race.fx.count - base) + ' particles)');
+  // the newest spark is pink (tier 3)
+  const c = f.race.fx._col, k = (f.race.fx.count - 1) * 4;
+  ok(near(c[k], 1.0, 1e-3) && near(c[k + 1], 0.3, 1e-3) && near(c[k + 2], 0.8, 1e-3), 'tier 3 sparks are pink');
+  f.car.driftTier = 0; f.car.next = { driftBoost: 3 };
+  f.race.update(DT, null);
+  ok(f.ev('driftBoost').length === 1 && f.ev('driftBoost')[0][1] === f.car && f.ev('driftBoost')[0][2] === 3, "'driftBoost' (car, tier) on release");
+  const sEv = f.ev('stunt');
+  ok(sEv.length === 1 && sEv[0][2].name === 'ULTRA DRIFT' && sEv[0][2].points === 260 && sEv[0][2].combo === 1 && sEv[0][2].total === 260, "'stunt' for the drift boost (" + JSON.stringify(sEv[0] && sEv[0][2]) + ')');
+  sim(f.race, 0.5);
+  ok(f.ev('driftBoost').length === 1 && f.ev('driftTier').length === 3, 'no repeats');
+  // rate independence: the same second of tier 2 at 60 Hz and 240 Hz emits about the same number of sparks
+  const cnt = (dt) => { const g = feel(); runCountdown(g.race); g.car.script = { speed: 20 }; g.car.driftTier = 2; g.race.fx.count = 0; let n = 0; const em = g.race.fx.emit.bind(g.race.fx); g.race.fx.emit = (...a) => { n++; em(...a); }; for (let t = 0; t < 1 - 1e-9; t += dt) g.race.update(dt, null); g.race.dispose(); return n; };
+  const n60 = cnt(1 / 60), n240 = cnt(1 / 240);
+  ok(Math.abs(n60 - n240) <= 3 && n60 > 40, `spark emission is step-size independent (${n60} vs ${n240})`);
+  // surface dust takes the colour of the surface
+  f.car.surface = { kind: 'sand', color: 0xcc9933 };
+  f.race.smoke.count = 0;
+  sim(f.race, 0.5);
+  const sc = f.race.smoke._col;
+  ok(f.race.smoke.count > 3 && sc[0] > sc[1] && sc[1] > sc[2] && near(sc[2] / sc[0], 0x33 / 0xcc, 0.01), 'surface dust in the colour of car.surface (' + f.race.smoke.count + ' puffs)');
+  f.car.surface = null; f.race.smoke.count = 0; sim(f.race, 0.3);
+  ok(f.race.smoke.count === 0, 'no dust off the surface');
+  checkFinite(f.race, 'drift'); f.race.dispose();
+}
+
+// ------------------------------------------------------------------ F3. slipstream
+section('feel: slipstream charge, decay, slingshot');
+{
+  const d = duel(8);
+  const st = d.race.states[0];
+  const log = []; d.race.on('draft', (car, what) => log.push([car, what])); const stunts = []; d.race.on('stunt', (car, s) => stunts.push([car, s]));
+  d.player.script = { speed: 25 }; d.target.script = { speed: 25 };
+  sim(d.race, 0.1);
+  ok(d.player.draft > 0 && d.player.draft < 0.25 && log.length === 0, 'charge starts building in the wake (' + d.player.draft.toFixed(2) + ')');
+  sim(d.race, 0.4);
+  ok(log.length === 1 && log[0][0] === d.player && log[0][1] === 'on', "'draft' (car, 'on')");
+  ok(near(d.player.draft, 0.5 / 1.2, 0.04) && d.race.info(d.player).draft === d.player.draft, 'charge builds over ~1.2 s (' + d.player.draft.toFixed(2) + ' after 0.5 s)');
+  ok(d.target.draft === 0 && d.far.draft === 0, 'the lead car gets no draft');
+  sim(d.race, 0.9);
+  ok(d.player.draft === 1 && st.draftFull, 'fully charged after ~1.2 s');
+  ok(d.race.fx.count > 0, 'wind streaks');
+  d.player.script.lat = 5; // pull out
+  d.race.update(DT, null);
+  ok(log.length === 2 && log[1][1] === 'sling' && d.player.boostTime >= 0.6 - DT - 1e-9 && d.player.boostTime <= 0.6, "pulling out at full charge: 'draft' (car, 'sling') + 0.6 s boost");
+  ok(d.player.draft === 0 && stunts.some(([c, s]) => c === d.player && s.name === 'SLINGSHOT'), 'charge spent, style points for the slingshot');
+  d.player.script.lat = 0;
+  sim(d.race, 0.5);
+  ok(d.player.draft === 0, 'no recharge right after a slingshot');
+  sim(d.race, 1.6);
+  ok(d.player.draft > 0.3, 'charges again after the cooldown');
+  checkFinite(d.race, 'slipstream'); d.race.dispose();
+
+  // decay is twice as fast as the build-up; a lead that is simply gone gives no slingshot
+  const e = duel(8); const lg = []; e.race.on('draft', (car, what) => lg.push(what));
+  e.player.script = { speed: 25 }; e.target.script = { speed: 25 };
+  sim(e.race, 0.6);
+  const c0 = e.player.draft;
+  e.target.trackT = (e.target.trackT + 0.3) % 1;
+  sim(e.race, 0.15);
+  ok(near(e.player.draft, c0 - 0.25, 0.04), `decays at twice the rate (${c0.toFixed(2)} -> ${e.player.draft.toFixed(2)} in 0.15 s)`);
+  sim(e.race, 0.2);
+  ok(e.player.draft === 0 && lg.join() === 'on', 'gone, no slingshot');
+  e.target.trackT = (e.player.trackT + 8 / e.track.length) % 1;
+  sim(e.race, 1.5);
+  ok(e.player.draft === 1, 'full again');
+  e.target.trackT = (e.target.trackT + 0.3) % 1; // the lead vanishes (far away): nothing to sling past
+  sim(e.race, 0.1);
+  ok(!lg.includes('sling') && e.player.boostTime === 0, 'full charge but the lead is far away: no slingshot');
+  e.race.dispose();
+
+  // too slow / too far to the side / too far back: no charge
+  for (const [what, sp, gap, lat] of [['below 55 % of top speed', 12, 8, 0], ['2.5 units to the side', 25, 8, 2.5], ['20 units back', 25, 20, 0], ['closer than 3 units', 25, 2, 0]]) {
+    const g = duel(gap);
+    g.player.script = { speed: sp, lat }; g.target.script = { speed: sp };
+    sim(g.race, 1);
+    ok(g.player.draft === 0, 'no slipstream ' + what);
+    g.race.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ F4. rocket start
+section('feel: rocket start windows');
+{
+  // press = seconds before GO at which the throttle goes down (and stays down unless `release`)
+  function startRun(press, release = -1, dt = DT, raceOpts = {}) {
+    const f = feel(raceOpts);
+    const pc = { throttle: 0, steer: 0 };
+    let g = 0;
+    while (f.race.state === 'countdown' && g++ < 4000) {
+      const cd = f.race._cd + dt; // countdown clock at the end of the coming step
+      pc.throttle = press != null && cd >= 3.2 - press && !(release >= 0 && cd >= 3.2 - release) ? 1 : 0;
+      f.race.update(dt, pc);
+    }
+    f.pc = pc;
+    return f;
+  }
+  const cases = [[0.1, 2], [0.28, 2], [0.34, 1], [0.5, 1], [0.62, 1], [0.7, -1], [1.0, -1], [1.55, -1], [1.7, 0], [2.5, 0], [3.2, 0], [null, -1]];
+  for (const dt of [DT, 1 / 240]) {
+    for (const [press, want] of cases) {
+      const f = startRun(press, -1, dt);
+      const ev = f.ev('startBoost');
+      const got = ev.length ? ev[0][2] : -1;
+      ok(got === want && ev.length === (want < 0 ? 0 : 1) && (!ev.length || ev[0][1] === f.car),
+        `throttle down ${press == null ? 'never' : press + ' s before GO'} @${Math.round(1 / dt)} Hz -> ${['burnout', 'good', 'perfect'][want] || 'normal start'} (got ${got})`);
+      if (want === 2) ok(f.car.boostTime > 1.3 - 2 * dt && f.car.boostTime <= 1.3 && f.st.burnout === 0, 'perfect: 1.3 s of boost');
+      if (want === 1) ok(f.car.boostTime > 0.7 - 2 * dt && f.car.boostTime <= 0.7, 'good: 0.7 s of boost');
+      if (want === 0) ok(f.car.boostTime === 0 && f.st.burnout > 0.6 - 2 * dt && f.st.burnout <= 0.6, 'burnout: no boost, 0.6 s of wheelspin');
+      if (want < 0) ok(f.car.boostTime === 0 && f.st.burnout === 0, 'normal start: nothing');
+      ok(f.race.info(f.car).startLevel === want, 'info.startLevel');
+      f.race.dispose();
+    }
+  }
+  { // pressed in the window but released before GO: nothing
+    const f = startRun(0.25, 0.1);
+    ok(f.ev('startBoost').length === 0 && f.car.boostTime === 0, 'released before GO -> normal start');
+    f.race.dispose();
+  }
+  { // burnout: acceleration x 0.4 for 0.6 s, smoke
+    const f = startRun(2.5);
+    f.race.smoke.count = 0;
+    let scaled = 0, full = 0;
+    for (let i = 0; i < 60; i++) {
+      f.race.update(DT, { throttle: 1, steer: 0 });
+      if (near(f.car.controls.throttle, 0.4, 1e-9)) scaled++; else if (f.car.controls.throttle === 1) full++;
+    }
+    ok(Math.abs(scaled - 36) <= 2 && scaled + full === 60, `burnout: throttle x 0.4 for 0.6 s (${scaled} of 60 steps)`);
+    ok(f.race.smoke.count > 10, 'burnout smoke');
+    ok(f.ev('stunt').length === 0, 'no style points for a burnout');
+    f.race.dispose();
+    const p = startRun(0.1);
+    ok(p.ev('stunt').length === 1 && p.ev('stunt')[0][2].name === 'ROCKET START', 'style points for a perfect start');
+    p.race.dispose();
+  }
+  { // AI: rolled from skill
+    const a = feel({ opponents: 7, random: () => 0 }); runCountdown(a.race);
+    ok(a.ev('startBoost').length === 7 && a.ev('startBoost').every((e) => e[2] === 2 && e[1] !== a.car), 'AI start roll: lowest roll = perfect for every bot');
+    ok(a.race.cars.slice(1).every((c) => c.boostTime > 1.2), 'AI perfect start boosts');
+    a.race.dispose();
+    const b = feel({ opponents: 7, random: () => 0.999 }); runCountdown(b.race);
+    ok(b.ev('startBoost').length === 0, 'AI start roll: highest roll = normal start');
+    b.race.dispose();
+    let n = 0; const rnd = () => ((n = (n * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const tally = [0, 0, 0, 0];
+    for (let k = 0; k < 40; k++) { const c = feel({ opponents: 7, random: rnd, difficulty: 2 }); runCountdown(c.race); for (const s of c.race.states.slice(1)) tally[s.startLevel + 1]++; c.race.dispose(); }
+    ok(tally[3] > 60 && tally[2] > 60 && tally[1] < 30 && tally[0] > 20, `hard AI: mostly good / perfect starts (none ${tally[0]}, burnout ${tally[1]}, good ${tally[2]}, perfect ${tally[3]} of 280)`);
+  }
+}
+
+// ------------------------------------------------------------------ F5. style engine + meter + special
+section('feel: stunts, combo, meter fill and spend');
+{
+  const f = feel();
+  const used = fakePowers(f.race);
+  runCountdown(f.race);
+  const S = () => f.ev('stunt').map((e) => e[2]);
+  f.car.launch(12); // ~0.8 s of air
+  f.car.next = { trickDone: 'backflip' }; f.race.update(DT, null);
+  ok(S().length === 1 && S()[0].name === 'BACKFLIP' && S()[0].points === 250 && S()[0].combo === 1 && S()[0].total === 250 && S()[0].kind === 'trick', "trick: 'stunt' (car, { name: 'BACKFLIP', points: 250, combo: 1, total })");
+  ok(f.ev('stunt')[0][1] === f.car, 'stunt event carries the car');
+  f.car.next = { trickDone: 'backflip' }; f.race.update(DT, null);
+  ok(S()[1].name === 'DOUBLE BACKFLIP' && S()[1].combo === 2 && S()[1].points === 750 && S()[1].total === 1000, 'chained: DOUBLE BACKFLIP x2 (375 x 2)');
+  ok(f.race.info(f.car).combo === 2 && f.race.info(f.car).comboTime > 0.9, 'info.combo / comboTime');
+  let g = 0;
+  while (!f.car.onGround && g++ < 200) { f.car.next = { trickLanded: 2 }; f.race.update(DT, null); }
+  const land = S()[2];
+  ok(land && land.name === '2 TRICKS LANDED' && land.combo === 3 && land.kind === 'land' && land.points === (80 + 200) * 3, 'landing: air time + tricks landed, x3 (' + JSON.stringify(land) + ')');
+  ok(near(f.st.meter, 250 / 2000 + 0.34 + 0.34, 1e-9) && near(f.race.info(f.car).meter, f.st.meter), 'points fill the meter (one award never more than 34 %): ' + f.st.meter.toFixed(3));
+  f.car.spinTime = 0.3; f.race.update(DT, null);
+  ok(f.st.combo === 1 && f.st.comboTime === 0, 'spin-out resets the combo');
+  sim(f.race, 0.4);
+  f.car.next = { driftBoost: 3 }; f.race.update(DT, null);
+  ok(S()[3].name === 'ULTRA DRIFT' && S()[3].combo === 1 && S()[3].points === 260, 'combo restarts at x1');
+  ok(f.ev('meterFull').length === 0 && !f.st.meterReady, 'meter not full yet');
+  f.car.next = { driftBoost: 2 }; f.race.update(DT, null);
+  ok(S()[4].name === 'SUPER DRIFT' && S()[4].combo === 2 && S()[4].points === 280, 'x2 again');
+  ok(f.ev('meterFull').length === 1 && f.ev('meterFull')[0][1] === f.car && f.st.meter === 1 && f.race.info(f.car).meterReady, "'meterFull' (car) at 1");
+  sim(f.race, 1.5);
+  ok(f.race.info(f.car).comboTime > 0.4 && f.race.info(f.car).comboTime < 0.6 && f.st.combo === 2, 'combo window runs down (' + f.race.info(f.car).comboTime.toFixed(2) + ')');
+  sim(f.race, 1.6);
+  ok(f.st.combo === 1 && f.race.info(f.car).comboTime === 0, 'combo expires after ~3 s');
+  for (const [flag, what] of [[{ trickFailed: true }, 'failed trick'], [{ wallHit: 8 }, 'crash into a wall'], [{ carHit: 12 }, 'hard car hit']]) {
+    f.car.next = { driftBoost: 1 }; f.race.update(DT, null);
+    ok(f.st.comboTime > 0, 'combo running');
+    f.car.next = flag; f.race.update(DT, null);
+    // (the mock resets wallHit at the start of its update: inject it after)
+    if (flag.wallHit) { f.car.wallHit = 8; f.race.stunts.update(f.st, DT); }
+    ok(f.st.combo === 1 && f.st.comboTime === 0, what + ' resets the combo');
+  }
+  ok(f.ev('meterFull').length === 1, 'meterFull only once');
+  // --- spend: edge-detected `special`
+  ok(used.length === 0 && f.ev('special').length === 0, 'meter is kept until asked for');
+  f.race.update(DT, { special: true });
+  ok(used.length === 1 && used[0] === f.st && f.ev('special').length === 1 && f.ev('special')[0][1] === f.car && f.ev('special')[0][2] && f.ev('special')[0][2].name, "special: powers.use(st) + 'special' (car, power)");
+  ok(f.st.meter === 0 && !f.st.meterReady && f.race.info(f.car).meter === 0, 'meter spent');
+  f.race.fillMeter(f.car);
+  ok(f.ev('meterFull').length === 2, 'fillMeter extra');
+  for (let i = 0; i < 20; i++) f.race.update(DT, { special: true });
+  ok(used.length === 1, 'holding the button does not fire the refilled meter');
+  f.race.update(DT, { special: false }); f.race.update(DT, { special: true });
+  ok(used.length === 2 && f.ev('special').length === 2, 'next press does');
+  f.race.update(DT, { special: false }); f.race.update(DT, { special: true });
+  ok(used.length === 2, 'no meter, no power');
+  // the power refuses (returns false): the meter stays
+  fakePowers(f.race, false);
+  f.race.fillMeter(f.car);
+  f.race.update(DT, { special: false }); f.race.update(DT, { special: true });
+  ok(f.st.meterReady && f.ev('special').length === 2, 'power refused -> meter kept, no event');
+  checkFinite(f.race, 'stunts'); f.race.dispose();
+
+  // prop kicks and item hits landed
+  const d = duel(18); fakePowers(d.race);
+  const st = []; d.race.on('stunt', (car, s) => st.push([car, s.name]));
+  d.race._emit('kick', d.player, 'ball', 5); d.race._emit('kick', d.player, 'ball', 5);
+  ok(st.filter(([c, n]) => c === d.player && n === 'PUNT').length === 1, 'prop kick: style points (with a cooldown)');
+  d.race.giveItem(d.player, 'rocket'); d.race.useItem(d.player);
+  sim(d.race, 2);
+  ok(st.filter(([c, n]) => c === d.player && n === 'DIRECT HIT').length === 1 && !st.some(([c, n]) => c === d.target && n === 'DIRECT HIT'), 'item hit landed: style points for the shooter');
+  // AI spends a full meter when the power wants to
+  d.race.states[1].ai = { update() {}, wantsToFire: false, wantsSpecial: false };
+  const sp = []; d.race.on('special', (car) => sp.push(car));
+  d.race.fillMeter(d.target);
+  sim(d.race, 0.5);
+  ok(sp.length === 0, 'AI holds the power while it has no use for it');
+  fakePowers(d.race, true, true);
+  sim(d.race, 0.6);
+  ok(sp.length === 1 && sp[0] === d.target && d.race.states[1].meter === 0, 'AI spends the meter when powers.aiWants(st)');
+  // … or on its own "good moment" signal after a while
+  fakePowers(d.race, true, false);
+  d.race.fillMeter(d.target);
+  d.race.states[1].ai.update = function () { this.wantsSpecial = true; };
+  sim(d.race, 4);
+  ok(sp.length === 1, 'ai.wantsSpecial alone: not yet');
+  sim(d.race, 1.5);
+  ok(sp.length === 2 && d.race.states[1].ai.wantsSpecial === false, 'ai.wantsSpecial after 5 s of holding (flag cleared)');
+  d.race.dispose();
+
+  // time trial: style events yes, meter no
+  const t = feel({ mode: 'timetrial' }); const tu = fakePowers(t.race);
+  runCountdown(t.race);
+  t.car.next = { driftBoost: 2 }; t.race.update(DT, null);
+  ok(t.ev('stunt').length === 1 && t.st.score === 140 && t.st.meter === 0 && t.race.info(t.car).special === null, 'time trial: stunt events + score, no meter (info.special null)');
+  ok(t.race.fillMeter(t.car) === false, 'time trial: fillMeter refused');
+  t.st.meter = 1; t.st.meterReady = true; t.race.update(DT, { special: true });
+  ok(tu.length === 0 && t.ev('special').length === 0, 'time trial: special does nothing');
+  t.race.dispose();
+}
+
+// ------------------------------------------------------------------ F6. stunt mode
+section('feel: stunt mode (score attack)');
+{
+  const f = feel({ mode: 'stunt', stuntTime: 4, opponents: 5, laps: 1 }, null, { pickups: true });
+  ok(f.race.mode === 'stunt' && f.race.cars.length === 1 && f.race.pickups === null, 'stunt mode: one car, no crates');
+  ok(f.race.info(f.car).timeLeft === 4 && f.race.info(f.car).special !== null, 'timeLeft = stuntTime before GO, meter available');
+  runCountdown(f.race);
+  f.car.script = { speed: 150 };
+  f.car.next = { driftBoost: 1 }; f.race.update(DT, null);
+  sim(f.race, 2);
+  ok(near(f.race.info(f.car).timeLeft, 4 - f.race.time, 1e-9) && f.race.info(f.car).timeLeft < 2 && f.race.info(f.car).score === 60, 'timeLeft counts down, score = style total');
+  f.car.next = { driftBoost: 3 }; f.race.update(DT, null);
+  let g = 0; while (!f.ev('finish').length && g++ < 600) f.race.update(DT, null);
+  ok(near(f.race.time, 4, 0.02) && f.ev('finish').length === 1 && f.ev('finish')[0][1] === f.car && f.ev('finish')[0][2] === 1, "time up -> 'finish' (car, 1) at " + f.race.time.toFixed(2) + ' s');
+  ok(f.ev('lap').length >= 1 && f.ev('finalLap').length === 0, 'laps are counted (' + f.ev('lap').length + ') but do not end the session');
+  ok(f.race.state === 'finished' && f.st.ai && f.race.info(f.car).timeLeft === 0, 'state finished, autopilot, timeLeft 0');
+  const score = f.st.score;
+  ok(score === 60 + 260, 'score ' + score);
+  f.car.next = { driftBoost: 3 }; f.race.update(DT, null);
+  ok(f.st.score === score, 'nothing scores after the buzzer');
+  ok(f.ev('raceOver').length === 0, 'raceOver follows after a beat');
+  sim(f.race, 2);
+  const over = f.ev('raceOver');
+  ok(over.length === 1 && over[0][1].length === 1 && over[0][1][0].score === score && over[0][1][0].finished && over[0][1][0].finishTime === 4 && over[0][1][0].isPlayer && over[0][1][0].position === 1,
+    "'raceOver' with a single entry carrying the score");
+  ok(f.race.standings()[0].score === score, 'standings().score');
+  checkFinite(f.race, 'stunt mode'); f.race.dispose(); ok(f.scene.children.length === 0, 'dispose clean (stunt)');
+  const dflt = feel({ mode: 'stunt' }); ok(dflt.race.stuntTime === 120 && dflt.race.info(dflt.car).timeLeft === 120, 'stuntTime defaults to 120 s'); dflt.race.dispose();
+}
+
+// ------------------------------------------------------------------ F7. hoops
+section('feel: hoops');
+{
+  const hits = [];
+  const f = feel({ laps: 9 }, (track) => {
+    const s = track.sample(0.2);
+    track.hoops = [{ x: s.pos.x, y: 3, z: s.pos.z, heading: Math.atan2(s.tangent.x, s.tangent.z), radius: 1.6, t: 0.2 }];
+    track.hoopHit = (i) => hits.push(i);
+  });
+  runCountdown(f.race);
+  f.car.script = { speed: 40 };
+  sim(f.race, f.track.length / 40);
+  ok(f.ev('hoop').length === 0 && hits.length === 0, 'driving under the hoop: nothing');
+  f.car.script = { speed: 40, y: 3 };
+  sim(f.race, f.track.length / 40);
+  ok(f.ev('hoop').length === 1 && f.ev('hoop')[0][1] === f.car && f.ev('hoop')[0][2] === 0 && hits.join() === '0', "flying through: 'hoop' (car, index) + track.hoopHit(index), once");
+  ok(f.ev('stunt').some((e) => e[2].name === 'HOOP' && e[2].points === 300), 'style points for the hoop');
+  ok(f.ev('boost').length === 1, 'hoop boost');
+  sim(f.race, f.track.length / 40);
+  ok(f.ev('hoop').length === 2, 'usable again next lap');
+  f.car.script = { speed: 40, y: 3, lat: 3 };
+  sim(f.race, f.track.length / 40);
+  ok(f.ev('hoop').length === 2, 'passing beside the ring: nothing');
+  // the boost itself (1.0 s), measured on the step of the crossing, at a small step size too
+  f.car.script = { speed: 40, y: 3 };
+  let bt = 0; const off = f.race.on('hoop', () => { bt = f.car.boostTime; });
+  for (let i = 0; i < (f.track.length / 40) * 240 && !bt; i++) f.race.update(1 / 240, null);
+  ok(bt === 1.0 && f.ev('hoop').length === 3, 'boostTime = max(boostTime, 1.0) (also at 240 Hz)');
+  off(); checkFinite(f.race, 'hoops'); f.race.dispose();
+}
+
+// ------------------------------------------------------------------ F8. air crates + item levels
+section('feel: air crates, item levels');
+{
+  const f = feel({ laps: 99 }, (track) => {
+    const p = track.at(0.2); p.y = 4; p.air = true;
+    track.pickupSpots = [p];
+  });
+  ok(f.race.pickups && f.race.pickups.spots[0].air === true, 'air crate recognised (spot.air)');
+  runCountdown(f.race);
+  f.car.script = { speed: 40 };
+  sim(f.race, f.track.length / 40);
+  ok(f.ev('pickup').length === 0 && f.race.pickups.activeCount === 1, 'a car on the road below does not collect an air crate');
+  f.car.script = { speed: 40, y: 1.2 };
+  sim(f.race, f.track.length / 40);
+  ok(f.ev('pickup').length === 0, 'a low hop under it neither (3D distance)');
+  f.car.script = { speed: 40, y: 4 };
+  sim(f.race, 0.3 * f.track.length / 40);
+  ok(f.ev('pickup').length === 1 && f.ev('pickup')[0][1] === f.car && ITEMS.includes(f.ev('pickup')[0][2]) && f.ev('pickup')[0][3] === 1 && f.race.pickups.activeCount === 0, "a jumping car collects it: 'pickup' (car, item, 1)");
+  // never a pogo from an air crate
+  const got = {};
+  f.car.trackT = 0.2; f.car.script = { speed: 0, y: 4 };
+  for (let i = 0; i < 400; i++) {
+    f.st.item = null; f.st.pickCd = 0; f.race.pickups.spots[0].timer = 0;
+    f.race.update(DT, null);
+    if (f.st.item) got[f.st.item.id] = (got[f.st.item.id] || 0) + 1;
+  }
+  ok(!got.pogo && Object.keys(got).length >= 5 && Object.values(got).reduce((a, b) => a + b, 0) === 400, 'air crates never give a pogo (' + Object.keys(got).join(' ') + ')');
+  f.race.dispose();
+
+  // ---- levels: a second crate upgrades the held item
+  const g = feel({ laps: 99 }, (track) => { track.pickupSpots = [track.at(0.2), track.at(0.2 + 1 / track.length), track.at(0.3), track.at(0.4)]; });
+  const uses = []; const use0 = g.race.weapons.use.bind(g.race.weapons);
+  g.race.weapons.use = (st, id, level) => { uses.push([st, id, level]); };
+  runCountdown(g.race);
+  g.car.script = { speed: 30 };
+  let t = 0; while (g.car.trackT > 0.5 || g.car.trackT < 0.25) { g.race.update(DT, null); if (++t > 5000) break; }
+  const pk = () => g.ev('pickup');
+  ok(pk().length === 1 && pk()[0][3] === 1 && g.race.info(g.car).itemLevel === 1 && g.race.pickups.activeCount === 3, 'first crate: level 1; the crate right next to it is left alone (one row = one crate)');
+  const item = g.st.item;
+  while (g.car.trackT < 0.35) g.race.update(DT, null);
+  ok(pk().length === 2 && pk()[1][1] === g.car && pk()[1][2] === item && pk()[1][3] === 2 && g.st.item === item && g.st.itemLevel === 2 && g.race.info(g.car).itemLevel === 2, "second crate: 'pickup' (car, sameItem, 2), itemLevel 2");
+  ok(g.race.pickups.activeCount === 2, 'the second crate is consumed');
+  while (g.car.trackT < 0.45) g.race.update(DT, null);
+  ok(pk().length === 2 && g.race.pickups.activeCount === 2, 'a level 2 item takes no further crates');
+  g.race.update(DT, { fire: true });
+  ok(uses.length === 1 && uses[0][0] === g.st && uses[0][1] === item.id && uses[0][2] === 2, 'weapons.use(st, id, 2)');
+  ok(g.ev('fire').length === 1 && g.ev('fire')[0][2] === item && g.ev('fire')[0][3] === 2 && g.race.info(g.car).itemLevel === 1 && g.st.item === null, "'fire' (car, item, 2); level back to 1");
+  g.race.giveItem(g.car, 'turbo'); g.race.useItem(g.car);
+  ok(uses[1][1] === 'turbo' && uses[1][2] === 1 && g.ev('fire')[1][3] === 1, 'a plain item fires at level 1');
+  g.race.giveItem(g.car, 'turbo', 2); g.race.useItem(g.car);
+  ok(uses[2][2] === 2, 'giveItem(car, id, 2) extra');
+  // AI: unknown ids are left to weapons.aiWants(st, id, { due, wants })
+  const d = duel(-20); const asked = [];
+  d.race.weapons.aiWants = (st, id, o) => { asked.push([st, id, typeof o.due, typeof o.wants]); return asked.length >= 5; };
+  const fake = { id: 'fakeitem', name: 'Fake', icon: '?', description: '' };
+  d.race.states[1].item = fake; d.race.states[1].itemHeld = 0; d.race.states[1].aiFireAt = 2;
+  const fired = []; d.race.on('fire', (car, it, lv) => fired.push([car, it, lv]));
+  sim(d.race, 1.5);
+  ok(asked.length === 5 && asked[0][0] === d.race.states[1] && asked[0][1] === 'fakeitem' && asked[0][2] === 'boolean' && asked[0][3] === 'boolean', 'AI: weapons.aiWants(st, id, { due, wants }) decides for ids the race does not know');
+  ok(fired.length === 1 && fired[0][0] === d.target && fired[0][1] === fake && fired[0][2] === 1, 'AI fires when aiWants says so');
+  d.race.dispose();
+  void use0; g.race.dispose();
+}
+
+// ------------------------------------------------------------------ F9. hazards
+section('feel: hazards (bump / spin / shield / disabled)');
+{
+  function hazardRace(mode, raceOpts = {}, hz = {}) {
+    const calls = { enabled: [], time: null };
+    const f = feel(raceOpts, (track) => {
+      const g = track.startGrid[0];
+      const haz = { kind: 'train', name: 'Toy train', x: g.pos.x + Math.sin(g.heading) * 15 + Math.cos(g.heading) * (hz.side || 0), y: 0,
+        z: g.pos.z + Math.cos(g.heading) * 15 - Math.sin(g.heading) * (hz.side || 0), radius: 1.5, vx: 0, vz: 0, mode, active: hz.active !== false, warn: false };
+      track.hazards = [haz];
+      track.setHazardsEnabled = (b) => calls.enabled.push(b);
+      track.setHazardTime = (t) => { calls.time = t; if (hz.move) hz.move(haz, t); };
+    }, {});
+    f.track.obstacles.length = 0;
+    f.calls = calls; f.haz = f.track.hazards[0];
+    return f;
+  }
+  const rr = 1.5 + 0.8; // hazard radius + 0.8 x car radius
+  { // bump
+    const f = hazardRace('bump');
+    ok(f.calls.enabled.join() === 'true', 'track.setHazardsEnabled(true) in a race');
+    runCountdown(f.race);
+    ok(f.calls.time === f.race.clock, 'track.setHazardTime(race.clock) every step');
+    let minD = 99, imp0 = f.car.impulses;
+    for (let i = 0; i < 100; i++) {
+      f.race.update(DT, { throttle: 1, steer: 0 });
+      minD = Math.min(minD, Math.hypot(f.car.pos.x - f.haz.x, f.car.pos.z - f.haz.z));
+    }
+    ok(f.ev('hazard').length === 1 && f.ev('hazard')[0][1] === f.car && f.ev('hazard')[0][2] === 'train', "bump: 'hazard' (car, kind) once");
+    ok(minD >= rr - 1e-6 && f.car.impulses > imp0, `bump: the car bounces off (closest ${minD.toFixed(2)} of ${rr})`);
+    ok(f.ev('crash').length >= 1 && f.car.spinTime === 0 && f.ev('hit').length === 0, 'bump: a wall-like hit (crash event, no spin)');
+    f.race.dispose();
+  }
+  { // a moving hazard shoves a parked car along
+    let hit = false;
+    const f = hazardRace('bump', {}, { move(h, t) { if (hit) return; h.vx = -Math.sin(h.g) * 12; h.vz = -Math.cos(h.g) * 12; h.x = h.x0 + h.vx * (t - 3.3); h.z = h.z0 + h.vz * (t - 3.3); } });
+    const g = f.track.startGrid[0]; f.haz.g = g.heading; f.haz.x0 = f.haz.x; f.haz.z0 = f.haz.z;
+    f.race.on('hazard', () => { hit = true; });
+    runCountdown(f.race);
+    const p0 = f.car.pos.clone();
+    for (let i = 0; i < 120; i++) f.race.update(DT, { throttle: 0, steer: 0 });
+    const back = (f.car.pos.x - p0.x) * -Math.sin(g.heading) + (f.car.pos.z - p0.z) * -Math.cos(g.heading);
+    ok(f.ev('hazard').length === 1 && back > 1, `bump: a moving hazard shoves a parked car with its velocity (${back.toFixed(1)} units)`);
+    f.race.dispose();
+  }
+  { // inactive: nothing, the car drives through
+    const f = hazardRace('bump', {}, { active: false });
+    runCountdown(f.race);
+    let minD = 99;
+    for (let i = 0; i < 100; i++) { f.race.update(DT, { throttle: 1, steer: 0 }); minD = Math.min(minD, Math.hypot(f.car.pos.x - f.haz.x, f.car.pos.z - f.haz.z)); }
+    ok(f.ev('hazard').length === 0 && minD < 1, 'inactive hazard (off the road): no effect');
+    f.race.dispose();
+  }
+  { // spin
+    const f = hazardRace('spin');
+    runCountdown(f.race);
+    let maxSpin = 0; const l0 = f.car.launches;
+    for (let i = 0; i < 100; i++) { f.race.update(DT, { throttle: 1, steer: 0 }); maxSpin = Math.max(maxSpin, f.car.spinTime); }
+    ok(f.ev('hazard').length === 1 && f.ev('hazard')[0][2] === 'train' && f.ev('hit').length === 1 && f.ev('hit')[0][1] === f.car && f.ev('hit')[0][2] === 'train', "spin: weapon-style hit ('hit' + 'hazard')");
+    ok(maxSpin > 0.5 && maxSpin <= 1.2 && f.car.launches === l0 + 1, 'spin: spin-out ≤ 1.2 s');
+    f.race.dispose();
+  }
+  { // spin + shield
+    const f = hazardRace('spin');
+    runCountdown(f.race);
+    f.race.weapons._shield(f.st);
+    ok(f.race.info(f.car).shield, 'shield up');
+    let maxSpin = 0, minD = 99;
+    for (let i = 0; i < 100; i++) { f.race.update(DT, { throttle: 1, steer: 0 }); maxSpin = Math.max(maxSpin, f.car.spinTime); minD = Math.min(minD, Math.hypot(f.car.pos.x - f.haz.x, f.car.pos.z - f.haz.z)); }
+    ok(f.ev('block').length === 1 && f.ev('block')[0][1] === f.car && f.ev('hazard').length === 0 && f.ev('hit').length === 0 && maxSpin === 0, 'spin: a shield blocks it (block event, no spin)');
+    ok(!f.race.info(f.car).shield && minD >= rr - 1e-6, 'shield popped, the car still does not drive through');
+    f.race.dispose();
+  }
+  { // hit immunity applies
+    const f = hazardRace('spin');
+    runCountdown(f.race);
+    f.st.hitImmune = 5;
+    for (let i = 0; i < 100; i++) f.race.update(DT, { throttle: 1, steer: 0 });
+    ok(f.ev('hazard').length === 0 && f.ev('hit').length === 0 && f.car.spinTime === 0, 'spin: hit immunity applies');
+    f.race.dispose();
+  }
+  { // near miss
+    const f = hazardRace('bump', {}, { side: rr + 0.9 });
+    runCountdown(f.race);
+    for (let i = 0; i < 140; i++) f.race.update(DT, { throttle: 1, steer: 0 });
+    ok(f.ev('hazard').length === 0 && f.ev('stunt').filter((e) => e[2].name === 'NEAR MISS').length === 1, 'near miss: style points, no hit');
+    f.race.dispose();
+  }
+  { // time trial: disabled
+    const f = hazardRace('spin', { mode: 'timetrial' });
+    ok(f.calls.enabled.join() === 'false' && f.race._hazards === null, 'time trial: track.setHazardsEnabled(false)');
+    runCountdown(f.race);
+    for (let i = 0; i < 100; i++) f.race.update(DT, { throttle: 1, steer: 0 });
+    ok(f.ev('hazard').length === 0 && f.ev('hit').length === 0 && f.calls.time === null, 'time trial: no hazard hits');
+    f.race.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ F10. rescue + shortcut progress
+section('feel: rescue, shortcut progress');
+{
+  { // missed shortcut landing
+    const f = feel();
+    runCountdown(f.race);
+    f.car.script = { speed: 30 };
+    sim(f.race, 2);
+    f.car.script = null;
+    const prog = f.st.progress, t0 = f.st.lastT;
+    // "fell short" somewhere in the infield, nearer to a leg 0.3 of a lap further on
+    f.car.pos.copy(f.track.at(t0 + 0.3, -20)); f.car.trackT = (t0 + 0.3) % 1; f.car.speed = 25;
+    f.car.next = { offTrack: true };
+    f.race.update(DT, null);
+    ok(f.ev('rescue').length === 1 && f.ev('rescue')[0][1] === f.car, "car.offTrack -> 'rescue' (car)");
+    const s = f.track.sample(f.car.trackT);
+    ok(Math.abs(f.car.lateral) < 0.01 && f.car.speed === 0 && Math.abs(Math.atan2(s.tangent.x, s.tangent.z) - f.car.heading) < 1e-6, 'placed on the centreline, facing forward, standing still');
+    sim(f.race, 0.5);
+    ok(Math.abs(f.st.progress - prog) < 0.02, 'a missed shortcut gains no ground (back near the last accepted progress)');
+    ok(f.st.combo === 1, 'combo reset');
+    f.race.dispose();
+  }
+  { // outside the road for more than 1.5 s
+    const f = feel();
+    runCountdown(f.race);
+    f.car.script = { speed: 5, lat: 12 };
+    f.race.on('rescue', () => { f.car.script = null; });
+    sim(f.race, 1.4);
+    ok(f.ev('rescue').length === 0, 'outside the road: not rescued before 1.5 s');
+    sim(f.race, 0.3);
+    ok(f.ev('rescue').length === 1 && Math.abs(f.car.lateral) < 0.01 && f.car.speed === 0, 'outside the road for > 1.5 s -> rescued');
+    // a free flight over the infield is not "outside the road"
+    f.car.script = { speed: 5, lat: 12, y: 3 }; f.car.freeFlight = true;
+    sim(f.race, 2.5);
+    ok(f.ev('rescue').length === 1, 'no rescue during a free flight');
+    f.car.freeFlight = false; f.car.script = null;
+    f.race.dispose();
+  }
+  { // race._rescue(st) by hand, next to a ramp
+    const f = feel({}, (track) => { let n = 0; track.rampContact = () => (n++ < 2 ? { inside: true } : null); });
+    runCountdown(f.race);
+    const t0 = f.car.trackT;
+    ok(f.race._rescue(f.st) === true && f.ev('rescue').length === 1, 'race._rescue(st)');
+    let d = f.car.trackT - t0; if (d < -0.5) d += 1;
+    ok(near(d * f.track.length, 16, 0.5), 'rescue never puts the car on a ramp (moved ' + (d * f.track.length).toFixed(1) + ' units on)');
+    f.race.dispose();
+  }
+  { // shortcut: the progress jump is accepted at once (control: an unexplained jump is not)
+    for (const landed of [false, true]) {
+      const f = feel();
+      runCountdown(f.race);
+      f.car.script = { speed: 30 };
+      sim(f.race, 2);
+      const prog = f.st.progress;
+      f.car.trackT = (f.car.trackT + 0.15) % 1;
+      if (landed) f.car.next = { shortcutLanded: true };
+      f.race.update(DT, null);
+      sim(f.race, 0.5);
+      if (landed) ok(f.ev('shortcut').length === 1 && f.ev('shortcut')[0][1] === f.car && f.st.progress > prog + 0.15 && f.ev('stunt').some((e) => e[2].name === 'SHORTCUT'), "car.shortcutLanded -> jump accepted at once + 'shortcut' (car)");
+      else ok(f.ev('shortcut').length === 0 && f.st.progress < prog + 0.05, '(control) the same jump without the flag is held back');
+      f.race.dispose();
+    }
+    // while flying free the jump is never accepted on a timer
+    const f = feel();
+    runCountdown(f.race);
+    f.car.script = { speed: 30 };
+    sim(f.race, 2);
+    const prog = f.st.progress;
+    f.car.freeFlight = true; f.car.trackT = (f.car.trackT + 0.15) % 1; f.car.script = { speed: 30, y: 3 };
+    sim(f.race, 2.5);
+    ok(f.st.progress < prog + 0.05, 'free flight: the projection jump waits for the landing');
+    f.car.freeFlight = false; f.car.script = { speed: 30 }; f.car.next = { shortcutLanded: true };
+    f.race.update(DT, null);
+    ok(f.st.progress > prog + 0.15, '… and is accepted when the car lands on the road');
+    // a shortcut over the start line counts the lap
+    const laps0 = f.ev('lap').length, need = Math.ceil(f.st.progress) - f.st.progress;
+    f.car.trackT = (f.car.trackT + need + 0.02) % 1; f.car.next = { shortcutLanded: true };
+    f.race.update(DT, null);
+    ok(f.ev('lap').length === laps0 + 1, 'a shortcut across the line still counts the lap');
+    f.race.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ F11. elimination
+section('feel: elimination mode');
+{
+  { // defaults
+    const f = feel({ mode: 'elimination', opponents: undefined });
+    ok(f.race.mode === 'elimination' && f.race.cars.length === 8, 'elimination: a full grid by default');
+    ok(f.race.elimEvery === 20 && f.race.elimGrace === 20 && f.race.info(f.car).elimIn === 40 && f.race.info(f.car).alive === 8, 'schedule: ~cars x 20 s (grace 20 s, then one every 20 s)');
+    f.race.dispose();
+    const g = feel({ mode: 'elimination', opponents: 4 });
+    ok(g.race.cars.length === 5 && near(g.race.elimGrace + 4 * g.race.elimEvery, 100, 1e-9), 'a smaller grid keeps the session at cars x 20 s');
+    g.race.dispose();
+  }
+  { // the player wins
+    const f = feel({ mode: 'elimination', opponents: 3, laps: 1, elimGrace: 4, elimEvery: 6 });
+    runCountdown(f.race);
+    f.car.script = { speed: 60 };
+    const out = [], lastBefore = [], warnAt = [];
+    f.race.on('elimWarn', (n) => warnAt.push([n, f.race.time]));
+    let last = null, permOk = true, okF = true, hidden = true, steps = 0;
+    f.race.on('eliminated', (car, pos) => { out.push([car, pos, f.race.time]); lastBefore.push(last); });
+    while (!f.ev('raceOver').length && steps++ < 60 * 40) {
+      // last place among the cars still racing, before this step
+      last = f.race._order.filter((s) => !s.eliminated).pop().car;
+      f.race.update(DT, null);
+      if (permOk && !checkPerm(f.race)) permOk = false;
+      if (okF && steps % 9 === 0) okF = checkFinite(f.race, 'elimination');
+      for (const [car] of out) if (car.mesh.visible || !car.noCollide) hidden = false;
+      if (f.race.time < 9.9) ok(out.length === 0, 'nobody is knocked out during the grace period');
+    }
+    ok(out.length === 3 && out.map((o) => o[1]).join() === '4,3,2', "'eliminated' (car, position): 4th, 3rd, 2nd");
+    ok(near(out[0][2], 10, 0.02) && near(out[1][2], 16, 0.02) && near(out[2][2], 22, 0.02), 'knock-outs at grace + k x elimEvery (' + out.map((o) => o[2].toFixed(2)).join(', ') + ')');
+    ok(out.every(([car], i) => car === lastBefore[i] && car !== f.car), 'always the car in last place');
+    ok(hidden && out.every(([car]) => car.frozen && f.race.info(car).eliminated && f.race.info(car).finished), 'knocked-out cars: mesh hidden, noCollide, eliminated');
+    ok(permOk && okF, 'positions stay a permutation, no NaN');
+    ok(warnAt.map((w) => w[0]).join() === '5,3,2,1,5,3,2,1,5,3,2,1', "'elimWarn' (secondsLeft) at 5, 3, 2, 1 before every knock-out");
+    ok(warnAt.slice(0, 4).every(([n, t]) => near(t, 10 - n, 0.02)), 'warnings on time');
+    ok(f.ev('lap').length >= 2 && f.ev('finalLap').length === 0, 'laps do not end the race (' + f.ev('lap').length + ' lap events with laps: 1)');
+    const fin = f.ev('finish');
+    ok(fin.length === 1 && fin[0][1] === f.car && fin[0][2] === 1 && f.race.state === 'finished', "last car standing: 'finish' (player, 1)");
+    const over = f.ev('raceOver')[0][1];
+    ok(over.length === 4 && over[0].isPlayer && !over[0].eliminated && over[0].finished && over.every((e, i) => e.position === i + 1), 'raceOver: the winner first');
+    ok(over[1].car === out[2][0] && over[2].car === out[1][0] && over[3].car === out[0][0] && over.slice(1).every((e) => e.eliminated && e.finished), 'raceOver: knocked-out cars ranked by the order they went');
+    ok(f.race.info(f.car).elimIn === null && f.race.info(f.car).alive === 1 && f.race.leader() === null, 'info after the end: elimIn null, alive 1');
+    f.race.dispose(); ok(f.scene.children.length === 0 && out.every(([car]) => car.mesh.visible), 'dispose clean (elimination)');
+  }
+  { // info while it runs + the player goes out first
+    const f = feel({ mode: 'elimination', opponents: 3, elimGrace: 2, elimEvery: 4 });
+    runCountdown(f.race);
+    sim(f.race, 1);
+    const i = f.race.info(f.car);
+    ok(near(i.elimIn, 5, 0.02) && i.alive === 4 && i.position === 4 && !i.eliminated, 'info: elimIn, alive; the parked player is last');
+    let g = 0; while (!f.ev('eliminated').length && g++ < 600) f.race.update(DT, { throttle: 0 });
+    const el = f.ev('eliminated'), fin = f.ev('finish');
+    ok(el.length === 1 && el[0][1] === f.car && el[0][2] === 4 && fin.length === 1 && fin[0][1] === f.car && fin[0][2] === 4, "the player is knocked out: 'eliminated' (player, 4) then 'finish' (player, 4)");
+    ok(f.log.findIndex((l) => l[0] === 'eliminated') < f.log.findIndex((l) => l[0] === 'finish'), 'order: eliminated, finish');
+    ok(f.race.state === 'finished' && !f.car.mesh.visible && f.race.info(f.car).eliminated && f.race.info(f.car).position === 4 && f.race.info(f.car).alive === 3, 'player out: state finished, car gone, keeps 4th');
+    sim(f.race, 2);
+    const over = f.ev('raceOver');
+    ok(over.length === 1 && over[0][1].length === 4 && over[0][1][3].isPlayer && over[0][1][3].eliminated && over[0][1].slice(0, 3).every((e, k) => !e.eliminated && e.position === k + 1), "'raceOver': survivors by position, the player last");
+    sim(f.race, 12);
+    ok(f.ev('eliminated').length === 1 && f.ev('raceOver').length === 1, 'the knock-outs stop once the race is over');
+    f.race.update(DT, { fire: true, special: true, throttle: 1 });
+    ok(checkFinite(f.race, 'after elimination'), 'still updates harmlessly');
+    f.race.dispose();
+  }
+  { // a knocked-out car is out of the game: no crates, no hits, not a target
+    const d = feel({ mode: 'elimination', opponents: 2, elimGrace: 0, elimEvery: 1 }, null, { pickups: true });
+    runCountdown(d.race);
+    d.car.script = { speed: 40 };
+    sim(d.race, 1.2);
+    const dead = d.race.states.find((s) => s.eliminated);
+    ok(!!dead && dead !== d.st, 'one bot out');
+    ok(d.race._hit(dead, 'rocket', 1, 3, 0, 0) === 0 && d.race._slowHit(dead, 'zaptow', 1, 0.8, false) === 0 && d.race._canPickup(dead) === false, 'eliminated car: immune to hits, takes no crates');
+    ok(d.race._targetAhead(d.st, 1) !== dead && !d.race._live.includes(dead.car) && d.race.leader() !== dead, 'eliminated car: not a target, not in the live list');
+    d.race.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ F12. multiplayer keeps the original feature set
+section('feel: a network race is original-only');
+{
+  const calls = [];
+  const f = feel({ mode: 'elimination', opponents: 2, net: { role: 'host', localId: 'H', remotes: [] } }, (track) => {
+    track.hazards = [{ kind: 'train', x: 0, y: 0, z: 0, radius: 2, vx: 0, vz: 0, mode: 'spin', active: true }];
+    track.setHazardsEnabled = (b) => calls.push(b);
+    const p = track.at(0.2); p.y = 4; p.air = true; track.pickupSpots.push(p);
+  }, { pickups: true });
+  const used = fakePowers(f.race);
+  ok(f.race.netRole === 'host' && f.race.mode === 'race' && f.race.cars.length === 3, 'net + mode elimination -> a plain race');
+  ok(calls.join() === 'false' && f.race._hazards === null, 'hazards disabled (track.setHazardsEnabled(false))');
+  ok(f.race.meterOn === false && f.race.info(f.car).special === null && f.race.info(f.car).elimIn === null && f.race.info(f.car).timeLeft === null, 'no style meter / power');
+  runCountdown(f.race);
+  const ids = new Set();
+  for (let i = 0; i < 600; i++) { f.st.item = null; f.race._givePickup(f.st, i % 3 ? null : f.race.pickups.spots[f.race.pickups.spots.length - 1]); ids.add(f.st.item.id); ok(f.st.itemLevel === 1, 'level 1'); }
+  ok([...ids].every((id) => ORIGINAL.includes(id)) && ids.size === 9, 'crates only hand out the nine original items (' + [...ids].join(' ') + ')');
+  ok(f.race._canPickup(f.st) === false, 'a car holding an item takes no second crate');
+  f.race.giveItem(f.car, 'turbo', 2);
+  const uses = []; f.race.weapons.use = (st, id, level) => uses.push(level);
+  f.race.useItem(f.car);
+  ok(uses.join() === '1' && f.ev('fire').pop()[3] === 1, 'items are always level 1');
+  f.car.next = { driftBoost: 3 }; f.race.update(DT, null);
+  ok(f.ev('driftBoost').length === 1 && f.st.meter === 0, 'car-local drift events still work, the meter does not fill');
+  ok(f.race.fillMeter(f.car) === false, 'fillMeter refused');
+  f.st.meter = 1; f.st.meterReady = true;
+  f.race.update(DT, { special: true });
+  ok(used.length === 0 && f.ev('special').length === 0, 'special input ignored');
+  f.race.dispose();
+  const tt = feel({ mode: 'stunt', net: { role: 'client', localId: 'x', roster: [] } });
+  ok(tt.race.mode === 'race' && tt.race.netRole === 'client' && tt.race.meterOn === false, 'client: same');
+  tt.race.dispose();
+}
+
 console.log(`\n${failures ? 'FAILED' : 'ALL PASSED'} — ${checks - failures}/${checks} checks`);
 process.exit(failures ? 1 : 0);

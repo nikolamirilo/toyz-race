@@ -50,10 +50,10 @@ export const CARS = Array.from({ length: 8 }, (_, i) => ({
 }));
 
 export class Car {
-  constructor(carId, { name, isPlayer, color } = {}) {
+  constructor(carId, { name, isPlayer, color, accent } = {}) {
     this.def = CARS.find((c) => c.id === carId);
     if (!this.def) throw new Error('unknown car ' + carId);
-    this.name = name; this.isPlayer = !!isPlayer; this.color = color;
+    this.name = name; this.isPlayer = !!isPlayer; this.color = color; this.accent = accent;
     this.mesh = new THREE.Group();
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3();
     this.heading = 0; this.speed = 0; this.radius = 1; this.onGround = true;
@@ -62,27 +62,42 @@ export class Car {
     this.boostTime = 0; this.spinTime = 0; this.frozen = false;
     this.wallHit = 0; this.drifting = false;
     this._ext = new THREE.Vector3(); this._vy = 0;
-    this.script = null; // { speed } → slide along the centreline at a signed speed (tests)
+    this.script = null; // { speed, lat, y, faceBackward } → slide along the road at a signed speed, `lat` off the centreline, `y` up in the air (tests)
     this.launches = 0; this.impulses = 0;
+    // game-feel fields of the real car (CONTRACT-FEEL 1.2-1.5), driven by the tests
+    this.draft = 0; this.noCollide = false; this.halfWidth = 0; this.carHit = 0;
+    this.driftTier = 0; this.driftCharge = 0; this.surface = null; this.freeFlight = false;
+    this.next = null;   // per-step flags for the NEXT update only, e.g. { driftBoost: 2 } / { trickDone: 'backflip' }
+    this._flags();
+  }
+  _flags() {
+    this.driftBoost = 0; this.trickDone = ''; this.trickLanded = 0; this.trickFailed = false; this.cleanLanding = false;
+    this.lastAir = 0; this.shortcutLanded = false; this.offTrack = false; this.carHit = 0;
   }
   placeAt(pos, heading, track) {
     this.pos.copy(pos); this.heading = heading; this.vel.set(0, 0, 0); this.speed = 0; this._ext.set(0, 0, 0);
-    const pr = track.project(this.pos); this.trackT = pr.t; this.lateral = pr.lateral;
+    this.boostTime = 0; this.spinTime = 0; this.onGround = true; this._vy = 0;
+    const pr = track.project(this.pos); this.trackT = pr.t; this.lateral = pr.lateral; this.halfWidth = pr.halfWidth;
+    this.placed = (this.placed || 0) + 1;
   }
   applyImpulse(v) { this._ext.add(v); this.impulses++; }
   launch(vy) { this._vy = vy; this.onGround = false; this.launches++; }
   update(dt, track) {
     this.wallHit = 0; this.drifting = false;
+    this._flags();
+    if (this.next) { Object.assign(this, this.next); this.next = null; }
     if (this.frozen) { this.mesh.position.copy(this.pos); return; }
     if (this.script) {
       const t = (((this.trackT + (this.script.speed * dt) / track.length) % 1) + 1) % 1;
-      const s = track.sample(t);
-      this.pos.copy(s.pos);
+      const s = track.sample(t), lat = this.script.lat || 0, y = this.script.y || 0;
+      this.pos.copy(s.pos).addScaledVector(s.right, lat);
+      this.pos.y = y; this.onGround = !(y > 0);
+      if (this.boostTime > 0) this.boostTime = Math.max(0, this.boostTime - dt);
       const dir = this.script.faceBackward ? -1 : 1;
       this.heading = Math.atan2(s.tangent.x * dir, s.tangent.z * dir);
       this.speed = this.script.speed * dir;
       this.vel.copy(s.tangent).multiplyScalar(this.script.speed);
-      this.trackT = t; this.lateral = 0;
+      this.trackT = t; this.lateral = lat; this.halfWidth = s.halfWidth;
       return;
     }
     const top = this.def.topSpeed * (this.boostTime > 0 ? 1.4 : 1);
@@ -105,7 +120,8 @@ export class Car {
     }
     const pr = track.project(this.pos, this.trackT);
     const lim = pr.halfWidth - this.radius;
-    if (Math.abs(pr.lateral) > lim) {
+    this.halfWidth = pr.halfWidth;
+    if (Math.abs(pr.lateral) > lim && !this.freeFlight) {
       const s = track.sample(pr.t), over = Math.abs(pr.lateral) - lim, sg = Math.sign(pr.lateral);
       this.pos.x -= s.right.x * sg * over; this.pos.z -= s.right.z * sg * over;
       this.wallHit = Math.abs(this.speed) * 0.3; this.speed *= 0.97;
@@ -143,6 +159,7 @@ export function resolveCarCollisions(cars) {
   let max = 0;
   for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
     const a = cars[i], b = cars[j];
+    if (a.noCollide || b.noCollide) continue;
     const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), rr = a.radius + b.radius;
     if (d < rr && d > 1e-6) {
       const push = (rr - d) / 2, nx = dx / d, nz = dz / d;

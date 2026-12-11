@@ -338,7 +338,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-h-draft.full{background:var(--teal); animation:tr-flick .12s steps(2) infinite}
 .tr-h-draft.full small{color:var(--ink)}
 /* ---- stunt feed: combo + toasts, right of the centre so the car stays visible */
-.tr-h-feed{position:absolute; left:61%; top:27%; display:flex; flex-direction:column; align-items:flex-start; gap:.4em}
+.tr-h-feed{position:absolute; left:65%; top:27%; display:flex; flex-direction:column; align-items:flex-start; gap:.4em}
 .tr-h-combo{display:none; align-items:center; gap:.55em; padding:.12em .8em .1em .5em; background:rgba(11,15,34,.8); border:.14em solid var(--ink); border-radius:.6em; transform:skewX(-8deg); transform-origin:left center}
 .tr-h-combo.on{display:flex}
 .tr-h-combo > b{font-size:1.9em; line-height:1.1; min-width:1.4em; text-align:center; color:var(--yellow); -webkit-text-stroke:.12em var(--ink); paint-order:stroke fill}
@@ -631,6 +631,10 @@ html.tr-touch .tr-h-item{pointer-events:auto; touch-action:none; cursor:pointer;
 html.tr-touch .tr-h-item > *,html.tr-touch .tr-h-power > *{pointer-events:none}
 html.tr-touch .tr-h-power{pointer-events:auto; touch-action:none; cursor:pointer; min-height:44px}
 html.tr-touch .tr-h-power.on.ready.on{filter:brightness(1.3)}
+/* the stunt feed sits left of the centre: the right side belongs to the buttons */
+html.tr-touch .tr-h-feed{left:auto; right:61.5%; align-items:flex-end}
+html.tr-touch .tr-h-toasts{align-items:flex-end}
+html.tr-touch .tr-h-combo,html.tr-touch .tr-h-toast{transform-origin:right center}
 html.tr-touch .tr-h-darcs{display:none}
 html.tr-touch .tr-h-pips{display:flex; visibility:hidden}
 html.tr-touch .tr-h-pips.on{visibility:visible}
@@ -791,8 +795,8 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-h-score small{font-size:.8em}
   .tr-h-score b{font-size:2.5em}
   .tr-h-elim b{font-size:1.35em}
-  .tr-h-jam{font-size:1.15em}
-  .tr-h-feed{top:31%; gap:.3em}
+  .tr-h-jam{font-size:1.05em}
+  .tr-h-feed{top:32%; gap:.3em}
   .tr-h-combo > b{font-size:1.5em}
   .tr-h-toast{font-size:1.05em}
   .tr-h-itemic{font-size:1.3em}

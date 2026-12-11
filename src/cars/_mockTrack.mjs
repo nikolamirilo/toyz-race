@@ -2,7 +2,14 @@
 // Layout: long straight with a jump crest, a radius-10 hairpin, an S-bend, sweepers and a tight left-right.
 import * as THREE from 'three';
 
-export function createMockTrack({ halfWidth = 7, obstacles = true, reverseRight = false } = {}) {
+/**
+ * Options beyond the basic loop (all optional, shaped like CONTRACT-FEEL.md section 2):
+ *   ramps:    [{ t, lat = 0, type = 'kicker' | 'mega' | 'table', w = 5, len, h, yaw = 0, shortcut = false }]
+ *   surfaces: [{ t0, t1, lat0, lat1, kind, grip, drag, bump, color }]   -> track.surfaces + track.surfaceAt()
+ *   hazards:  [{ x, z, radius, vx, vz, active }]                         -> track.hazards (static unless the test moves them)
+ *   legacyRamps: true -> ramp objects carry only the CONTRACT.md fields (no type / profile / hEnd / exitSlope)
+ */
+export function createMockTrack({ halfWidth = 7, obstacles = true, reverseRight = false, ramps: rampDefs = null, surfaces = null, hazards = null, legacyRamps = false } = {}) {
   const P = [
     [0, 0], [40, 0], [80, 0], [120, 0], [150, 2], [166, 14], [168, 32], [156, 46], [136, 48],  // straight + R10-ish hairpin
     [110, 44], [88, 50], [76, 66], [80, 84], [98, 94], [124, 96], [146, 106], [152, 126],          // S-bends
@@ -108,8 +115,60 @@ export function createMockTrack({ halfWidth = 7, obstacles = true, reverseRight 
     startGrid.push({ pos: s.pos.clone().addScaledVector(s.right, lat), heading: Math.atan2(s.tangent.x, s.tangent.z) });
   }
 
-  return {
-    id: 'mock', name: 'Mock Loop', length, sample, project, obstacles: obs, boostPads: pads, startGrid,
-    minRadius, minRadiusAt, elev,
+  // ---- jump ramps (kicker: wedge; mega: curved, steeper toward the lip; table: up, flat, down to the road) ----
+  const ramps = (rampDefs || []).map((d) => {
+    const sm = sample(d.t), lat = d.lat || 0, type = d.type || 'kicker';
+    const heading = Math.atan2(sm.tangent.x, sm.tangent.z) + (d.yaw || 0);
+    const fx = Math.sin(heading), fz = Math.cos(heading);
+    const len = d.len || (type === 'mega' ? 14 : type === 'table' ? 22 : 7), h = d.h || (type === 'mega' ? 2.6 : type === 'table' ? 1.5 : 1.7);
+    let profile;
+    if (type === 'table') profile = [[0, 0], [len * 0.32, h], [len * 0.68, h], [len, 0]];
+    else if (type === 'mega') { profile = []; for (let k = 0; k <= 8; k++) { const u = k / 8; profile.push([u * len, h * (0.55 * u + 0.45 * u * u)]); } }
+    else profile = [[0, 0], [len, h]];
+    const n = profile.length;
+    const r = {
+      x: sm.pos.x + sm.right.x * lat, z: sm.pos.z + sm.right.z * lat, y: sm.pos.y, heading, fx, fz, lx: fz, lz: -fx,
+      len, hw: (d.w || 5) / 2, h, t: d.t, lat, pad: false, padGap: 16,
+    };
+    if (!legacyRamps) Object.assign(r, { type, profile, hEnd: profile[n - 1][1], exitSlope: (profile[n - 1][1] - profile[n - 2][1]) / (profile[n - 1][0] - profile[n - 2][0]), shortcut: !!d.shortcut, yaw: d.yaw || 0 });
+    else r._profile = profile;
+    return r;
+  });
+  function rampContact(x, z, pad = 0, o = {}) {
+    for (let i = 0; i < ramps.length; i++) {
+      const r = ramps[i];
+      const dx = x - r.x, dz = z - r.z;
+      const u = dx * r.fx + dz * r.fz;
+      if (u < -pad || u > r.len + pad) continue;
+      const v = dx * r.lx + dz * r.lz;
+      if (v < -r.hw - pad || v > r.hw + pad) continue;
+      const uc = u < 0 ? 0 : u > r.len ? r.len : u, pr = r.profile || r._profile;
+      let k = 1;
+      while (k < pr.length - 1 && pr[k][0] < uc) k++;
+      const slope = (pr[k][1] - pr[k - 1][1]) / (pr[k][0] - pr[k - 1][0]);
+      o.index = i; o.ramp = r; o.u = u; o.v = v;
+      o.h = pr[k - 1][1] + slope * (uc - pr[k - 1][0]);
+      o.slope = slope;
+      o.inside = u >= 0 && u <= r.len && v >= -r.hw && v <= r.hw;
+      return o;
+    }
+    return null;
+  }
+  const inT = (t, t0, t1) => { t -= Math.floor(t); return t0 <= t1 ? t >= t0 && t <= t1 : t >= t0 || t <= t1; };
+  const surfaceAt = (t, lateral) => {
+    for (let i = 0; i < surfaces.length; i++) {
+      const z = surfaces[i];
+      if (lateral >= z.lat0 && lateral <= z.lat1 && inT(t, z.t0, z.t1)) return z;
+    }
+    return null;
   };
+
+  const track = {
+    id: 'mock', name: 'Mock Loop', length, sample, project, obstacles: obs, boostPads: pads, startGrid,
+    minRadius, minRadiusAt, elev, at,
+  };
+  if (rampDefs) { track.ramps = ramps; track.rampContact = rampContact; }
+  if (surfaces) { track.surfaces = surfaces; track.surfaceAt = surfaceAt; }
+  if (hazards) track.hazards = hazards;
+  return track;
 }

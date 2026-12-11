@@ -32,10 +32,34 @@ export const garden = {
     { t: 0.2, lat: 3, r: 0.9, kind: 'ball' }, { t: 0.43, lat: -1.5, r: 0.8, kind: 'ball' },
   ],
   // two kickers on the long straight: one just before the line, one just after it (speed strip in front of each)
-  rampAt: [{ t: 1 - 45 / 668, lat: -3, w: 5.5 }, { t: 0.055, lat: 3.5, w: 5.5 }],
+  rampAt: [
+    { t: 1 - 45 / 668, lat: -3, w: 5.5 }, { t: 0.055, lat: 3.5, w: 5.5 },
+    // picnic table-top on the climb to the first hilltop
+    { t: 0.3204, lat: -3.5, type: 'table', pad: false },
+  ],
   ramp: { top: [0xffd21f, 0xe53a2f], side: 0x2e7d32 },
+  // the hose left a mud bath and a puddle, and the lawn is creeping over the paving
+  surfacesAt: [
+    { t0: 0.225, t1: 0.262, lat0: -9, lat1: -2, kind: 'mud', name: 'Mud bath' },
+    { t0: 0.54, t1: 0.58, lat0: 1.5, lat1: 9, kind: 'grass', name: 'Overgrown paving' },
+    { t0: 0.695, t1: 0.728, lat0: -9, lat1: -2.5, kind: 'spill', name: 'Hose puddle', tint: 0x8fd0f0 },
+  ],
+  hazardsAt: [
+    { kind: 'ladybird', name: 'Wind-up ladybird', mode: 'bump', path: 'cross', t: 0.775, radius: 1.5, speed: 8, wait: 4.5, bob: 0.18, glow: 0xff4b3a, draw: drawLadybird },
+  ],
+  features: ['Table ramp', 'Wind-up ladybird', 'Mud bath'],
   decorate,
 };
+
+function drawLadybird(b) {
+  b.sphere('gloss', 1.45, 0, 0.5, -0.1, 0xe2231a, 1, 0.72, 1.12, 14, 10);
+  b.sphere('gloss', 0.75, 0, 0.62, 1.35, 0x1b1b22, 1, 0.8, 0.8, 10, 8);
+  b.box('matte', 0.07, 0.9, 2.5, 0, 0.72, -0.1, 0x1b1b22);
+  for (const [x, z] of [[0.7, 0.5], [-0.7, 0.5], [0.85, -0.5], [-0.85, -0.5], [0.45, -1.1], [-0.45, -1.1]]) b.sphere('matte', 0.27, x, 1.28 - Math.abs(x) * 0.42 - (z < -1 ? 0.2 : 0), z, 0x1b1b22, 1, 0.4, 1, 8, 5);
+  for (const s of [-1, 1]) { b.sphere('glow', 0.14, s * 0.3, 0.86, 1.92, 0xffffff, 1, 1, 1, 6, 4); b.cyl('matte', 0.04, 0.04, 0.7, s * 0.3, 1.1, 1.7, 0x1b1b22, 4); }
+  b.cyl('gloss', 0.09, 0.09, 0.8, 0, 1.4, -0.7, 0xe8c15a, 6);               // wind-up key
+  b.torus('gloss', 0.38, 0.1, 0, 2.5, -0.7, 0xe8c15a, 0, 0, 0, Math.PI * 2, 10, 5);
+}
 
 function decorate(ctx) {
   const b = ctx.batch, r = ctx.rng;

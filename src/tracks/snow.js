@@ -30,10 +30,30 @@ export const snow = {
     { t: 0.27, lat: -3.5, r: 1.3, kind: 'snowball' }, { t: 0.63, lat: 3.5, r: 1.2, kind: 'present' },
     { t: 0.45, lat: 2, r: 0.8, kind: 'snowball' }, { t: 0.455, lat: -2, r: 0.8, kind: 'snowball' },
   ],
-  rampAt: [{ t: 0.15, lat: -2 }],
+  rampAt: [
+    { t: 0.15, lat: -2 },
+    // packed-snow table-top on the way down from the hill
+    { t: 0.3988, lat: 2.5, type: 'table', pad: false, colors: { top: [0xffffff, 0xbfe0f7], side: 0x2b7de9 } },
+  ],
   ramp: { top: [0xe53a2f, 0xffffff], side: 0x2b7de9, lip: 0xffd21f },
+  // black ice right across the dip (the one place with no clean line), a snow drift and a frozen puddle
+  surfacesAt: [
+    { t0: 0.555, t1: 0.605, kind: 'ice', name: 'Black ice', full: true },
+    { t0: 0.3, t1: 0.335, lat0: 2, lat1: 7.5, kind: 'snow', name: 'Snow drift' },
+    { t0: 0.885, t1: 0.912, lat0: -7.5, lat1: -0.5, kind: 'ice', name: 'Frozen puddle' },
+  ],
+  hazardsAt: [
+    { kind: 'snowball', name: 'Runaway snowball', mode: 'spin', path: 'cross', t: 0.73, radius: 1.6, speed: 10, wait: 4, roll: true, climb: 0.35, glow: 0x7fd0ff, draw: drawSnowball },
+  ],
+  features: ['Table ramp', 'Runaway snowball', 'Black ice'],
   decorate,
 };
+
+function drawSnowball(b) {
+  b.sphere('matte', 1.6, 0, 0, 0, 0xffffff, 1, 1, 1, 14, 10);
+  for (const [x, y, z, r] of [[0.9, 0.9, 0.6, 0.5], [-1, 0.3, -0.8, 0.55], [0.2, -1.2, 0.9, 0.5], [-0.5, 1.1, -0.9, 0.45], [1.1, -0.6, -0.7, 0.4]]) b.sphere('matte', r, x, y, z, 0xe4eef8, 1, 1, 1, 8, 6);
+  b.cyl('matte', 0.05, 0.05, 1.3, 0.3, 1.2, 0.2, 0x6b4a32, 4);                // a twig it picked up
+}
 
 function decorate(ctx) {
   const b = ctx.batch, r = ctx.rng;

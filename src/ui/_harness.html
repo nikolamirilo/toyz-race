@@ -9,6 +9,9 @@
     ?size=667x375   fixed stage size (default: fill the window)      ?touch=1  html.tr-touch
     ?rot=1          portrait "phone" with the stage rotated by 90deg  ?safe=L,R,B  fake safe-area insets (stage px)
     ?clean=1        hide the debug panels                            ?screen=car|track|...|hud|pause|results|lobby
+    ?mobile=1       same as ?touch=1 (the game's own switch)         ?noprogress=1  createUI without a `progress` object
+    ?screen=hudRace|hudStunt|hudElim|hudTT   a frozen HUD with every widget of that mode switched on
+    ?screen=resultsStunt|resultsElim|resultsMedal|resultsTT   the new results variants
   Same switches live in the panel on the right and in window.harness.set({ size, touch, rot }).
 -->
 <style>
@@ -46,16 +49,21 @@ const TRACKS = [
   { id: 'kitchen', name: 'Counter Attack', description: 'Slippery worktops, a cereal-box tunnel and a daring jump over the sink.', difficulty: 3, defaultLaps: 4, lengthLabel: '740 m' },
   { id: 'attic', name: 'Attic Nightmare', description: 'Dusty beams, tight hairpins between old boxes and almost no room for mistakes.', difficulty: 4, defaultLaps: 5, lengthLabel: '880 m' },
 ];
-const mkCar = (id, name, tagline, cls, color, s) => ({ id, name, tagline, class: cls, color, stats: { speed: s[0], accel: s[1], grip: s[2], weight: s[3] }, topSpeed: 28 + s[0] * 1.4 });
+const PAINT_SETS = [['Stock', null], ['Bubblegum', '#ff7ad1', '#ffffff'], ['Midnight', '#27306b', '#ffd02e'], ['Gold Rush', '#e8b923', '#0b0f22']];
+const POWER_SET = [['Sticky Nitro', '🔥', 'A long boost with glued-down grip.'], ['Triple Hop', '🦘', 'Three chained hops with shock rings.'], ['Bulldozer', '🚜', 'Shove everything out of the way.'], ['Mud Spray', '💩', 'Sprays the racers behind you.'],
+  ['Ground Pound', '💥', 'Leap and slam: a huge shockwave.'], ['Burnout', '♨️', 'A trail of fire and a boost.'], ['Dart', '🎯', 'Two seconds of super boost.'], ['Blink', '✨', 'Teleport up the road.']];
+const mkCar = (id, name, tagline, cls, color, s, i) => ({ id, name, tagline, class: cls, color, stats: { speed: s[0], accel: s[1], grip: s[2], weight: s[3] }, topSpeed: 28 + s[0] * 1.4,
+  paints: PAINT_SETS.map(([n, c, a], k) => ({ id: k ? n.toLowerCase().replace(/ /g, '-') : 'stock', name: n, color: c || color, accent: a || '#fff6e0' })),
+  power: { name: POWER_SET[i][0], icon: POWER_SET[i][1], description: POWER_SET[i][2] } });
 const CARS = [
-  mkCar('pip', 'Pipsqueak', 'Small, eager and surprisingly sticky.', 'Rookie', '#ff6b1a', [4, 6, 8, 3]),
-  mkCar('bolt', 'Dustbolt', 'A friendly buggy that forgives everything.', 'Rookie', '#19d3c5', [5, 5, 7, 5]),
-  mkCar('brick', 'Brickhouse', 'Heavy. Slow. Immovable.', 'Rookie', '#8bc34a', [4, 4, 6, 10]),
-  mkCar('zig', 'Zigzagger', 'Loves corners more than straights.', 'Amateur', '#ffd02e', [6, 7, 9, 4]),
-  mkCar('howl', 'Night Howler', 'Long legs, lazy off the line.', 'Amateur', '#7c5cff', [8, 4, 6, 6]),
-  mkCar('snap', 'Snapdragon', 'Twitchy rocket for brave thumbs.', 'Amateur', '#ff3d77', [7, 9, 5, 3]),
-  mkCar('volt', 'Voltage', 'All the speed. None of the manners.', 'Pro', '#3aa0ff', [10, 8, 4, 5]),
-  mkCar('apex', 'Apex Hornet', 'Razor sharp and razor thin margins.', 'Pro', '#f4f4f4', [9, 9, 7, 2]),
+  mkCar('pip', 'Pipsqueak', 'Small, eager and surprisingly sticky.', 'Rookie', '#ff6b1a', [4, 6, 8, 3], 0),
+  mkCar('bolt', 'Dustbolt', 'A friendly buggy that forgives everything.', 'Rookie', '#19d3c5', [5, 5, 7, 5], 1),
+  mkCar('brick', 'Brickhouse', 'Heavy. Slow. Immovable.', 'Rookie', '#8bc34a', [4, 4, 6, 10], 2),
+  mkCar('zig', 'Zigzagger', 'Loves corners more than straights.', 'Amateur', '#ffd02e', [6, 7, 9, 4], 3),
+  mkCar('howl', 'Night Howler', 'Long legs, lazy off the line.', 'Amateur', '#7c5cff', [8, 4, 6, 6], 4),
+  mkCar('snap', 'Snapdragon', 'Twitchy rocket for brave thumbs.', 'Amateur', '#ff3d77', [7, 9, 5, 3], 5),
+  mkCar('volt', 'Voltage', 'All the speed. None of the manners.', 'Pro', '#3aa0ff', [10, 8, 4, 5], 6),
+  mkCar('apex', 'Apex Hornet', 'Razor sharp and razor thin margins.', 'Pro', '#f4f4f4', [9, 9, 7, 2], 7),
 ];
 const ITEMS = [
   { id: 'turbo', name: 'Fizz Turbo', icon: '🚀', description: 'A shaken soda can. Massive burst of speed.' },
@@ -64,7 +72,48 @@ const ITEMS = [
   { id: 'magnet', name: 'Zap Magnet', icon: '🧲', description: 'Zaps the car in front and slows it down.' },
   { id: 'pop', name: 'Party Popper', icon: '🎉', description: 'Shockwave that shoves nearby cars away.' },
   { id: 'shield', name: 'Bubble Wrap', icon: '🛡️', description: 'Shrugs off the next hit.' },
+  { id: 'zaptow', name: 'Magna Tug', icon: '🧲', description: 'Latches onto the racer ahead and reels you in.' },
+  { id: 'cloud', name: 'Grumble Cloud', icon: '🌩️', description: 'Zaps everyone ahead of you tiny and slow.' },
+  { id: 'pogo', name: 'Pogo Spring', icon: '🦘', description: 'Hop clean over goo, marbles and rivals.' },
+  { id: 'bigpaw', name: 'Big Paw', icon: '🐾', description: 'A giant cat paw squashes the race leader flat.' },
+  { id: 'blocks', name: 'Block Party', icon: '🧱', description: 'Drops a row of toy blocks across the road.' },
+  { id: 'jumbo', name: 'Jumbo Juice', icon: '🧃', description: 'Grow huge for a few seconds and flick rivals aside.' },
+  { id: 'glider', name: 'Paper Glider', icon: '🛩️', description: 'Fold out paper wings and fly over everything.' },
+  { id: 'jammer', name: 'Remote Jammer', icon: '📡', description: 'Scrambles the steering of the racer ahead.' },
 ];
+TRACKS[0].features = ['Mega ramp', 'Toy train', 'Hoops'];
+TRACKS[1].features = ['Table ramp', 'Mud', 'Robot vacuum', 'Shortcut'];
+TRACKS[2].features = ['Spill', 'Kicker'];
+// attic: no `features` at all (another owner may not have added them yet)
+
+// ---- mock progress (CONTRACT-FEEL.md 5.3). ?noprogress=1 runs without it.
+function mockProgress() {
+  const cbs = [];
+  const st = { unlockAll: false, paint: {}, cars: new Set(['pip', 'bolt', 'brick', 'zig', 'howl']), medals: { desk: 'gold', garden: 'bronze' }, stunt: { desk: 12450 } };
+  const HINTS = { snap: 'Win a Single Race on Hard', volt: 'Earn 3 gold medals', apex: 'Win the Championship' };
+  const fire = () => cbs.forEach((cb) => cb());
+  const tg = (id) => { const k = 30 + TRACKS.findIndex((t) => t.id === id) * 6; return { gold: k, silver: k + 3.5, bronze: k + 8 }; };
+  return {
+    isCarUnlocked: (id) => st.unlockAll || st.cars.has(id),
+    carHint: (id) => HINTS[id] || '',
+    paints(id) {
+      const c = CARS.find((x) => x.id === id);
+      return (c ? c.paints : []).map((p, i) => Object.assign({}, p, { unlocked: st.unlockAll || i < 2, hint: i === 2 ? 'Silver medal on any track' : i === 3 ? 'Gold medal on 3 tracks' : '' }));
+    },
+    getPaint: (id) => st.paint[id] || 'stock',
+    setPaint(id, pid) { st.paint[id] = pid; log('progress.setPaint', id, pid); fire(); },
+    medal: (id) => st.medals[id] || null,
+    targets: tg,
+    stuntMedal: (id) => (st.stunt[id] ? 'silver' : null),
+    stuntTargets: () => ({ gold: 20000, silver: 12000, bronze: 6000 }),
+    stuntBest: (id) => st.stunt[id] || null,
+    summary: () => ({ medals: 2, golds: 1, carsUnlocked: st.unlockAll ? 8 : st.cars.size, carsTotal: 8, wins: 4 }),
+    get unlockAll() { return st.unlockAll; },
+    set unlockAll(v) { st.unlockAll = !!v; log('progress.unlockAll', st.unlockAll); fire(); },
+    onChange(cb) { cbs.push(cb); },
+    _unlock(id) { st.cars.add(id); fire(); },
+  };
+}
 
 // ---- fake "3D scene" backdrop
 const cv = document.getElementById('game');
@@ -154,7 +203,7 @@ const qs = new URLSearchParams(location.search);
 const deviceEl = document.getElementById('device');
 const appEl = document.getElementById('app');
 const SIZES = ['fit', '568x320', '667x375', '844x390', '932x430', '1024x768', '1280x720'];
-const stageCfg = { size: qs.get('size') || 'fit', touch: qs.get('touch') === '1', rot: qs.get('rot') === '1', safe: (qs.get('safe') || '').split(',').map(Number) };
+const stageCfg = { size: qs.get('size') || 'fit', touch: qs.get('touch') === '1' || qs.get('mobile') === '1', rot: qs.get('rot') === '1', safe: (qs.get('safe') || '').split(',').map(Number) };
 function layoutStage() {
   const fit = stageCfg.size === 'fit';
   let [w, h] = fit ? [innerWidth, innerHeight] : stageCfg.size.split('x').map(Number);
@@ -186,7 +235,16 @@ function layoutStage() {
 addEventListener('resize', layoutStage);
 layoutStage(); // before createUI, like initStage() in main.js
 
-const ui = createUI(document.getElementById('ui-root'), { tracks: TRACKS, cars: CARS, items: ITEMS, handlers });
+// ?steer=buttons|slider|tilt  ?auto=0|1 : preset the touch settings before the UI reads them
+if (qs.has('steer') || qs.has('auto')) {
+  const st = JSON.parse(localStorage.getItem('toyzrace.settings') || '{}');
+  if (qs.has('steer')) st.steerMode = qs.get('steer');
+  if (qs.has('auto')) st.autoGas = qs.get('auto') === '1';
+  localStorage.setItem('toyzrace.settings', JSON.stringify(st));
+}
+const progress = qs.has('noprogress') ? undefined : mockProgress();
+window.progress = progress;
+const ui = createUI(document.getElementById('ui-root'), { tracks: TRACKS, cars: CARS, items: ITEMS, handlers, progress });
 window.ui = ui;
 layoutStage();
 window.harness = { cfg: stageCfg, set(o) { Object.assign(stageCfg, o); layoutStage(); return stageCfg; } };
@@ -221,11 +279,27 @@ function frame(now) {
     const speed = raceT < 0 ? 0 : 24 + 14 * Math.sin(T * .9) + (T % 9 > 7 ? 10 : 0);
     carsDots.forEach((d, i) => { const p = at(T / lapLen + i * .04 - (i ? Math.sin(T * .3 + i) * .02 : 0)); d.x = p.x; d.z = p.z; });
     const itemIdx = Math.floor(T / 4) % (ITEMS.length + 1);
+    const solo = lastMode === 'timetrial' || lastMode === 'stunt';
+    const stunt = lastMode === 'stunt', elimM = lastMode === 'elimination', tt = lastMode === 'timetrial';
+    // drift: a 3.4 s slide every 7 s, tiers at 0.6 / 1.3 / 2.2 s
+    const dph = T % 7, TH = [0.6, 1.3, 2.2];
+    let driftTier = 0, driftCharge = 0;
+    if (raceT > 0 && dph < 3.4) { while (driftTier < 3 && dph >= TH[driftTier]) driftTier++; const a = driftTier ? TH[driftTier - 1] : 0; driftCharge = driftTier < 3 ? (dph - a) / (TH[driftTier] - a) : 1; }
+    if (dph < 3.4 && dph + dt >= 3.4 && raceT > 0) { ui.popup('DRIFT BOOST', { kind: 'boost', points: 150 }); audio.play('drift-boost', { tier: 3 }); }
+    const meter = tt ? null : Math.min(1, (T % 24) / 14);
+    const cph = T % 10;
+    const combo = cph < 6 ? 1 + Math.floor(cph / 1.5) : 1;
     ui.updateHUD({
-      speed, topSpeed: 38, lap, laps: 3, position: lastMode === 'timetrial' ? 1 : 1 + (Math.floor(T / 3) % 8), total: lastMode === 'timetrial' ? 1 : 8,
+      speed, topSpeed: 38, lap, laps: 3, position: solo ? 1 : 1 + (Math.floor(T / 3) % 8), total: solo ? 1 : 8,
       time: T, lapTime: T % lapLen, bestLap: T > lapLen ? 13.87 : null, lastLap: T > lapLen ? 14.02 : null,
-      item: itemIdx < ITEMS.length ? ITEMS[itemIdx] : null, wrongWay: T % 11 > 9.2, boost: T % 9 > 7,
+      item: stunt ? null : itemIdx < ITEMS.length ? ITEMS[itemIdx] : null, itemLevel: T % 8 > 5 ? 2 : 1, wrongWay: T % 11 > 9.2, boost: T % 9 > 7,
       minimap: { points: pts, cars: carsDots },
+      meter, meterReady: meter >= 1, special: CARS[0].power,
+      driftTier, driftCharge, draft: Math.max(0, Math.sin(T * 0.7)) > 0.5 ? Math.min(1, (Math.max(0, Math.sin(T * 0.7)) - 0.5) * 3) : 0,
+      score: Math.floor(T * 137), combo, comboTime: cph < 6 ? 1 - (cph % 1.5) / 1.5 : 0,
+      timeLeft: stunt ? Math.max(0, 25 - T) : null,
+      elim: elimM ? { secondsLeft: 12 - (T % 12), alive: 8 - (Math.floor(T / 12) % 7), danger: T % 24 > 12 } : null,
+      jammed: T % 13 > 11.5, ghostDelta: tt ? Math.sin(T * 0.4) * 0.8 : null, airborne: T % 7 > 5.6,
     });
     audio.setEngine({ rpm: Math.min(1, speed / 42), throttle: raceT < 0 ? 0 : .8, active: true });
     audio.setSkid(T % 6 > 5 ? .7 : 0);
@@ -251,6 +325,25 @@ addEventListener('keydown', (e) => {
   if (e.key === 'm') { audio.setMuted(!audio.isMuted()); }
 });
 
+// a frozen HUD with every widget of one mode on (screenshots)
+function hudStatic(mode) {
+  ui.hideMenu(); ui.hideResults(); ui.hidePause(); racing = false; ui.showHUD();
+  const T = 47.31;
+  carsDots.forEach((d, i) => { const p = at(T / 14 + i * .04); d.x = p.x; d.z = p.z; });
+  const base = { speed: 31, topSpeed: 38, lap: 2, laps: 3, position: 3, total: 8, time: T, lapTime: 5.31, bestLap: 13.87, lastLap: 14.02, item: ITEMS[9], itemLevel: 2, wrongWay: false, boost: true,
+    minimap: { points: pts, cars: carsDots }, meter: 0.62, meterReady: false, special: CARS[0].power, driftTier: 2, driftCharge: 0.55, draft: 0.7, score: 12450, combo: 3, comboTime: 0.6, airborne: false };
+  const per = {
+    race: { jammed: true },
+    ready: { meter: 1, meterReady: true, driftTier: 3, driftCharge: 1, draft: 1, wrongWay: true, airborne: true, combo: 5 },
+    stunt: { position: 1, total: 1, item: null, timeLeft: 8.4, meter: 1, meterReady: true, airborne: true, combo: 4 },
+    elim: { elim: { secondsLeft: 3.2, alive: 5, danger: true }, position: 5, total: 8 },
+    elimSafe: { elim: { secondsLeft: 14.6, alive: 6, danger: false }, position: 2, total: 8 },
+    tt: { position: 1, total: 1, item: null, meter: null, ghostDelta: -0.42, combo: 1, draft: 0 },
+  }[mode] || {};
+  ui.updateHUD(Object.assign(base, per));
+  if (mode !== 'tt') { ui.popup('BACKFLIP', { kind: 'trick', points: 250 }); ui.popup('DRIFT BOOST', { kind: 'boost', points: 150 }); ui.popup('HOOP!', { kind: 'bonus', points: 500 }); }
+  if (mode === 'elim') ui.popup('COMBO LOST', { kind: 'warn' });
+}
 const names = ['Player', 'Rusty', 'Mo', 'Pixel', 'Juno', 'Biscuit', 'Tank', 'Nova'];
 const standings = (playerPos = 2) => {
   const order = names.slice(1); order.splice(playerPos - 1, 0, 'Player');
@@ -263,7 +356,16 @@ window.demo = {
   resultsTT: () => ui.showResults({ standings: standings(1).slice(0, 1), mode: 'timetrial', trackName: TRACKS[2].name, newRecord: true, championship: null }),
   resultsChamp: () => ui.showResults({ standings: standings(3), mode: 'championship', trackName: TRACKS[1].name, newRecord: false, championship: { round: 2, rounds: 4, table: champTable(false), final: false } }),
   resultsFinal: () => ui.showResults({ standings: standings(1), mode: 'championship', trackName: TRACKS[3].name, newRecord: true, championship: { round: 4, rounds: 4, table: champTable(true), final: true } }),
-  race: () => { ui.hideMenu(); ui.hideResults(); startRace(); },
+  race: (mode) => { if (mode) lastMode = mode; ui.hideMenu(); ui.hideResults(); startRace(); },
+  hudStatic,
+  resultsMedal: () => ui.showResults({ standings: standings(1), mode: 'race', trackName: TRACKS[1].name, newRecord: { lap: true }, medal: 'gold',
+    rewards: [{ kind: 'medal', title: 'Gold medal', text: 'Best lap 0:31.42 on Flowerbed Loop' }, { kind: 'car', title: 'Snapdragon unlocked', text: 'Twitchy rocket for brave thumbs.' }, { kind: 'paint', title: 'New paint: Midnight', text: 'For Pipsqueak' }] }),
+  resultsTTMedal: () => ui.showResults({ standings: standings(1).slice(0, 1), mode: 'timetrial', trackName: TRACKS[2].name, newRecord: true, medal: 'silver', rewards: [{ kind: 'medal', title: 'Silver medal', text: 'Gold needs 0:42.00' }] }),
+  resultsStunt: () => ui.showResults({ standings: [{ name: ui.getSettings().playerName, carName: CARS[0].name, position: 1, finished: true, finishTime: 120, bestLap: null, isPlayer: true, score: 18250 }], mode: 'stunt', trackName: TRACKS[0].name,
+    newRecord: true, medal: 'silver', score: 18250, stuntBest: 12450, rewards: [{ kind: 'medal', title: 'Silver stunt medal', text: 'Gold needs 20,000 points' }] }),
+  resultsStuntPlain: () => ui.showResults({ standings: [{ name: ui.getSettings().playerName, carName: CARS[0].name, position: 1, finished: true, finishTime: 120, bestLap: null, isPlayer: true, score: 4100 }], mode: 'stunt', trackName: TRACKS[0].name, score: 4100, stuntBest: 12450 }),
+  resultsElim: (pos = 4) => ui.showResults({ standings: standings(pos).map((x, i) => Object.assign(x, { eliminated: i > 0, finished: i === 0, finishTime: i === 0 ? 131.4 : null })), mode: 'elimination', trackName: TRACKS[3].name, newRecord: false,
+    rewards: pos === 1 ? [{ kind: 'car', title: 'Voltage unlocked', text: 'All the speed. None of the manners.' }] : [] }),
   resultsMp: (isHost = true) => { mpRace = true; stopRoomSim(); ui.hideMenu(); ui.showResults({ standings: standings(2).map((x, i) => Object.assign(x, { isHuman: x.isPlayer || i === 0 || i === 4 })), mode: 'race', trackName: TRACKS[1].name, newRecord: false, championship: null, multiplayer: { isHost } }); },
   lobby: (isHost = true) => { ui.hideHUD(); racing = false; openLobby(isHost, 'KZQT', { playerName: ui.getSettings().playerName, carId: ui.getSelection().carId }); },
   room,
@@ -287,6 +389,33 @@ B('pause', () => { paused = true; ui.showPause(); });
 B('flash', () => ui.flashMessage('FINAL LAP', 1800));
 B('flash long', () => ui.flashMessage('NEW LAP RECORD  0:42.31', 2500));
 B('countdown', () => { ui.showCountdown('3'); setTimeout(() => ui.showCountdown('GO!'), 1100); });
+H('new: HUD');
+['race', 'stunt', 'elimination', 'timetrial'].forEach((m) => B('race: ' + m, () => demo.race(m)));
+['race', 'ready', 'stunt', 'elim', 'elimSafe', 'tt'].forEach((m) => B('HUD frozen: ' + m, () => hudStatic(m)));
+B('popup trick', () => ui.popup(['BACKFLIP', 'BARREL ROLL', 'FLAT SPIN', 'FRONTFLIP x2'][Math.floor(Math.random() * 4)], { kind: 'trick', points: 100 + Math.floor(Math.random() * 9) * 50 }));
+B('popup boost', () => ui.popup('SLINGSHOT', { kind: 'boost' }));
+B('popup bonus', () => ui.popup('HOOP!', { kind: 'bonus', points: 500 }));
+B('popup warn', () => ui.popup('COMBO LOST', { kind: 'warn' }));
+['mud', 'jam', 'flash', 'squash'].forEach((n) => B('fx: ' + n, () => ui.screenFx(n)));
+B('fx: mud 5 s', () => ui.screenFx('mud', 5000));
+H('new: touch');
+['buttons', 'slider', 'tilt'].forEach((m) => B('steer: ' + m, () => { const st = JSON.parse(localStorage.getItem('toyzrace.settings') || '{}'); st.steerMode = m; localStorage.setItem('toyzrace.settings', JSON.stringify(st)); location.reload(); }));
+B('fake tilt events', () => { let k = 0; clearInterval(window.__tilt); window.__tilt = setInterval(() => { k += 0.05; const e = new Event('deviceorientation'); e.beta = Math.sin(k) * 25; e.gamma = -70; e.alpha = 0; dispatchEvent(e); }, 33); });
+H('new: results');
+B('results medal', () => demo.resultsMedal());
+B('results TT medal', () => demo.resultsTTMedal());
+B('results stunt', () => demo.resultsStunt());
+B('results stunt plain', () => demo.resultsStuntPlain());
+B('results elim out', () => demo.resultsElim(4));
+B('results elim win', () => demo.resultsElim(1));
+H('new: audio');
+B('wind on/off', () => { window.__w = !window.__w; audio.setWind(window.__w ? 0.9 : 0); });
+['sand', 'ice', 'mud', 'carpet', 'spill'].forEach((k) => B('surface ' + k, () => audio.setSurface(k, 1)));
+B('surface off', () => audio.setSurface(null, 0));
+[0, 1, 2].forEach((l) => B('music intensity ' + l, () => audio.setMusicIntensity(l)));
+B('slow-mo 0.3 (1.5 s)', () => { audio.setTimeScale(0.3); setTimeout(() => audio.setTimeScale(1), 1500); });
+[1, 2, 3].forEach((t) => B('drift-tier ' + t, () => audio.play('drift-tier', { tier: t })));
+H('old');
 B('results', () => demo.results());
 B('results TT', () => demo.resultsTT());
 B('results champ', () => demo.resultsChamp());
@@ -308,7 +437,9 @@ if (qs.has('clean')) { dbg.className = 'hide'; logEl.className = 'hide'; touchRo
 
 // ?screen=... jumps straight to one screen (handy for screenshots)
 const go = {
-  hud: () => demo.race(), pause: () => { demo.race(); paused = true; ui.showPause(); }, results: () => demo.results(), resultsChamp: () => demo.resultsChamp(), resultsFinal: () => demo.resultsFinal(),
+  hudRace: () => hudStatic('race'), hudReady: () => hudStatic('ready'), hudStunt: () => hudStatic('stunt'), hudElim: () => hudStatic('elim'), hudElimSafe: () => hudStatic('elimSafe'), hudTT: () => hudStatic('tt'),
+  resultsMedal: () => demo.resultsMedal(), resultsTT: () => demo.resultsTTMedal(), resultsStunt: () => demo.resultsStunt(), resultsStuntPlain: () => demo.resultsStuntPlain(), resultsElim: () => demo.resultsElim(4), resultsElimWin: () => demo.resultsElim(1),
+  hud: () => demo.race(qs.get('mode') || undefined), pause: () => { demo.race(); paused = true; ui.showPause(); }, results: () => demo.results(), resultsChamp: () => demo.resultsChamp(), resultsFinal: () => demo.resultsFinal(),
   resultsMp: () => demo.resultsMp(true), lobby: () => demo.lobby(true), lobbyGuest: () => demo.lobby(false),
 };
 window.show = (name) => { racing = false; paused = false; mpRace = false; stopRoomSim(); ui.hideHUD(); ui.hideResults(); ui.hidePause(); if (go[name]) { ui.hideMenu(); go[name](); } else ui.showMenu(name); };
