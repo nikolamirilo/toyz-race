@@ -10,7 +10,8 @@
 //   ionwisp      Spark Blink     teleport up the road, an afterimage, a short boost
 //
 // Every power lasts at most 5 s. Victims always go through race._hit / race._slowHit, so shields, hit immunity,
-// the 1.2 s spin cap and the 'hit' / 'block' events are the race's (the item id passed is the power id).
+// the 1.2 s spin cap and the 'hit' / 'block' events are the race's (the item id passed is the power id, the user
+// is passed as `by` for the style credit). Landings of the hop powers emit 'land' (car, powerId).
 // Per-car fields: st.powerTime (s left, 0 = none), st.powerId (string | null), st.powMass (mass request, composed
 // with Jumbo Juice in Weapons._updateStatus). Car inputs written: boostMul, gripMul (back to 1 when the power ends).
 import * as THREE from 'three';
@@ -240,7 +241,7 @@ export class Powers {
       const d = Math.hypot(dx, dz);
       if (d > radius + (o.car.radius || 1) || Math.abs(cp.y - p.y) > 2.5) continue;
       const inv = d > 1e-3 ? 1 / d : 0;
-      race._hit(o, id, spin, hop, dx * inv * impulse, dz * inv * impulse);
+      race._hit(o, id, spin, hop, dx * inv * impulse, dz * inv * impulse, 0, st);
     }
   }
 
@@ -331,7 +332,7 @@ export class Powers {
             const cp = o.car.pos, dx = cp.x - p.x, dz = cp.z - p.z;
             const back = -(dx * fx_ + dz * fz_), side = dx * fz_ - dz * fx_;
             if (back < 1.5 || back > P.range || Math.abs(side) > P.width + back * P.fan || Math.abs(cp.y - p.y) > 3) continue;
-            if (race._slowHit(o, s.id, P.slowTime, P.slow, false) === 1) {
+            if (race._slowHit(o, s.id, P.slowTime, P.slow, false, st) === 1) {
               race.smoke.burst(cp.x, cp.y + 0.7, cp.z, 14, 5, 0.6, 0.5, 1.2, 0.36, 0.22, 0.1, 0.95, 8, 1, 0.5, rnd);
               race._emit('mud', o.car);
             }
@@ -377,7 +378,7 @@ export class Powers {
     st.powerTime = rem > 0 ? rem : 0;
     const a = s.aura;
     if (a && a.visible) {
-      const k = (1.7 + 0.25 * Math.sin(time * 16)) * (st.sclX || 1) * (car.radius > 1.4 ? 1 : 1);
+      const k = (1.7 + 0.25 * Math.sin(time * 16)) * (st.sclX || 1);
       a.position.set(p.x, p.y + 0.14, p.z);
       a.scale.set(k, 1, k);
       s.auraMat.opacity = 0.75 * Math.min(1, rem * 3);
@@ -403,7 +404,7 @@ export class Powers {
       const along = dx * fx_ + dz * fz_, side = dx * fz_ - dz * fx_; // side > 0: on the left
       if (along < -0.4 || along > ra + ro + reach || Math.abs(side) > (ra + ro) * 0.85 + 0.3 || Math.abs(cp.y - p.y) > 2) continue;
       const sg = side >= 0 ? 1 : -1;
-      race._hit(o, id, spin, hop, (fz_ * sg * 0.75 + fx_ * 0.6) * impulse, (-fx_ * sg * 0.75 + fz_ * 0.6) * impulse);
+      race._hit(o, id, spin, hop, (fz_ * sg * 0.75 + fx_ * 0.6) * impulse, (-fx_ * sg * 0.75 + fz_ * 0.6) * impulse, 0, st);
     }
   }
 
@@ -468,7 +469,7 @@ export class Powers {
         const o = S[j];
         if (o === pa.owner || o.hitImmune > 0 || o.car.onGround === false || o.car.noCollide === true) continue;
         const cp = o.car.pos, dx = cp.x - pa.x, dz = cp.z - pa.z, rr = P.radius + 0.35;
-        if (dx * dx + dz * dz < rr * rr && Math.abs(cp.y - pa.y) < 1.5) race._hit(o, 'scorchmarks', P.spin, 0, 0, 0);
+        if (dx * dx + dz * dz < rr * rr && Math.abs(cp.y - pa.y) < 1.5) race._hit(o, 'scorchmarks', P.spin, 0, 0, 0, 0, pa.owner);
       }
     }
   }

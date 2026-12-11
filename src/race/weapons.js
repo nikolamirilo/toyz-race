@@ -300,6 +300,7 @@ export class Weapons {
         car.pos.z + dz * 1.9 - Math.sin(h) * off * 0.7, a, speed);
       r.owner = st;
       r.target = k === 0 ? t1 : k === 1 ? t2 : t3;
+      r.multi = n > 1;
       r.t = car.trackT;
     }
   }
@@ -924,6 +925,8 @@ export class Weapons {
         for (let k = 0; k < S.length; k++) {
           const st = S[k];
           if (st === r.owner) continue;
+          // a rocket of a fan flies past a car one of its sisters has just hit, on to its own target
+          if (r.multi && st !== r.target && st.hitImmune > 0 && !(st.shieldTime > 0)) continue;
           const cp = st.car.pos, cx = cp.x - r.pos.x, cz = cp.z - r.pos.z;
           const rr = (st.car.radius || 1) + 0.75;
           if (cx * cx + cz * cz < rr * rr && Math.abs(cp.y + 0.5 - r.pos.y) < 2.6) {
@@ -1220,11 +1223,11 @@ export class Weapons {
       const o = S[i];
       if (o === st || o.hitImmune > 0 || o.car.noCollide === true) continue;
       const cp = o.car.pos, dx = cp.x - p.x, dz = cp.z - p.z;
-      const rr = (ra + (o.car.radius || 1)) * 0.9 + 0.25;
+      const rr = ra + (o.car.radius || 1) + 0.3; // (ra already includes the giant's size: car.sizeMul)
       const d2 = dx * dx + dz * dz;
       if (d2 > rr * rr || Math.abs(cp.y - p.y) > 2.2) continue;
       const d = Math.sqrt(d2), inv = d > 1e-3 ? 1 / d : 0;
-      race._hit(o, 'jumbo', J.flickSpin, J.flickHop, dx * inv * J.flick, dz * inv * J.flick);
+      race._hit(o, 'jumbo', J.flickSpin, J.flickHop, dx * inv * J.flick, dz * inv * J.flick, 0, st);
     }
     st.jumboAcc += dt * 14;
     while (st.jumboAcc >= 1) {
@@ -1350,7 +1353,7 @@ export class Weapons {
       fx.emit(a.x + (b.x - a.x) * u + (rnd() - 0.5) * 1.2, a.y + 0.8 + (b.y - a.y) * u + (rnd() - 0.5) * 0.8, a.z + (b.z - a.z) * u + (rnd() - 0.5) * 1.2,
         (rnd() - 0.5) * 2, rnd() * 2, (rnd() - 0.5) * 2, 0.3 + u * 0.2, 0.4, 0.05, 1.0, 0.3, 1.0, 1, 0, 0);
     }
-    if (race._hit(tg, 'jammer', 0, 0, 0, 0) !== 1) return; // popped a shield / recently hit
+    if (race._hit(tg, 'jammer', 0, 0, 0, 0, 0, from) !== 1) return; // popped a shield / recently hit
     if (tg.jumboTime === undefined) this._initState(tg);
     tg.jamTime = J.time;
     tg.car.steerFlip = J.time;

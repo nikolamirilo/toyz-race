@@ -9,7 +9,7 @@
     ?size=667x375   fixed stage size (default: fill the window)      ?touch=1  html.tr-touch
     ?rot=1          portrait "phone" with the stage rotated by 90deg  ?safe=L,R,B  fake safe-area insets (stage px)
     ?clean=1        hide the debug panels                            ?screen=car|track|...|hud|pause|results|lobby
-    ?mobile=1       same as ?touch=1 (the game's own switch)         ?noprogress=1  createUI without a `progress` object
+    ?mobile=1       same as ?touch=1 (the game's own switch)         ?noprogress=1  createUI without a `progress` object   ?bare=1  no paints / power / features, 9 items
     ?screen=hudRace|hudStunt|hudElim|hudTT   a frozen HUD with every widget of that mode switched on
     ?screen=resultsStunt|resultsElim|resultsMedal|resultsTT   the new results variants
   Same switches live in the panel on the right and in window.harness.set({ size, touch, rot }).
@@ -133,7 +133,8 @@ function paint(t) {
 // ---- wiring
 const logEl = document.getElementById('log');
 const lines = [];
-const log = (...a) => { lines.push(a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); while (lines.length > 9) lines.shift(); logEl.textContent = lines.join('\n'); };
+window.__log = [];
+const log = (...a) => { window.__log.push(a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); lines.push(a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); while (lines.length > 9) lines.shift(); logEl.textContent = lines.join('\n'); };
 window.__log = lines;
 const audio = createAudio();
 window.audio = audio;
@@ -242,6 +243,8 @@ if (qs.has('steer') || qs.has('auto')) {
   if (qs.has('auto')) st.autoGas = qs.get('auto') === '1';
   localStorage.setItem('toyzrace.settings', JSON.stringify(st));
 }
+// ?bare=1: data as the other modules shipped it before this upgrade (no paints / power / features, nine items)
+if (qs.has('bare')) { CARS.forEach((c) => { delete c.paints; delete c.power; }); TRACKS.forEach((t) => { delete t.features; }); ITEMS.length = 9; }
 const progress = qs.has('noprogress') ? undefined : mockProgress();
 window.progress = progress;
 const ui = createUI(document.getElementById('ui-root'), { tracks: TRACKS, cars: CARS, items: ITEMS, handlers, progress });
@@ -364,7 +367,7 @@ window.demo = {
   resultsStunt: () => ui.showResults({ standings: [{ name: ui.getSettings().playerName, carName: CARS[0].name, position: 1, finished: true, finishTime: 120, bestLap: null, isPlayer: true, score: 18250 }], mode: 'stunt', trackName: TRACKS[0].name,
     newRecord: true, medal: 'silver', score: 18250, stuntBest: 12450, rewards: [{ kind: 'medal', title: 'Silver stunt medal', text: 'Gold needs 20,000 points' }] }),
   resultsStuntPlain: () => ui.showResults({ standings: [{ name: ui.getSettings().playerName, carName: CARS[0].name, position: 1, finished: true, finishTime: 120, bestLap: null, isPlayer: true, score: 4100 }], mode: 'stunt', trackName: TRACKS[0].name, score: 4100, stuntBest: 12450 }),
-  resultsElim: (pos = 4) => ui.showResults({ standings: standings(pos).map((x, i) => Object.assign(x, { eliminated: i > 0, finished: i === 0, finishTime: i === 0 ? 131.4 : null })), mode: 'elimination', trackName: TRACKS[3].name, newRecord: false,
+  resultsElim: (pos = 4) => ui.showResults({ standings: standings(pos).map((x, i) => Object.assign(x, { eliminated: pos === 1 ? i > 0 : i >= pos - 1, finished: pos === 1 && i === 0, finishTime: pos === 1 && i === 0 ? 131.4 : null })), mode: 'elimination', trackName: TRACKS[3].name, newRecord: false,
     rewards: pos === 1 ? [{ kind: 'car', title: 'Voltage unlocked', text: 'All the speed. None of the manners.' }] : [] }),
   resultsMp: (isHost = true) => { mpRace = true; stopRoomSim(); ui.hideMenu(); ui.showResults({ standings: standings(2).map((x, i) => Object.assign(x, { isHuman: x.isPlayer || i === 0 || i === 4 })), mode: 'race', trackName: TRACKS[1].name, newRecord: false, championship: null, multiplayer: { isHost } }); },
   lobby: (isHost = true) => { ui.hideHUD(); racing = false; openLobby(isHost, 'KZQT', { playerName: ui.getSettings().playerName, carId: ui.getSelection().carId }); },

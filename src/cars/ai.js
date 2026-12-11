@@ -1,7 +1,13 @@
 // Toyz Race — AI driver: pure-pursuit steering on the centreline (with lane offset), corner speed from a
 // precomputed curvature profile, obstacle / traffic avoidance, stuck + wrong-way recovery, mild rubber band.
+// "Game feel" additions (CONTRACT-FEEL.md 1.6): real handbrake drifts through long corners (the same drift charge
+// and boost as the player), air tricks when the flight is long enough, mega / table ramps, never a shortcut ramp,
+// moving hazards, slow surfaces, `wantsSpecial`.
 import { Vector3 } from 'three';
-import { maxYawRate, maxLateralAccel, brakeDecel, wrapAngle } from './car.js';
+import { maxYawRate, maxLateralAccel, brakeDecel, wrapAngle, GRAVITY, TRICK_TIME } from './car.js';
+
+const _hz = new Vector3();
+const DBG = globalThis.__aiDbg || {};
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -42,12 +48,57 @@ function analyseTrack(track) {
     const p = track.project(new Vector3(o.x, 0, o.z));
     return { t: p.t, lateral: p.lateral, radius: o.radius };
   });
-  // jump ramps: t of the low front edge, lane, half width, length along the road
+  // jump ramps: t of the low front edge, lane, half width, length along the road, plus the lane interval the
+  // whole footprint covers (a ramp can be yawed against the road) and whether it is a shortcut (never taken)
   const ramps = (track.ramps || []).map((r) => {
     const p = track.project(new Vector3(r.x, 0, r.z));
-    return { t: p.t, lateral: p.lateral, hw: r.hw, len: r.len };
+    const t = p.t, lateral = p.lateral;
+    let lat0 = Infinity, lat1 = -Infinity, d1 = 0;
+    for (const [u, v] of [[0, -r.hw], [0, r.hw], [r.len, -r.hw], [r.len, r.hw]]) {
+      const q = track.project(new Vector3(r.x + r.fx * u + r.lx * v, 0, r.z + r.fz * u + r.lz * v), t);
+      lat0 = Math.min(lat0, q.lateral); lat1 = Math.max(lat1, q.lateral);
+      d1 = Math.max(d1, along(t, q.t, length));
+    }
+    const skew = Math.abs((lat0 + lat1) / 2 - lateral) > 0.6 || lat1 - lat0 > 2 * r.hw + 1.2;
+    return { t, lateral, hw: r.hw, len: Math.max(r.len, d1), lat0, lat1, shortcut: r.shortcut === true || skew, lip: (r.hEnd !== undefined ? r.hEnd : r.h) > 0.3 };
   });
-  info = { length, n, ds, curv, hw, rightSign, obstacles, pads, ramps };
+  // slow / slippery surface zones worth steering round
+  const zones = (track.surfaces || []).filter((z) => z && (z.drag > 0.08 || z.grip < 0.65))
+    .map((z) => ({ t0: z.t0 - Math.floor(z.t0), t1: z.t1 - Math.floor(z.t1), lat0: Math.min(z.lat0, z.lat1), lat1: Math.max(z.lat0, z.lat1), grip: z.grip > 0 ? z.grip : 1, drag: z.drag || 0 }));
+  // corners long enough for a drift: runs of one-signed curvature (radius < 45)
+  const corners = [];
+  const cornerAt = new Int16Array(n).fill(-1);
+  {
+    const K = 0.022;
+    let start = 0;
+    while (start < n && Math.abs(curv[start]) > K) start++;      // begin the scan on a straight
+    if (start < n) {
+      let i = 0;
+      while (i < n) {
+        const a = (start + i) % n;
+        if (Math.abs(curv[a]) <= K) { i++; continue; }
+        const sign = curv[a] > 0 ? 1 : -1;
+        let j = i, angle = 0, kMax = 0, gap = 0, last = i;
+        while (j < n) {
+          const b = (start + j) % n, k = curv[b] * sign;
+          if (k > K) { angle += k * ds; kMax = Math.max(kMax, k); last = j; gap = 0; }
+          else if (k < -K * 0.5 || ++gap > 2) break;
+          j++;
+        }
+        const len = (last - i + 1) * ds;
+        if (len >= 15 && angle >= 0.5 && kMax < 0.14) {
+          const c = { i0: (start + i) % n, len, angle, sign, clear: true };
+          const t0 = c.i0 / n;
+          for (const o of obstacles) { const d = along(t0, o.t, length); if (d > -8 && d < len + 8) c.clear = false; }
+          for (const r of ramps) { const d = along(t0, r.t, length); if (d > -r.len - 10 && d < len + 20) c.clear = false; }
+          for (const z of zones) { if (z.grip < 0.65 && (along(t0, z.t0, length) < len && along(t0, z.t1, length) > 0)) c.clear = false; }
+          if (c.clear) { for (let q = i; q <= last; q++) cornerAt[(start + q) % n] = corners.length; corners.push(c); }
+        }
+        i = last + 1;
+      }
+    }
+  }
+  info = { length, n, ds, curv, hw, rightSign, obstacles, pads, ramps, zones, corners, cornerAt };
   trackCache.set(track, info);
   return info;
 }
@@ -66,6 +117,8 @@ export class AIDriver {
     this.car = car;
     this.skill = clamp(opts.skill === undefined ? 0.7 : +opts.skill, 0, 1);
     this.wantsToFire = false;
+    /** good moment for the signature power: straight road, racing (the race reads + clears it, like wantsToFire) */
+    this.wantsSpecial = false;
     /** set by the race: AI progress minus player progress in track lengths (+ = AI ahead) */
     this.playerProgressDelta = 0;
 
@@ -79,6 +132,12 @@ export class AIDriver {
     this._reverseSteer = 0;
     this._wrongTime = 0;
     this._fireCooldown = 1.5 + (seed % 5) * 0.6;
+    this._specialCooldown = 2 + (seed % 4) * 0.7;
+    this._seed = seed;
+    /** drift in progress: corner index (-1: none), cool-down before the next one, corners seen (for variety) */
+    this._drift = -1; this._driftCool = 0; this._driftSeen = -1; this._driftCount = 0;
+    this._trickCount = seed; this._trickHold = false;
+    this._hzT = 0; this._hzN = 0; this._hz = [];   // predicted hazard spots { t, lateral, radius } (refreshed every 0.1 s)
     this._laneInit = false;
     /** jump ramp decision: { i: ramp index, take } for the ramp ahead */
     this._rampPlan = null;
@@ -110,7 +169,15 @@ export class AIDriver {
 
     // ---- skill dependent limits -------------------------------------------------------------------------
     const top = car.topSpeedNow * clamp((0.8 + 0.2 * skill) * rb, 0.5, 1.02);
-    const aLat = maxLateralAccel(def) * (0.55 + 0.33 * skill) * rb;
+    // grip of the surface the car is on / about to reach in its lane (ice!)
+    let gripAhead = car.surface && car.surface.grip > 0 ? Math.min(1, car.surface.grip) : 1;
+    for (let i = 0; i < info.zones.length; i++) {
+      const z = info.zones[i];
+      if (z.grip >= gripAhead || this._lane < z.lat0 - 0.5 || this._lane > z.lat1 + 0.5) continue;
+      const d0 = along(car.trackT, z.t0, L);
+      if (d0 < 8 + aspeed * 0.9 && along(car.trackT, z.t1, L) > 0) gripAhead = z.grip;
+    }
+    const aLat = maxLateralAccel(def) * (0.55 + 0.33 * skill) * rb * (DBG.noGrip ? 1 : 0.15 + 0.85 * gripAhead);
     const aBrake = brakeDecel(def) * (0.5 + 0.35 * skill);
 
     // ---- corner speed: scan the curvature profile ahead ---------------------------------------------------
@@ -146,6 +213,19 @@ export class AIDriver {
       laneT = -cornerSign * info.rightSign * usable * (0.3 + 0.25 * skill);
     } else {
       laneT = this._lanePref * usable + Math.sin(this._time * 0.35 + this._phase) * (1 - skill) * 1.2;
+    }
+
+    // slow surfaces: take the clean side when that is a small detour
+    for (let i = 0; i < info.zones.length; i++) {
+      const z = info.zones[i];
+      if (DBG.noSurf || (z.drag <= 0.08 && z.grip >= 0.65)) continue;
+      const d0 = along(car.trackT, z.t0, L);
+      if (d0 > 12 + aspeed * 0.9 || along(car.trackT, z.t1, L) < -1) continue;
+      if (laneT < z.lat0 - 0.9 || laneT > z.lat1 + 0.9) continue;
+      const left = z.lat0 - 1.2, right = z.lat1 + 1.2;
+      const okL = left > -usable, okR = right < usable;
+      let cand = okL && okR ? (Math.abs(left - car.lateral) < Math.abs(right - car.lateral) ? left : right) : okL ? left : okR ? right : laneT;
+      if (Math.abs(cand - car.lateral) < 3 + 3 * skill + (d0 > 0 ? d0 * 0.1 : 0)) laneT = cand;
     }
 
     // boost pads: line up for one if it is close to the plan
@@ -203,10 +283,51 @@ export class AIDriver {
         }
       }
     }
+    // moving hazards: steer round where the hazard will be when the car gets there, brake if it fills the lane
+    let hazardBrake = -1;
+    const hazards = track.hazards;
+    if (hazards && hazards.length && !DBG.noHaz) {
+      this._hzT -= dt;
+      if (this._hzT <= 0) {
+        this._hzT = 0.1; this._hzN = 0;
+        for (let i = 0; i < hazards.length; i++) {
+          const h = hazards[i];
+          if (!h || h.active === false) continue;
+          const hx = h.x - car.pos.x, hz = h.z - car.pos.z;
+          const dist = Math.hypot(hx, hz);
+          if (dist > 20 + aspeed * 1.6) continue;
+          const ta = Math.min(1.5, dist / Math.max(6, aspeed));
+          const p = track.project(_hz.set(h.x + (h.vx || 0) * ta, 0, h.z + (h.vz || 0) * ta));
+          let e = this._hz[this._hzN];
+          if (!e) e = this._hz[this._hzN] = { t: 0, lateral: 0, radius: 0, moving: 0 };
+          e.t = p.t; e.lateral = p.lateral; e.radius = (h.radius || 1) + 0.4; e.moving = Math.hypot(h.vx || 0, h.vz || 0);
+          this._hzN++;
+        }
+      }
+      for (let i = 0; i < this._hzN; i++) {
+        const o = this._hz[i];
+        const d = along(car.trackT, o.t, L);
+        if (d < -2 || d > 14 + aspeed * 1.1) continue;
+        const clear = o.radius + car.radius + 1.0;
+        if (Math.abs(o.lateral - laneT) < clear) {
+          const left = o.lateral - clear, right = o.lateral + clear;
+          const okL = left > -usable - 0.3, okR = right < usable + 0.3;
+          if (okL && okR) laneT = Math.abs(left - car.lateral) < Math.abs(right - car.lateral) ? left : right;
+          else if (okL) laneT = left;
+          else if (okR) laneT = right;
+        }
+        // still in the way of where the car is now: slow down in time
+        if (Math.abs(o.lateral - car.lateral) < clear - 0.4 && d > 0) {
+          const v = Math.sqrt(Math.max(0, 2 * aBrake * Math.max(0, d - 5))) + 5;
+          hazardBrake = hazardBrake < 0 ? v : Math.min(hazardBrake, v);
+        }
+      }
+    }
     // jump ramps: the sides are solid. Each ramp gets one decision when it comes into view: good drivers take
     // the jump when they can line up in time, everyone else steers clear of the wedge. Keeping the decision
     // stops a car swerving back and forth across the wedge's side; it only changes when a car is knocked off
     // its line at the last moment (steer clear on the side it is on) or is lined up anyway (go over).
+    let rampNear = false;
     for (let i = 0; i < info.ramps.length; i++) {
       const r = info.ramps[i];
       const d = along(car.trackT, r.t, L);
@@ -218,18 +339,22 @@ export class AIDriver {
       let plan = this._rampPlan;
       if (!plan || plan.i !== i) {
         const reach = Math.min(r.hw + 3, r.hw - 0.4 + 0.16 * Math.max(0, d - 4));
-        plan = this._rampPlan = { i, take: skill > 0.25 && d > 4 && off < reach };
+        // (a shortcut ramp aims off the road: never lined up for)
+        plan = this._rampPlan = { i, take: !r.shortcut && skill > 0.25 && d > 4 && off < reach };
       }
-      if (plan.take && d < 2.5 && off > r.hw - 0.3) plan.take = false;
-      else if (!plan.take && d < 1.5 && off < r.hw - 0.4) plan.take = true;
+      if (!r.shortcut) {
+        if (plan.take && d < 2.5 && off > r.hw - 0.3) plan.take = false;
+        else if (!plan.take && d < 1.5 && off < r.hw - 0.4) plan.take = true;
+      }
+      rampNear = true;
       if (plan.take) {
         laneT = r.lateral;
       } else {
-        const clear = r.hw + car.radius + 0.8;
-        if (Math.abs(laneT - r.lateral) < clear) {
-          const left = r.lateral - clear, right = r.lateral + clear;
+        const m = car.radius + 0.8;
+        const left = r.lat0 - m, right = r.lat1 + m;
+        if (laneT > left && laneT < right) {
           const okL = left > -usable - 0.3, okR = right < usable + 0.3;
-          if (okL && okR) laneT = car.lateral < r.lateral ? left : right;
+          if (okL && okR) laneT = car.lateral < (r.lat0 + r.lat1) / 2 ? left : right;
           else laneT = okL ? left : right;
         }
       }
@@ -251,9 +376,42 @@ export class AIDriver {
     const aerr = Math.abs(err);
     const dist = Math.hypot(dx, dz) || 1;
 
+    // ---- drift: hold the handbrake through a long corner, let go at the exit (the boost is the car's) ----
+    this._driftCool -= dt;
+    const grounded = car.onGround !== false;
+    if (this._drift >= 0) {
+      const c = info.corners[this._drift];
+      const left = c ? along(car.trackT, c.i0 / n, L) + c.len : -1;      // corner still ahead of the car
+      const sp = Math.hypot(car.speed, car.sideSpeed || 0);
+      const outside = -c.sign * info.rightSign * car.lateral;            // + = toward the outside wall
+      const done = left < aspeed * 0.1 + 1 || (car.driftTier >= 3 && left < aspeed * 0.5);
+      const abort = !grounded || car.spinTime > 0 || this._reverseTime > 0 || aerr > 1.1 || sp < def.topSpeed * 0.5 ||
+        outside > usable - 0.2 || blockSpeed >= 0 || hazardBrake >= 0 || rampNear || (car.surface && car.surface.grip < 0.65);
+      if (done || abort) { this._drift = -1; this._driftCool = abort ? 1.2 : 0.4; }
+    } else if (skill > 0.5 && this._driftCool <= 0 && grounded && this._reverseTime <= 0 && !(car.spinTime > 0) &&
+               blockSpeed < 0 && hazardBrake < 0 && !rampNear && aspeed > def.topSpeed * 0.6 && aerr < 0.5) {
+      const ci = info.cornerAt[(i0 + Math.round((aspeed * 0.12) / ds)) % n];
+      if (ci >= 0) {
+        const c = info.corners[ci];
+        const left = along(car.trackT, c.i0 / n, L) + c.len;
+        if (ci !== this._driftSeen) { this._driftSeen = ci; this._driftCount++; }
+        // not every corner at medium skill (repeatable per driver / corner / visit)
+        const roll = ((this._seed * 7 + ci * 13 + this._driftCount * 5) % 10) / 10;
+        if (roll < (skill - 0.5) / 0.3 && left > aspeed * 0.85 && speed < vTarget + 3 && Math.abs(car.lateral) < usable - 0.8) this._drift = ci;
+      }
+    }
+    if (DBG.noDrift) this._drift = -1;
+    const drifting = this._drift >= 0;
+
     let steer;
     if (aerr > 1.35) steer = err > 0 ? 1 : -1;
-    else {
+    else if (drifting) {
+      // in a slide the nose points into the corner: chase the target with the direction of travel instead
+      const vv = Math.max(aspeed, 4);
+      const errC = wrapAngle(Math.atan2(dx, dz) - Math.atan2(car.vel.x, car.vel.z));
+      const yawWanted = (2 * vv * Math.sin(errC)) / dist;
+      steer = clamp((yawWanted / Math.max(0.3, maxYawRate(def, vv) * 1.3)) * 1.5, -1, 1);
+    } else {
       const vv = Math.max(aspeed, 4);
       const yawWanted = (2 * vv * Math.sin(err)) / dist;
       steer = clamp((yawWanted / Math.max(0.3, maxYawRate(def, vv))) * 1.25, -1, 1);
@@ -264,11 +422,38 @@ export class AIDriver {
     // ---- speed control ----------------------------------------------------------------------------------
     if (aerr > 0.7) vTarget = Math.min(vTarget, 13 - 5 * Math.min(1, (aerr - 0.7) / 1.2));
     if (blockSpeed >= 0) vTarget = Math.min(vTarget, Math.max(6, blockSpeed + 1));
+    if (hazardBrake >= 0) vTarget = Math.min(vTarget, hazardBrake);
     this.targetSpeed = vTarget;
     const dv = vTarget - speed;
     let throttle = clamp(0.45 + dv * 0.5, -1, 1);
     if (throttle < 0 && speed < 5) throttle = 0;
     let handbrake = false;
+    if (drifting) { handbrake = true; if (throttle < 0.4) throttle = 0.4; }   // the slide itself scrubs the speed
+
+    // ---- air tricks: hold the handbrake only while a whole rotation still fits into the flight ----
+    if (!DBG.noTrick && !grounded && skill > 0.4 && car.airTime > 0.1 && !(car.spinTime > 0) && !(car.glideTime > 0) && !car.freeFlight) {
+      const vy = car.vel.y;
+      let h = car.height;
+      // (ground where the car will come down, if the road climbs or falls away ahead)
+      const t0 = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * Math.max(0, h)))) / GRAVITY;
+      if (t0 > 0.3) {
+        const sl = track.sample(car.trackT + (aspeed * t0) / L);
+        h = Math.max(0, h + (car.pos.y - h) - sl.pos.y);
+      }
+      const tRem = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * h))) / GRAVITY;
+      const margin = 0.08 + 0.2 * (1 - skill);
+      const busy = car.trick ? (1 - car.trick.progress) * TRICK_TIME : 0;
+      const hold = tRem - busy > TRICK_TIME + margin;
+      if (hold && !car.trick) {
+        if (!this._trickHold) { this._trickHold = true; this._trickCount++; }
+        const kind = this._trickCount % 4;                      // variety: flip, spin, back flip, roll
+        if (kind === 0) throttle = 1;
+        else if (kind === 1) { throttle = 0; steer = clamp(steer, -0.4, 0.4); }
+        else if (kind === 2) throttle = -1;
+        else if (h > 0.65) steer = this._trickCount % 8 < 4 ? 1 : -1;
+      } else if (!hold) this._trickHold = false;
+      handbrake = hold;
+    } else this._trickHold = false;
 
     // ---- wrong-way + stuck recovery -----------------------------------------------------------------------
     if (car.spinTime > 0) { this._stuckTime = 0; this._wrongTime = 0; }
@@ -295,6 +480,15 @@ export class AIDriver {
     c.throttle = throttle;
     c.steer = clamp(steer, -1, 1);
     c.handbrake = handbrake;
+
+    // ---- signature power: a straight piece of road, up to speed, nothing going wrong -----------------------
+    this._specialCooldown -= dt;
+    if (this._specialCooldown <= 0) {
+      if (grounded && this._reverseTime <= 0 && car.spinTime <= 0 && aerr < 0.2 && cornerDist > 1e8 && speed > top * 0.6 && !rampNear && hazardBrake < 0) {
+        this.wantsSpecial = true;
+        this._specialCooldown = 1 + (1 - skill) * 2;
+      } else this._specialCooldown = 0.2;
+    }
 
     // ---- item usage heuristic ---------------------------------------------------------------------------
     this._fireCooldown -= dt;

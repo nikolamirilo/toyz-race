@@ -325,12 +325,30 @@ function TrackSelect({ m, kit }) {
 }
 
 // ================================================================ options
+const STEER_LABEL = { buttons: 'Buttons', slider: 'Slider', tilt: 'Tilt' };
+
 function Options({ m, kit, bump }) {
   const { settings, store } = m;
+  const pg = m.progress;
+  const touch = isTouch();
   const set = (key) => (v) => { settings[key] = v; m.emitSettings(); };
   const onOff = () => [{ value: false, label: 'Off' }, { value: true, label: 'On' }];
-  const auto = kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' });
-  auto.skip = () => !isTouch(); // touch controls only: gas is applied automatically
+  const touchOnly = (it) => { it.skip = () => !isTouch(); return it; };
+  const [tiltMsg, setTiltMsg] = useState('');
+  const pickSteer = (v) => {
+    set('steerMode')(v);
+    setTiltMsg('');
+    if (v !== 'tilt' || !m.requestTilt) return;
+    // must run inside the tap (iOS asks for motion access here)
+    const r = m.requestTilt();
+    if (r && r.then) r.then((res) => {
+      if (res === 'granted' || store.getSettings().steerMode !== 'tilt') return;
+      settings.steerMode = 'slider';
+      m.emitSettings();
+      setTiltMsg(res === 'denied' ? 'Motion access was refused, so steering is back on the slider.' : 'This device has no tilt sensor: steering is back on the slider.');
+    });
+  };
+  const steerMode = () => store.getSettings().steerMode;
   const items = [
     kit.slider('master', 'Master volume', { get: () => settings.masterVolume, set: set('masterVolume') }),
     kit.slider('music', 'Music volume', { get: () => settings.musicVolume, set: set('musicVolume') }),
@@ -346,19 +364,33 @@ function Options({ m, kit, bump }) {
       set: set('cameraView'),
     }),
     kit.selector('shake', 'Camera shake', { options: onOff, get: () => settings.cameraShake, set: set('cameraShake') }),
-    auto,
+    kit.selector('motion', 'Speed effects', { options: onOff, get: () => store.getSettings().motionFx, set: (v) => set('motionFx')(!!v) }),
+    kit.selector('ghost', 'Time trial ghost', { options: onOff, get: () => store.getSettings().ghost, set: (v) => set('ghost')(!!v) }),
+    kit.selector('haptics', 'Vibration', { options: onOff, get: () => store.getSettings().haptics, set: (v) => set('haptics')(!!v) }),
+    touchOnly(kit.selector('steer', 'Steering', {
+      options: () => STEER_MODES.filter((x) => x !== 'tilt' || tiltSupported()).map((x) => ({ value: x, label: STEER_LABEL[x] || x })),
+      get: steerMode,
+      set: pickSteer,
+      cls: 'tr-if-touch',
+    })),
+    touchOnly(kit.slider('tilt', 'Tilt sensitivity', { get: () => store.getSettings().tiltSensitivity, set: set('tiltSensitivity'), cls: 'tr-if-touch', hidden: steerMode() !== 'tilt' })),
+    touchOnly(kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' })),
     kit.text('name', 'Driver name', { get: () => settings.playerName, set: m.setPlayerName }),
-  ];
+    pg && 'unlockAll' in pg ? kit.selector('unlock', 'Unlock everything', { options: onOff, get: () => !!pg.unlockAll, set: (v) => { try { pg.unlockAll = !!v; } catch (e) { /* read-only */ } }, cls: 'tr-unlockall' }) : null,
+  ].filter(Boolean);
   const back = kit.button('back', 'Back', null, () => m.backs.options(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.options(); };
   useItems(m, [...items, back]);
+  // two columns that read top to bottom (so Up / Down walks down a column)
+  const shown = items.filter((it) => !it.hidden && (touch || it.cls !== 'tr-if-touch')).length;
   return (
     <Screen name="options" cls="tr-center">
       <div className="tr-mid">
         <div className="tr-head"><BackBtn onBack={m.back} /><h2>Options</h2></div>
-        <div className="tr-card"><div className="tr-rows">
+        <div className="tr-card"><div className="tr-rows" style={{ gridTemplateRows: 'repeat(' + Math.ceil(shown / 2) + ', auto)' }}>
           {items.map((it, i) => <Item key={it.id} it={it} i={i} nav={m.nav} sound={m.sound} bump={bump} />)}
         </div></div>
+        {tiltMsg ? <div className="tr-note warn">{tiltMsg}</div> : pg && pg.unlockAll ? <div className="tr-note">Everything is unlocked for this device. Medals and records are still earned the normal way.</div> : null}
         <div className="tr-foot-row"><Item it={back} i={items.length} nav={m.nav} /></div>
       </div>
       <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Adjust'], [['ESC'], 'Back']]} />
@@ -372,22 +404,25 @@ const K = ({ keys }) => (
 );
 const KEY_ROWS = [
   [['↑', '←', '↓', '→', '/', 'W', 'A', 'S', 'D'], 'Drive: accelerate, steer, brake / reverse'],
-  [['SHIFT', '/', 'B'], 'Handbrake — kick the tail out and drift'],
+  [['SHIFT', '/', 'B'], 'Drift — hold it through a corner to charge a boost (blue, orange, pink)'],
+  [['SHIFT'], 'In the air: hold Drift and steer for tricks, land straight for a boost'],
   [['SPACE', '/', 'X'], 'Use the item you are holding'],
+  [['E', '/', 'F'], 'Signature power — when the style meter is full'],
   [['C'], 'Change camera'],
   [['R'], 'Reset car to the track'],
   [['ESC', '/', 'P'], 'Pause'],
   [['M'], 'Mute sound'],
-  [null, 'Hit the speed strip in front of a ramp for a big jump; knock balls and cones flying'],
+  [null, 'Hold the gas just before GO for a rocket start; tuck in behind a rival to slipstream'],
 ];
 const TOUCH_ROWS = [
-  [['◀', '▶'], 'Steer — slide your left thumb between the two'],
+  [['◀', '▶'], 'Steer — slide your left thumb; Options has buttons, slider or tilt steering'],
   [['GAS', 'BRAKE'], 'Accelerate, brake / reverse'],
-  [['DRIFT'], 'Handbrake — kick the tail out and drift'],
+  [['DRIFT'], 'Drift — hold it through a corner to charge a boost (blue, orange, pink)'],
+  [['TRICK'], 'In the air the Drift button does tricks: hold it and steer, land straight'],
   [['ITEM'], 'Use the item you are holding (or tap the item slot)'],
+  [['POWER'], 'Signature power — glows when the style meter is full'],
   [['❚❚', '/', '◉', '/', '↺'], 'Pause, change camera, reset car to the track'],
-  [null, '“Auto accelerate” in Options drives for you: just steer, brake and drift'],
-  [null, 'Hit the speed strip in front of a ramp for a big jump; knock balls and cones flying'],
+  [null, '“Auto accelerate” in Options drives for you; hold the gas just before GO for a rocket start'],
 ];
 
 function Controls({ m, kit }) {
@@ -406,7 +441,7 @@ function Controls({ m, kit }) {
             <div className="tr-keys tr-if-keys">{keyRows(KEY_ROWS)}</div>
             <div className="tr-keys tr-if-touch">{keyRows(TOUCH_ROWS)}</div>
           </div>
-          <div className="tr-card"><h3>Pickups</h3><div className="tr-items">
+          <div className="tr-card"><h3>Pickups<span>grab two of a kind for a level 2</span></h3><div className={cx('tr-items', (m.items || []).length > 9 && 'many')}>
             {(m.items || []).length ? m.items.map((it) => (
               <div className="tr-item" key={it.id || it.name}>
                 <span className="tr-item-ic">{it.icon || '?'}</span>

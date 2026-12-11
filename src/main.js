@@ -534,6 +534,11 @@ function wireFeel(race, me) {
   race.on('grow', (car) => { const v = near(car); if (v > 0.05) play('grow', { volume: v }); if (me(car)) gameCam.punch(-0.6); });
   race.on('glide', (car) => { const v = near(car); if (v > 0.05) play('glide', { volume: v }); });
   race.on('blocks', (car) => { const v = near(car); if (v > 0.05) play('blocks', { volume: v }); });
+  race.on('land', (car) => {
+    const v = near(car);
+    if (v > 0.05) play('bump', { volume: 0.5 * v });
+    if (me(car)) { gameCam.addDip(14); haptics.pulse(0.45, 70); }
+  });
   race.on('mud', (car) => {
     if (!me(car)) return;
     play('mud');

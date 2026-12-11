@@ -209,14 +209,14 @@ export class BigPaw {
       const d = Math.hypot(dx, dz);
       if (d < R) {
         // flattened: a slow-down that leaves the steering alone (shields pop, recently hit cars are spared)
-        if (race._slowHit(o, 'bigpaw', P.squash, P.slow, false) === 1) {
+        if (race._slowHit(o, 'bigpaw', P.squash, P.slow, false, s.owner) === 1) {
           if (o.slowFactor > P.slow) o.slowFactor = P.slow;
           w._squash(o, P.squash);
           race._emit('squash', o.car);
         }
       } else if (d < R + P.reach) {
         const f = (1 - (d - R) / P.reach) * 0.6 + 0.4, inv = 1 / d;
-        race._hit(o, 'bigpaw', 0, P.hop, dx * inv * P.shove * f, dz * inv * P.shove * f); // a shove, no spin
+        race._hit(o, 'bigpaw', 0, P.hop, dx * inv * P.shove * f, dz * inv * P.shove * f, 0, s.owner); // a shove, no spin
       }
     }
     if (race.kickables && race.kickables.blast) race.kickables.blast(x, y, z, R + P.reach, 10, 8);
