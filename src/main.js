@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TRACKS, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh } from './cars/index.js';
+import { createCarThumbs } from './core/carthumbs.js';
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
@@ -28,6 +29,9 @@ const DRIFT_TIERS = carsModule.DRIFT_TIERS || [0.6, 1.3, 2.2];
 const TIER_COLORS = [TRAIL_COLORS.boost, TRAIL_COLORS.tier1, TRAIL_COLORS.tier2, TRAIL_COLORS.tier3];
 // every car shows its signature power on the select screen
 for (const c of CARS) c.power = powerFor(c.id);
+// 3D portraits for the car-select tiles (made when a tile first needs one)
+const carThumbs = createCarThumbs(createCarMesh);
+for (const c of CARS) c.thumb = (color, accent) => carThumbs.get(c.id, color, accent);
 
 const stage = initStage();
 initPWA(); // offline cache + background updates; the notices are part of the UI (src/pwa/PwaLayer.jsx)

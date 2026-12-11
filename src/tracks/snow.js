@@ -17,9 +17,9 @@ export const snow = {
   startFrac: 0.45,
   waypoints: [[-120, -50, 0], [20, -70, 0], [120, -40, 2], [125, 40, 4], [40, 60, 2], [10, 10, 0.5], [-50, 70, 3], [-125, 30, 1]],
   humps: [{ at: 0.3, h: 1.6, len: 34 }, { at: 0.78, h: 1.2, len: 26 }],
-  road: { style: 'ice', fallback: 0xcfe3f2, roughness: 0.55 },
+  road: { style: 'ice', fallback: 0x8fb0cc, roughness: 0.6 },
   kerb: [0x2b7de9, 0xffffff],
-  wall: { height: 1.1, palette: [0xf2f7fc, 0xe4eef8, 0xffffff], top: [0xffffff, 0xf4f9ff, 0xffffff], skirt: 0xbfd3e6, block: 3.2 },
+  wall: { height: 1.1, palette: [0xd9e4ef, 0xc9d7e6, 0xe2ebf4], top: [0xf4f8fc, 0xe8f0f8, 0xf4f8fc], skirt: 0x95abc3, block: 3.2 },
   chevronCurvature: 1 / 34,
   chevron: { bg: '#e53a2f', fg: '#ffffff' },
   gantry: { beam: 0xe53a2f, bannerBg: '#1f6f4a', bannerFg: '#ffffff', accent: '#ffd21f' },
@@ -58,11 +58,12 @@ function drawSnowball(b) {
 function decorate(ctx) {
   const b = ctx.batch, r = ctx.rng;
   const cx = ctx.line.cx, cz = ctx.line.cz, R = ctx.line.radius;
-  ctx.background = new THREE.Color(0xdfeaf6);
-  ctx.fog = new THREE.Fog(0xdfeaf6, 220, 950);
-  ctx.lights({ hemi: [0xe6f0ff, 0xb8c8dc, 1.25], sun: { color: 0xfff4e0, intensity: 2.0, dir: [0.5, 0.7, 0.4] } });
-  ctx.skyDome([[0, 0xeef4fb], [0.15, 0xcfe0f2], [0.5, 0x9fc0e6], [1, 0x6d9bd6]]);
-  ctx.ground(null, 0xf3f7fc, 1700, 1, { roughness: 0.85 });
+  // snow is nearly white: the light is kept low and a little cool, so it does not wash out under the tone mapping
+  ctx.background = new THREE.Color(0xbfd1e5);
+  ctx.fog = new THREE.Fog(0xbfd1e5, 220, 950);
+  ctx.lights({ hemi: [0xd2def0, 0x71839c, 0.78], sun: { color: 0xffe6c4, intensity: 1.65, dir: [0.5, 0.7, 0.4] } });
+  ctx.skyDome([[0, 0xd6e2ef], [0.15, 0xb4c9e2], [0.5, 0x7fa3d2], [1, 0x5583c4]]);
+  ctx.ground(null, 0xdce5ef, 1700, 1, { roughness: 0.95 });
 
   for (const o of ctx.obstacles) ctx.drawObstacle(o, (b) => {
     if (o.kind === 'present') {

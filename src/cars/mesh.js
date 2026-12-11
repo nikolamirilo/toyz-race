@@ -16,6 +16,7 @@ const DARK = '#1c1f25';
 const RUBBER = '#15161a';
 const CHROME = '#d5dae2';
 const GREY = '#6c727d';
+const CARBON = '#24272e';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -33,6 +34,11 @@ class Builder {
   constructor() { this.buckets = {}; }
 
   add(geom, color, bucket = 'paint', flat = false) {
+    // chrome and black trim parts of the body get their own finish (polished metal / satin plastic)
+    if (bucket === 'paint') {
+      if (color === CHROME) bucket = 'metal';
+      else if (color === DARK || color === RUBBER || color === CARBON) bucket = 'trim';
+    }
     let g = geom.index ? geom.toNonIndexed() : geom;
     if (flat) g.computeVertexNormals();
     (this.buckets[bucket] || (this.buckets[bucket] = [])).push({ g, color });
@@ -106,6 +112,18 @@ class Builder {
     return this.add(g, color, bucket);
   }
 
+  /**
+   * a thin arc on the side of the car (plane YZ at `x`), centre (y, z), radius R, tube r, `arc` radians long,
+   * centred on angle `mid` (0 = toward the tail, PI/2 = up, PI = toward the nose). Wheel-arch lips, side swooshes.
+   */
+  arc(R, r, x, y, z, color, bucket = 'paint', arc = Math.PI, mid = Math.PI / 2, seg = 12) {
+    const g = new THREE.TorusGeometry(R, r, 5, seg, arc);
+    g.rotateZ(mid - arc / 2);
+    g.rotateY(Math.PI / 2);
+    g.translate(x, y, z);
+    return this.add(g, color, bucket);
+  }
+
   /** half-cylinder fender arching over a wheel (axis along X) */
   fender(r, w, x, y, z, color, bucket) {
     const g = new THREE.CylinderGeometry(r, r, w, 10, 1, false, 0, Math.PI);
@@ -163,9 +181,12 @@ let MATS = null;
 function mats() {
   if (MATS) return MATS;
   MATS = {
-    paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.12 }),
-    wheel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.05 }),
-    glass: new THREE.MeshStandardMaterial({ color: 0x18283a, roughness: 0.12, metalness: 0.35 }),
+    // glossy toy paint (a standard material on purpose: a clear-coat physical one costs ~10 % frame rate on phones)
+    paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.22, envMapIntensity: 1.8 }),
+    metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, metalness: 0.9, envMapIntensity: 2.2 }),
+    trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.08 }),
+    wheel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.12 }),
+    glass: new THREE.MeshStandardMaterial({ color: 0x142233, roughness: 0.06, metalness: 0.4, envMapIntensity: 2.4 }),
     head: new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xfff0c0, emissiveIntensity: 1.1, roughness: 0.3 }),
     tail: new THREE.MeshStandardMaterial({ color: 0xff2a2a, emissive: 0xff1a1a, emissiveIntensity: 1.0, roughness: 0.3 }),
     glow: {},
@@ -225,6 +246,7 @@ function ghostMats(opacity, glowColor) {
   const mk = (o) => new THREE.MeshStandardMaterial({ transparent: true, opacity, depthWrite: false, ...o });
   return {
     paint: mk({ vertexColors: true, roughness: 0.5, metalness: 0, emissive: 0x9fd8ff, emissiveIntensity: 0.12 }),
+    metal: null, trim: null, // ghosts draw chrome and trim with the paint material
     wheel: mk({ vertexColors: true, roughness: 0.8, metalness: 0 }),
     glass: mk({ color: 0x18283a, roughness: 0.2, metalness: 0.2 }),
     head: mk({ color: 0xfff6d8, emissive: 0xfff0c0, emissiveIntensity: 0.6, roughness: 0.3 }),
@@ -268,41 +290,60 @@ function addWheels(root, spec, m, shadow) {
 // { wheels: spec, antenna: [x, y, z], glow?: colour }.
 
 function buildKart(b, C, A) {
-  b.box(0.6, 0.05, 1.5, 0, 0.15, 0.02, DARK);
-  // nose fairing + number panel
-  b.profile([[0.42, 0.13], [0.96, 0.13], [1.0, 0.2], [0.72, 0.36], [0.42, 0.3]], 0.42, C, 'paint',
-    { taper: (z) => (z > 0.7 ? 1 - (z - 0.7) * 1.1 : 1) });
-  b.box(0.2, 0.012, 0.2, 0, 0.345, 0.6, '#ffffff', 'paint', 0.22);
-  // side pods
+  // a chubby toy go-kart: rounded nose cone with big lamp eyes, puffy side pods, bucket seat, roll hoop and a
+  // little ducktail wing over the motor
+  b.box(0.6, 0.05, 1.56, 0, 0.14, 0.0, DARK); // chassis tray
+  const nose = (z) => (z > 0.55 ? Math.max(0.55, 1 - (z - 0.55) * 0.8) : 1);
+  b.profile([[0.3, 0.13], [0.98, 0.13], [1.07, 0.19], [1.02, 0.27], [0.8, 0.36], [0.5, 0.4], [0.3, 0.37]], 0.64, C, 'paint',
+    { taper: nose, bevel: 0.07 });
+  // number plate on the nose
+  b.cyl(0.13, 0.02, 0, 0.395, 0.6, 'y', '#ffffff', 'paint', 16);
+  b.torus(0.13, 0.018, 0, 0.405, 0.6, A, 'paint', Math.PI / 2, 0, 16);
+  // headlamp eyes with chrome bezels
   b.mirror((s) => {
-    b.profile([[-0.38, 0.13], [0.36, 0.13], [0.42, 0.2], [0.3, 0.29], [-0.38, 0.29]], 0.17, C, 'paint', { x: s * 0.36 });
-    b.box(0.175, 0.012, 0.5, s * 0.36, 0.296, -0.05, A);
+    b.sphere(0.075, s * 0.15, 0.27, 0.98, '#ffffff', 'head', 1, 1, 0.55, 12);
+    b.torus(0.078, 0.014, s * 0.15, 0.27, 1.0, CHROME, 'paint', 0, 0, 12);
   });
-  // seat
-  b.profile([[-0.44, 0.17], [-0.04, 0.17], [-0.02, 0.25], [-0.28, 0.27], [-0.36, 0.6], [-0.47, 0.6]], 0.38, A);
-  // RC kit instead of a driver: battery pack strapped to the seat + receiver box
-  b.box(0.26, 0.12, 0.2, 0, 0.31, -0.22, DARK, 'paint', 0.03);
-  b.box(0.27, 0.025, 0.05, 0, 0.375, -0.22, A);
-  b.box(0.12, 0.07, 0.1, 0, 0.27, 0.05, GREY, 'paint', 0.02);
+  b.box(0.36, 0.05, 0.05, 0, 0.17, 1.06, DARK); // chin
+  // puffy side pods with a stripe and chrome nerf bars
+  b.mirror((s) => {
+    b.profile([[-0.42, 0.13], [0.36, 0.13], [0.46, 0.19], [0.4, 0.29], [-0.36, 0.31], [-0.46, 0.24]], 0.2, C, 'paint',
+      { x: s * 0.38, bevel: 0.06 });
+    b.box(0.16, 0.014, 0.58, s * 0.39, 0.312, -0.04, A);
+    b.box(0.012, 0.05, 0.4, s * 0.49, 0.22, -0.04, '#ffffff');
+    b.tube(s * 0.48, 0.15, 0.4, s * 0.52, 0.15, -0.38, 0.025, CHROME);
+  });
+  // bucket seat with a headrest
+  b.profile([[-0.46, 0.17], [0.0, 0.17], [0.02, 0.27], [-0.25, 0.29], [-0.33, 0.58], [-0.42, 0.64], [-0.49, 0.6]], 0.4, A, 'paint', { bevel: 0.04 });
+  b.sphere(0.1, 0, 0.66, -0.43, A, 'paint', 1.25, 0.8, 0.7, 10);
+  // RC receiver + battery strapped behind the seat
+  b.box(0.26, 0.1, 0.16, 0, 0.27, -0.62, DARK);
+  b.box(0.27, 0.02, 0.04, 0, 0.33, -0.62, A);
+  // roll hoop
+  b.mirror((s) => b.tube(s * 0.22, 0.2, -0.5, s * 0.2, 0.74, -0.52, 0.026, CHROME));
+  b.tube(-0.2, 0.74, -0.52, 0.2, 0.74, -0.52, 0.026, CHROME);
   // steering column and wheel
-  b.tube(0, 0.2, 0.55, 0, 0.45, 0.24, 0.02, GREY);
-  b.torus(0.1, 0.02, 0, 0.455, 0.235, DARK, 'paint', -0.85);
-  // engine + exhaust
-  b.box(0.3, 0.2, 0.24, 0.1, 0.28, -0.66, GREY);
-  b.cyl(0.07, 0.2, -0.12, 0.3, -0.66, 'y', CHROME, 'paint', 8);
-  b.cyl(0.035, 0.34, 0.26, 0.24, -0.8, 'z', CHROME, 'paint', 6);
+  b.tube(0, 0.2, 0.5, 0, 0.45, 0.2, 0.02, GREY);
+  b.torus(0.11, 0.022, 0, 0.455, 0.19, DARK, 'paint', -0.85, 0, 14);
+  b.box(0.05, 0.02, 0.2, 0, 0.46, 0.19, A, 'paint', -0.85);
+  // motor, air filter and a curly exhaust
+  b.box(0.3, 0.2, 0.24, -0.12, 0.28, -0.7, GREY);
+  b.cyl(0.075, 0.14, -0.12, 0.43, -0.7, 'y', A, 'paint', 10);
+  b.cyl(0.06, 0.02, -0.12, 0.505, -0.7, 'y', CHROME, 'paint', 10);
+  b.tube(0.04, 0.3, -0.66, 0.24, 0.26, -0.78, 0.035, CHROME);
+  b.cyl(0.045, 0.26, 0.24, 0.26, -0.9, 'z', CHROME, 'paint', 8);
+  // ducktail wing on two struts
+  b.mirror((s) => b.tube(s * 0.18, 0.3, -0.86, s * 0.18, 0.56, -0.9, 0.018, DARK));
+  b.box(0.62, 0.025, 0.16, 0, 0.57, -0.92, A, 'paint', -0.18);
+  b.mirror((s) => b.box(0.02, 0.1, 0.18, s * 0.31, 0.56, -0.92, C));
   // bumpers + axles
-  b.cyl(0.035, 0.84, 0, 0.15, 1.02, 'x', CHROME, 'paint', 6);
-  b.cyl(0.035, 0.9, 0, 0.22, -0.92, 'x', CHROME, 'paint', 6);
+  b.cyl(0.035, 0.9, 0, 0.2, -1.0, 'x', CHROME, 'paint', 8);
   b.cyl(0.025, 0.86, 0, 0.16, 0.62, 'x', GREY, 'paint', 6);
   b.cyl(0.03, 0.9, 0, 0.2, -0.6, 'x', GREY, 'paint', 6);
-  b.mirror((s) => {
-    b.box(0.07, 0.05, 0.03, s * 0.12, 0.25, 0.99, '#fff', 'head');
-    b.box(0.08, 0.05, 0.03, s * 0.2, 0.22, -0.94, '#f00', 'tail');
-  });
+  b.mirror((s) => b.box(0.08, 0.05, 0.03, s * 0.2, 0.24, -1.03, '#f00', 'tail'));
   return {
-    wheels: { front: { r: 0.16, w: 0.14, x: 0.44, z: 0.62 }, rear: { r: 0.2, w: 0.2, x: 0.46, z: -0.6 }, rim: A, hub: '#ffffff' },
-    antenna: [-0.2, 0.36, -0.72],
+    wheels: { front: { r: 0.17, w: 0.15, x: 0.44, z: 0.62 }, rear: { r: 0.21, w: 0.22, x: 0.47, z: -0.6 }, rim: A, hub: '#ffffff' },
+    antenna: [0.2, 0.3, -0.66],
   };
 }
 
@@ -568,9 +609,306 @@ function buildFuture(b, C, A) {
   };
 }
 
+// ---- the supercar wing of the garage
+function buildHyper(b, C, A) {
+  // long, rounded hypercar: horseshoe grille, a contrasting C-swoosh down each flank, a spine over the roof
+  const tp = (z) => (z > 0.5 ? Math.max(0.6, 1 - (z - 0.5) * 0.5) : z < -0.65 ? Math.max(0.72, 1 + (z + 0.65) * 0.55) : 1);
+  b.profile([[-1.0, 0.16], [0.9, 0.16], [1.06, 0.22], [1.06, 0.3], [0.7, 0.38], [0.35, 0.45], [-0.3, 0.5], [-0.82, 0.5], [-1.04, 0.42], [-1.06, 0.26]],
+    1.06, C, 'paint', { taper: tp, bevel: 0.06 });
+  // glass canopy + roof
+  b.profile([[0.4, 0.44], [0.08, 0.69], [-0.36, 0.7], [-0.86, 0.5]], 0.8, DARK, 'glass', { bevel: 0.03, taper: (z) => (z < -0.4 ? 1 + (z + 0.4) * 0.35 : 1) });
+  b.profile([[0.1, 0.67], [0.04, 0.72], [-0.36, 0.73], [-0.44, 0.68]], 0.78, C, 'paint', { bevel: 0.025 });
+  // the spine: a fin from the windscreen to the tail
+  b.profile([[0.08, 0.72], [-0.4, 0.78], [-0.95, 0.52], [-0.95, 0.48], [-0.4, 0.72], [0.06, 0.7]], 0.05, A, 'paint', { bevel: 0.01 });
+  b.mirror((s) => {
+    // C-swoosh, open toward the nose
+    b.arc(0.16, 0.016, s * 0.54, 0.3, 0.02, A, 'paint', Math.PI * 1.3, 0, 14);
+    b.sphere(0.3, s * 0.41, 0.34, 0.64, C, 'paint', 0.48, 0.5, 1.3, 12);
+    b.sphere(0.32, s * 0.4, 0.38, -0.64, C, 'paint', 0.58, 0.5, 1.25, 12);
+    b.box(0.03, 0.12, 0.2, s * 0.525, 0.3, 0.1, DARK); // intake inside the C
+    // quad lamps
+    for (let i = 0; i < 4; i++) b.box(0.06, 0.035, 0.03, s * (0.24 + i * 0.065), 0.31 - i * 0.008, 1.04 - i * 0.03, '#fff', 'head');
+    b.box(0.03, 0.04, 0.12, s * 0.44, 0.19, 0.93, DARK); // brake duct
+    b.box(0.1, 0.06, 0.02, s * 0.5, 0.48, 0.46, C); // mirror
+    b.tube(s * 0.42, 0.46, 0.44, s * 0.5, 0.48, 0.46, 0.012, DARK);
+  });
+  // horseshoe grille
+  b.box(0.2, 0.14, 0.03, 0, 0.24, 1.065, CARBON);
+  b.arc(0.1, 0.022, 0, 0.27, 1.08, CHROME, 'paint', Math.PI * 1.3, -Math.PI / 2, 12);
+  b.box(0.9, 0.04, 0.12, 0, 0.17, 1.02, CARBON); // splitter
+  // tail: full-width lamp bar, diffuser, quad pipes, raised wing
+  b.box(0.82, 0.04, 0.03, 0, 0.4, -1.055, '#f00', 'tail');
+  b.box(0.9, 0.1, 0.06, 0, 0.21, -1.03, CARBON);
+  for (const x of [-0.18, -0.06, 0.06, 0.18]) b.cyl(0.035, 0.08, x, 0.26, -1.06, 'z', CHROME, 'paint', 8);
+  b.mirror((s) => b.box(0.03, 0.1, 0.16, s * 0.32, 0.55, -0.88, CARBON));
+  b.box(0.86, 0.025, 0.2, 0, 0.61, -0.88, A, 'paint', -0.1);
+  return {
+    wheels: { front: { r: 0.24, w: 0.21, x: 0.47, z: 0.64 }, rear: { r: 0.25, w: 0.26, x: 0.47, z: -0.64 }, rim: CHROME, hub: A },
+    antenna: [-0.3, 0.5, -0.7],
+  };
+}
+
+function buildWedge(b, C, A) {
+  // mid-engine supercar: low nose, cab-forward glass, side gills, louvred engine deck, round twin tail lamps
+  const tp = (z) => (z > 0.6 ? Math.max(0.62, 1 - (z - 0.6) * 0.75) : z < -0.75 ? 1 + (z + 0.75) * 0.3 : 1);
+  b.profile([[-1.0, 0.16], [0.92, 0.16], [1.06, 0.2], [1.05, 0.26], [0.75, 0.33], [0.5, 0.4], [-0.6, 0.47], [-1.0, 0.45], [-1.04, 0.3]],
+    1.02, C, 'paint', { taper: tp, bevel: 0.05 });
+  // fender humps over all four wheels
+  b.mirror((s) => {
+    b.sphere(0.27, s * 0.38, 0.33, 0.64, C, 'paint', 0.62, 0.42, 1.35, 12);
+    b.sphere(0.29, s * 0.38, 0.37, -0.62, C, 'paint', 0.66, 0.42, 1.4, 12);
+  });
+  // cabin, pushed forward
+  b.profile([[0.5, 0.4], [0.12, 0.65], [-0.3, 0.66], [-0.72, 0.48]], 0.78, DARK, 'glass', { bevel: 0.03, taper: (z) => (z > 0.2 ? 1 - (z - 0.2) * 0.25 : 1) });
+  b.profile([[0.14, 0.63], [0.1, 0.68], [-0.3, 0.69], [-0.36, 0.64]], 0.76, C, 'paint', { bevel: 0.025 });
+  b.mirror((s) => {
+    // flying buttresses + gills
+    b.profile([[-0.3, 0.64], [-0.36, 0.66], [-0.95, 0.47], [-0.86, 0.46]], 0.06, C, 'paint', { x: s * 0.36, bevel: 0.01 });
+    for (let i = 0; i < 3; i++) b.box(0.03, 0.04, 0.26, s * 0.512, 0.36 - i * 0.06, -0.24, CARBON, 'paint', 0, 0, s * 0.1);
+    // headlamps, swept back
+    b.box(0.16, 0.035, 0.12, s * 0.33, 0.3, 0.92, '#fff', 'head', 0.25, s * -0.35);
+    // round twin tail lamps
+    b.cyl(0.055, 0.03, s * 0.36, 0.38, -1.03, 'z', '#f00', 'tail', 12);
+    b.cyl(0.055, 0.03, s * 0.22, 0.38, -1.03, 'z', '#f00', 'tail', 12);
+    b.box(0.1, 0.06, 0.02, s * 0.48, 0.44, 0.34, C); // mirror
+    b.tube(s * 0.4, 0.42, 0.34, s * 0.48, 0.44, 0.34, 0.012, DARK);
+    b.cyl(0.035, 0.08, s * 0.1, 0.24, -1.04, 'z', CHROME, 'paint', 8);
+  });
+  // engine deck louvres between the buttresses
+  for (let i = 0; i < 5; i++) b.box(0.5, 0.02, 0.05, 0, 0.5 - i * 0.012, -0.48 - i * 0.09, CARBON, 'paint', 0.15);
+  // nose: accent stripe down the middle, dark mouth and splitter
+  b.box(0.14, 0.012, 0.8, 0, 0.37, 0.62, A, 'paint', 0.24);
+  b.box(0.5, 0.07, 0.03, 0, 0.21, 1.055, CARBON);
+  b.box(0.86, 0.03, 0.1, 0, 0.15, 1.0, CARBON);
+  b.box(0.8, 0.08, 0.06, 0, 0.2, -1.02, CARBON); // diffuser
+  b.box(0.7, 0.02, 0.08, 0, 0.47, -1.0, A, 'paint', -0.3); // lip spoiler
+  return {
+    wheels: { front: { r: 0.23, w: 0.2, x: 0.46, z: 0.64 }, rear: { r: 0.25, w: 0.25, x: 0.46, z: -0.62 }, rim: '#2a2d33', hub: '#ffd400' },
+    antenna: [-0.28, 0.48, -0.8],
+  };
+}
+
+function buildBlade(b, C, A) {
+  // angular wedge with scissor-door cut lines, Y lamps and a big fixed wing. Faceted on purpose.
+  const tp = (z) => (z > 0.4 ? Math.max(0.6, 1 - (z - 0.4) * 0.6) : z < -0.8 ? 1 + (z + 0.8) * 0.4 : 1);
+  b.profile([[-1.02, 0.15], [0.9, 0.15], [1.08, 0.2], [0.42, 0.42], [-0.15, 0.48], [-0.95, 0.47], [-1.05, 0.38]],
+    1.04, C, 'paint', { taper: tp, bevel: 0.015 });
+  b.profile([[0.44, 0.41], [0.02, 0.64], [-0.32, 0.64], [-0.82, 0.48]], 0.78, DARK, 'glass', { bevel: 0.012, taper: (z) => (z > 0 ? 1 - z * 0.25 : 1 + z * 0.18) });
+  b.profile([[0.04, 0.62], [0.0, 0.66], [-0.32, 0.66], [-0.38, 0.62]], 0.76, C, 'paint', { bevel: 0.01 });
+  b.mirror((s) => {
+    // hexagon side intake + door cut line
+    b.cyl(0.16, 0.04, s * 0.52, 0.3, -0.28, 'x', CARBON, 'paint', 6);
+    b.box(0.012, 0.012, 0.5, s * 0.522, 0.43, 0.12, CARBON, 'paint', 0.1);
+    // Y head and tail lamps
+    b.box(0.2, 0.025, 0.03, s * 0.3, 0.27, 0.95, '#fff', 'head', 0, s * -0.4, s * -0.3);
+    b.box(0.12, 0.025, 0.03, s * 0.36, 0.23, 0.92, '#fff', 'head', 0, s * -0.4, s * 0.5);
+    b.box(0.24, 0.03, 0.03, s * 0.3, 0.38, -1.05, '#f00', 'tail', 0, 0, s * 0.35);
+    b.box(0.14, 0.03, 0.03, s * 0.36, 0.33, -1.05, '#f00', 'tail', 0, 0, s * -0.6);
+    // triangular front intakes
+    b.box(0.22, 0.08, 0.03, s * 0.28, 0.19, 1.0, CARBON, 'paint', 0, s * -0.4, s * 0.2);
+    // wing uprights
+    b.box(0.03, 0.2, 0.08, s * 0.3, 0.57, -0.86, CARBON);
+    b.box(0.03, 0.14, 0.26, s * 0.45, 0.66, -0.88, A);
+  });
+  b.box(0.94, 0.03, 0.22, 0, 0.68, -0.88, A, 'paint', -0.12); // wing
+  // hexagonal centre exhaust and diffuser
+  b.box(0.8, 0.1, 0.06, 0, 0.2, -1.03, CARBON);
+  b.cyl(0.07, 0.1, 0, 0.27, -1.06, 'z', CHROME, 'paint', 6);
+  b.box(0.06, 0.012, 0.6, 0, 0.465, -0.5, A); // engine-deck stripe
+  b.box(0.9, 0.025, 0.1, 0, 0.15, 1.0, CARBON);
+  return {
+    wheels: { front: { r: 0.23, w: 0.21, x: 0.47, z: 0.64 }, rear: { r: 0.25, w: 0.27, x: 0.47, z: -0.64 }, rim: '#1b1d22', hub: A === '#151515' ? C : A },
+    antenna: [0.3, 0.48, -0.6],
+  };
+}
+
+function buildGT(b, C, A) {
+  // front-engine grand tourer: long bonnet, small cabin far back, a fastback with a ducktail, chrome grille
+  const tp = (z) => (z > 0.65 ? Math.max(0.7, 1 - (z - 0.65) * 0.6) : z < -0.75 ? 1 + (z + 0.75) * 0.3 : 1);
+  b.profile([[-1.0, 0.18], [0.95, 0.18], [1.06, 0.26], [1.04, 0.38], [0.6, 0.47], [-0.05, 0.53], [-0.98, 0.54], [-1.05, 0.44]],
+    1.02, C, 'paint', { taper: tp, bevel: 0.05 });
+  b.mirror((s) => {
+    b.sphere(0.28, s * 0.39, 0.4, 0.6, C, 'paint', 0.5, 0.36, 1.7, 12); // bonnet shoulders
+    b.sphere(0.3, s * 0.38, 0.42, -0.62, C, 'paint', 0.62, 0.42, 1.4, 12); // rear haunches
+  });
+  b.profile([[0.02, 0.52], [-0.24, 0.76], [-0.5, 0.77], [-0.92, 0.56]], 0.8, DARK, 'glass', { bevel: 0.03, taper: (z) => (z < -0.55 ? 1 + (z + 0.55) * 0.4 : 1) });
+  b.profile([[-0.22, 0.74], [-0.26, 0.79], [-0.5, 0.8], [-0.56, 0.75]], 0.78, C, 'paint', { bevel: 0.025 });
+  // ducktail lip
+  b.profile([[-0.9, 0.55], [-1.06, 0.6], [-1.07, 0.54], [-0.95, 0.52]], 0.84, C, 'paint', { bevel: 0.015 });
+  b.mirror((s) => {
+    // side strake + pinstripe
+    b.box(0.02, 0.05, 0.2, s * 0.515, 0.38, 0.32, CHROME);
+    b.box(0.012, 0.018, 1.6, s * 0.512, 0.44, -0.05, A);
+    // swept headlamps and slim tail lamps
+    b.box(0.17, 0.05, 0.1, s * 0.33, 0.37, 0.98, '#fff', 'head', 0.2, s * -0.4);
+    b.box(0.22, 0.04, 0.03, s * 0.3, 0.47, -1.04, '#f00', 'tail', 0, s * 0.25);
+    b.cyl(0.03, 0.1, s * 0.22, 0.24, -1.04, 'z', CHROME, 'paint', 8);
+    b.box(0.1, 0.06, 0.02, s * 0.49, 0.55, 0.06, C); // mirror
+    b.tube(s * 0.4, 0.53, 0.04, s * 0.49, 0.55, 0.06, 0.012, DARK);
+  });
+  // grille: dark mouth with chrome frame and accent slats
+  b.box(0.42, 0.13, 0.03, 0, 0.27, 1.06, CARBON);
+  b.box(0.46, 0.02, 0.035, 0, 0.345, 1.06, CHROME);
+  b.box(0.44, 0.02, 0.035, 0, 0.2, 1.06, CHROME);
+  for (const x of [-0.12, 0, 0.12]) b.box(0.015, 0.11, 0.04, x, 0.27, 1.06, A);
+  b.box(0.06, 0.02, 0.5, 0, 0.5, 0.62, CARBON, 'paint', 0.15); // bonnet vent
+  b.box(0.9, 0.06, 0.05, 0, 0.2, -1.03, CARBON);
+  return {
+    wheels: { front: { r: 0.23, w: 0.2, x: 0.46, z: 0.62 }, rear: { r: 0.24, w: 0.23, x: 0.46, z: -0.62 }, rim: CHROME, hub: A },
+    antenna: [0.3, 0.55, -0.78],
+  };
+}
+
+function buildDrift(b, C, A) {
+  // boxy 90s drift coupe: bolted-on over-fenders, pop-up lamps, big wing, a neon glow under the sills
+  b.profile([[-0.98, 0.2], [0.95, 0.2], [1.04, 0.28], [1.03, 0.4], [0.45, 0.47], [-0.9, 0.5], [-1.0, 0.44]],
+    0.94, C, 'paint', { bevel: 0.03, taper: (z) => (z > 0.8 ? 1 - (z - 0.8) * 0.3 : 1) });
+  b.profile([[0.42, 0.46], [0.08, 0.74], [-0.46, 0.74], [-0.78, 0.5]], 0.82, DARK, 'glass', { bevel: 0.02 });
+  b.profile([[0.1, 0.72], [0.06, 0.77], [-0.46, 0.77], [-0.52, 0.72]], 0.84, C, 'paint', { bevel: 0.02 });
+  b.mirror((s) => {
+    // over-fenders: boxy flares around each wheel
+    for (const z of [0.64, -0.62]) {
+      b.box(0.12, 0.2, 0.62, s * 0.51, 0.37, z, C, 'paint', 0, 0, 0);
+      b.arc(0.27, 0.03, s * 0.575, 0.25, z, CARBON, 'paint', Math.PI * 1.05);
+    }
+    b.box(0.07, 0.05, 0.6, s * 0.5, 0.21, 0.0, CARBON); // side skirt
+    b.box(0.02, 0.03, 0.62, s * 0.5, 0.18, 0.0, A, 'glow'); // underglow strip
+    // pop-up lamps, raised
+    b.box(0.2, 0.07, 0.12, s * 0.28, 0.48, 0.82, C, 'paint', -0.4);
+    b.box(0.17, 0.05, 0.02, s * 0.28, 0.5, 0.88, '#fff', 'head', -0.4);
+    b.box(0.26, 0.07, 0.03, s * 0.28, 0.42, -1.0, '#f00', 'tail');
+    // wing uprights
+    b.box(0.03, 0.2, 0.12, s * 0.34, 0.6, -0.84, CARBON);
+    b.box(0.03, 0.12, 0.3, s * 0.48, 0.73, -0.84, A);
+    // sticker bomb: a number disc on each door
+    b.cyl(0.12, 0.02, s * 0.475, 0.37, 0.0, 'x', '#ffffff', 'paint', 14);
+    b.box(0.012, 0.05, 0.12, s * 0.488, 0.37, 0.0, A);
+    b.box(0.1, 0.06, 0.02, s * 0.48, 0.52, 0.38, C); // mirror
+  });
+  b.box(1.04, 0.03, 0.22, 0, 0.76, -0.84, A, 'paint', -0.1); // wing
+  b.box(0.98, 0.06, 0.12, 0, 0.18, 1.02, CARBON); // front lip
+  b.box(0.44, 0.06, 0.02, 0, 0.32, 1.04, CARBON); // grille slot
+  b.box(0.34, 0.012, 0.03, 0, 0.775, 0.0, A); // roof vent
+  b.box(0.2, 0.04, 0.14, 0, 0.785, -0.02, CARBON);
+  b.box(0.9, 0.08, 0.06, 0, 0.24, -1.0, CARBON);
+  b.cyl(0.06, 0.16, -0.26, 0.24, -1.02, 'z', CHROME, 'paint', 10); // cannon exhaust
+  b.box(0.04, 0.012, 1.9, 0.0, 0.505, 0.0, A); // centre stripe over the bonnet and boot
+  return {
+    wheels: { front: { r: 0.22, w: 0.22, x: 0.53, z: 0.64 }, rear: { r: 0.23, w: 0.26, x: 0.53, z: -0.62 }, rim: '#e8e8ec', hub: A },
+    antenna: [-0.3, 0.5, -0.72],
+    glow: A,
+  };
+}
+
+function buildProto(b, C, A) {
+  // endurance prototype: low tub between tall wheel humps, bubble cockpit, a shark fin and a full-width wing
+  b.profile([[-1.02, 0.14], [0.98, 0.14], [1.1, 0.18], [1.06, 0.22], [0.5, 0.3], [-0.6, 0.36], [-1.02, 0.34]],
+    0.62, C, 'paint', { bevel: 0.03, taper: (z) => (z > 0.6 ? Math.max(0.6, 1 - (z - 0.6) * 0.7) : 1) });
+  b.mirror((s) => {
+    // wheel humps joined into long side pods
+    b.profile([[-1.0, 0.14], [0.95, 0.14], [1.06, 0.2], [0.88, 0.5], [0.44, 0.52], [0.22, 0.34], [-0.36, 0.34], [-0.52, 0.53], [-0.95, 0.53], [-1.04, 0.32]],
+      0.3, C, 'paint', { x: s * 0.4, bevel: 0.04 });
+    b.box(0.02, 0.05, 1.5, s * 0.555, 0.28, -0.05, A); // flank stripe
+    // stacked slim headlamps on the humps
+    b.box(0.14, 0.03, 0.06, s * 0.4, 0.37, 0.92, '#fff', 'head', 0.5);
+    b.box(0.14, 0.03, 0.06, s * 0.4, 0.33, 0.96, '#fff', 'head', 0.5);
+    b.box(0.03, 0.2, 0.42, s * 0.5, 0.64, -0.84, A); // wing end plates
+  });
+  // bubble cockpit
+  b.sphere(0.3, 0, 0.4, 0.0, DARK, 'glass', 0.85, 0.85, 1.7, 14);
+  b.sphere(0.31, 0, 0.38, -0.04, C, 'paint', 0.88, 0.75, 1.75, 14);
+  // shark fin to the wing
+  b.profile([[-0.3, 0.6], [-0.92, 0.74], [-0.92, 0.36], [-0.4, 0.36]], 0.03, A, 'paint', { bevel: 0.008 });
+  b.box(1.02, 0.03, 0.26, 0, 0.74, -0.86, CARBON, 'paint', -0.08);
+  b.box(1.0, 0.025, 0.03, 0, 0.765, -0.97, '#f00', 'tail'); // lamp strip on the wing
+  b.box(0.98, 0.03, 0.22, 0, 0.12, 1.02, CARBON); // splitter
+  b.box(0.9, 0.08, 0.06, 0, 0.18, -1.03, CARBON);
+  b.box(0.12, 0.012, 0.7, 0, 0.33, 0.6, A, 'paint', 0.13); // nose stripe
+  b.cyl(0.04, 0.1, 0.12, 0.3, -1.03, 'z', CHROME, 'paint', 8);
+  return {
+    wheels: { front: { r: 0.23, w: 0.22, x: 0.43, z: 0.66 }, rear: { r: 0.24, w: 0.26, x: 0.43, z: -0.66 }, rim: '#2a2d33', hub: A },
+    antenna: [0.0, 0.5, -0.5],
+  };
+}
+
+function buildRoadster(b, C, A) {
+  // classic open roadster: round curves, round lamps, chrome bumpers, cream seats and a picnic basket on the boot
+  b.profile([[-0.96, 0.2], [0.92, 0.2], [1.02, 0.28], [1.0, 0.38], [0.6, 0.45], [-0.6, 0.45], [-0.98, 0.4]],
+    0.9, C, 'paint', { bevel: 0.08, taper: (z) => (z > 0.6 ? Math.max(0.7, 1 - (z - 0.6) * 0.6) : z < -0.6 ? Math.max(0.75, 1 + (z + 0.6) * 0.5) : 1) });
+  b.mirror((s) => {
+    // round fenders
+    b.sphere(0.27, s * 0.4, 0.34, 0.6, C, 'paint', 0.62, 0.62, 1.25, 12);
+    b.sphere(0.27, s * 0.4, 0.34, -0.62, C, 'paint', 0.62, 0.62, 1.25, 12);
+    b.cyl(0.075, 0.05, s * 0.3, 0.45, 0.88, 'z', '#fff', 'head', 12); // round lamps on the fenders
+    b.torus(0.078, 0.016, s * 0.3, 0.45, 0.91, CHROME, 'paint', 0, 0, 12);
+    b.cyl(0.04, 0.03, s * 0.36, 0.43, -0.98, 'z', '#f00', 'tail', 10);
+    b.tube(s * 0.43, 0.24, 0.38, s * 0.43, 0.24, -0.38, 0.02, CHROME); // sill trim
+    // seats with headrest humps
+    b.box(0.3, 0.1, 0.26, s * 0.18, 0.44, -0.18, A);
+    b.box(0.3, 0.26, 0.08, s * 0.18, 0.56, -0.32, A, 'paint', -0.15);
+    b.sphere(0.13, s * 0.18, 0.47, -0.48, C, 'paint', 1, 0.75, 1.5, 10);
+    // windscreen frame
+    b.tube(s * 0.36, 0.45, 0.28, s * 0.34, 0.66, 0.2, 0.016, CHROME);
+  });
+  b.box(0.8, 0.02, 0.5, 0, 0.452, -0.18, DARK); // cockpit floor
+  b.box(0.66, 0.2, 0.012, 0, 0.56, 0.24, DARK, 'glass', -0.35);
+  b.tube(-0.34, 0.66, 0.2, 0.34, 0.66, 0.2, 0.016, CHROME);
+  b.torus(0.08, 0.015, 0.18, 0.53, 0.08, DARK, 'paint', -0.9, 0, 12); // steering wheel
+  // oval grille + chrome bumpers
+  b.cyl(0.13, 0.03, 0, 0.3, 1.02, 'z', CARBON, 'paint', 14, 0.13);
+  b.torus(0.13, 0.018, 0, 0.3, 1.035, CHROME, 'paint', 0, 0, 14);
+  b.cyl(0.035, 0.96, 0, 0.22, 1.04, 'x', CHROME, 'paint', 8);
+  b.cyl(0.035, 0.96, 0, 0.22, -1.0, 'x', CHROME, 'paint', 8);
+  // picnic basket on a chrome rack
+  b.box(0.46, 0.02, 0.26, 0, 0.47, -0.78, CHROME);
+  b.box(0.38, 0.16, 0.2, 0, 0.56, -0.78, '#c98a4b');
+  b.box(0.4, 0.03, 0.22, 0, 0.645, -0.78, '#a86b34');
+  b.box(0.392, 0.02, 0.212, 0, 0.55, -0.78, '#e63946'); // gingham cloth peeking out
+  b.tube(-0.12, 0.66, -0.78, 0.12, 0.66, -0.78, 0.012, '#7b4a22');
+  return {
+    wheels: { front: { r: 0.21, w: 0.17, x: 0.43, z: 0.6 }, rear: { r: 0.21, w: 0.18, x: 0.43, z: -0.62 }, rim: A, hub: CHROME },
+    antenna: [-0.36, 0.45, -0.85],
+  };
+}
+
+function buildArmor(b, C, A) {
+  // folded-steel wedge truck: one sharp apex, flat panels, full-width lamp bars, hazard-striped bumpers
+  b.profile([[-1.04, 0.3], [1.02, 0.3], [1.06, 0.36], [1.04, 0.52], [-0.08, 0.98], [-1.04, 0.66]],
+    1.04, C, 'paint', { bevel: 0.01, taper: (z) => (z > 0 ? 1 - z * 0.06 : 1) });
+  b.profile([[0.7, 0.62], [-0.06, 0.95], [-0.42, 0.84], [-0.4, 0.66]], 1.045, DARK, 'glass', { bevel: 0.005 });
+  // plastic arch cladding + lower body
+  b.box(1.08, 0.14, 2.06, 0, 0.27, 0.0, CARBON);
+  b.mirror((s) => {
+    for (const z of [0.66, -0.66]) {
+      b.box(0.08, 0.06, 0.66, s * 0.545, 0.6, z, CARBON);
+      b.box(0.08, 0.32, 0.08, s * 0.545, 0.42, z + 0.3, CARBON);
+      b.box(0.08, 0.32, 0.08, s * 0.545, 0.42, z - 0.3, CARBON);
+    }
+    b.box(0.012, 0.01, 1.2, s * 0.525, 0.75, -0.1, A); // crease line
+    b.box(0.1, 0.06, 0.03, s * 0.49, 0.36, -1.065, A); // tow hooks
+  });
+  b.box(0.98, 0.035, 0.03, 0, 0.52, 1.05, '#fff', 'head'); // light bar
+  b.box(0.98, 0.04, 0.03, 0, 0.64, -1.05, '#f00', 'tail');
+  // hazard-striped bumpers
+  for (let i = 0; i < 8; i++) {
+    b.box(0.125, 0.1, 0.06, -0.44 + i * 0.125, 0.25, 1.07, i % 2 ? DARK : A);
+    b.box(0.125, 0.1, 0.06, -0.44 + i * 0.125, 0.25, -1.07, i % 2 ? DARK : A);
+  }
+  // roof lamp pod + bed cover rails
+  b.box(0.5, 0.06, 0.1, 0, 0.99, -0.06, CARBON);
+  for (const x of [-0.15, 0, 0.15]) b.box(0.08, 0.04, 0.03, x, 0.99, -0.005, '#fff', 'head');
+  b.mirror((s) => b.tube(s * 0.46, 0.7, -0.5, s * 0.46, 0.68, -1.0, 0.018, CHROME));
+  return {
+    wheels: { front: { r: 0.27, w: 0.24, x: 0.5, z: 0.66 }, rear: { r: 0.27, w: 0.24, x: 0.5, z: -0.66 }, rim: '#2a2d33', hub: A, knobbly: true },
+    antenna: [0.42, 0.66, -0.95],
+  };
+}
+
 const BUILDERS = {
   kart: buildKart, buggy: buildBuggy, van: buildVan, rally: buildRally,
   monster: buildMonster, muscle: buildMuscle, formula: buildFormula, future: buildFuture,
+  hyper: buildHyper, wedge: buildWedge, blade: buildBlade, gt: buildGT,
+  drift: buildDrift, proto: buildProto, roadster: buildRoadster, armor: buildArmor,
 };
 
 // ---------------------------------------------------------------------------------------------------
@@ -606,6 +944,8 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
     body.add(mesh);
   };
   addMesh('paint', M.paint);
+  addMesh('metal', M.metal || M.paint);
+  addMesh('trim', M.trim || M.paint);
   addMesh('glass', M.glass);
   addMesh('head', M.head);
   addMesh('tail', M.tail);
@@ -613,10 +953,10 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
 
   // RC antenna with a little ball, pivoting at its base so it can whip around
   const ab = new Builder();
-  ab.cyl(0.012, 0.56, 0, 0.28, 0, 'y', DARK, 'paint', 5);
-  ab.cyl(0.03, 0.04, 0, 0.02, 0, 'y', GREY, 'paint', 6);
-  ab.sphere(0.05, 0, 0.58, 0, A === '#ffffff' || A === '#fff3d6' ? '#ff5a36' : A, 'paint', 1, 1, 1, 8);
-  const antenna = new THREE.Mesh(ab.build('paint'), M.paint);
+  ab.cyl(0.012, 0.56, 0, 0.28, 0, 'y', DARK, 'a', 5);
+  ab.cyl(0.03, 0.04, 0, 0.02, 0, 'y', GREY, 'a', 6);
+  ab.sphere(0.05, 0, 0.58, 0, A === '#ffffff' || A === '#fff3d6' ? '#ff5a36' : A, 'a', 1, 1, 1, 8);
+  const antenna = new THREE.Mesh(ab.build('a'), M.paint);
   antenna.castShadow = shadow;
   antenna.name = 'antenna';
   antenna.position.set(info.antenna[0], info.antenna[1], info.antenna[2]);

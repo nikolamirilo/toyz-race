@@ -445,7 +445,10 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 4 laps, 3 huma
   }, 1.5);
   ok(spunA && spunB, 'zap: both clients\' own cars really spin (effect message applied locally)');
   ok(ringB, 'zap: ring visual appears on clients');
-  ok(evCount('A', 'hit', (c, id) => id === 'pulse') >= 2 && evCount('B', 'hit', (c, id) => c === B.player && id === 'pulse') === 1, "zap: 'hit' events on clients");
+  // the events travel in the host's event stream, which can land a few frames after the effect itself
+  const zapEvents = () => evCount('A', 'hit', (c, id) => id === 'pulse') >= 2 && evCount('B', 'hit', (c, id) => c === B.player && id === 'pulse') >= 1;
+  until(zapEvents, 1);
+  ok(zapEvents() && evCount('B', 'hit', (c, id) => c === B.player && id === 'pulse') === 1, "zap: 'hit' events on clients");
   ok(!hA.car.spinTime || hA.car.puppet, 'host did not take over the puppet');
   wait(2.5);
 

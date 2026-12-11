@@ -21,17 +21,8 @@ export const STUNT_TARGETS = {
 const STUNT_DEFAULT = { gold: 12000, silver: 7500, bronze: 3500 };
 const stuntTargetsFor = (id) => STUNT_TARGETS[id] || STUNT_DEFAULT;
 
-// how each car is earned; the first three are open from the start
-export const UNLOCKS = {
-  pipsqueak: null,
-  hopscotch: null,
-  biscuitbus: null,
-  mudmuffin: { hint: 'Finish any race', test: (s) => s.finishes >= 1 },
-  gruffstomper: { hint: 'Finish on the podium 3 times', test: (s) => s.podiums >= 3 },
-  brassknuckle: { hint: 'Win a race', test: (s) => s.wins >= 1 },
-  needlenine: { hint: 'Earn a gold lap medal on any track', test: (s) => s.golds >= 1 },
-  ionwisp: { hint: 'Win a Championship or a Stunt Park gold medal', test: (s) => s.champWins >= 1 || s.stuntGolds >= 1 },
-};
+// how a car is earned: every car is open from the start, so no rules (an entry { hint, test(s) } would lock that car)
+export const UNLOCKS = {};
 
 // paint jobs by index in CARS[i].paints (0 = stock, always open)
 const PAINT_RULES = [
