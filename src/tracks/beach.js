@@ -28,17 +28,40 @@ export const beach = {
   chevronCurvature: 1 / 22,
   chevron: { bg: '#fbf6ea', fg: '#e5532f' },
   gantry: { beam: 0x2a8fbd, post: 0x8a6a48, bannerBg: '#e5532f', bannerFg: '#fff6d8', accent: '#ffd21f' },
-  boostAt: [{ t: 0.03 }, { t: 0.38 }, { t: 0.75 }],
+  boostAt: [{ t: 0.03 }, { t: 0.38 }], // (the strip at 0.75 now belongs to the table-top just after it)
   pickupAt: [0.08, 0.2, 0.34, 0.51, 0.6, 0.905],
   // pebble: static. shells and the beach ball are light: knock them about
   obstaclesAt: [
     { t: 0.145, lat: -2.5, r: 1.0, kind: 'shell' }, { t: 0.565, lat: 2.5, r: 1.0, kind: 'pebble' }, { t: 0.8, lat: -2.5, r: 1.0, kind: 'shell' },
     { t: 0.45, lat: 2, r: 1.0, kind: 'ball' },
   ],
-  rampAt: [{ t: 1 - 42 / 702, lat: -2, padGap: 14 }],
+  rampAt: [
+    { t: 1 - 42 / 702, lat: -2, padGap: 14 },
+    // surfboard table-top on the run down to the last kink
+    { t: 0.7462, lat: 2.5, type: 'table', len: 20, padGap: 10.5, colors: { top: [0x2a8fbd, 0xfbf6ea], side: 0xe5532f } },
+  ],
   ramp: { top: [0xff5e8a, 0xffd23a], side: 0x1f7f8c },
+  surfacesAt: [
+    { t0: 0.1, t1: 0.135, lat0: -6.5, lat1: -1.5, kind: 'sand', name: 'Blown sand' },
+    { t0: 0.44, t1: 0.47, lat0: 0, lat1: 6.5, kind: 'sand', name: 'Collapsed sandcastle' },
+    { t0: 0.655, t1: 0.685, lat0: -6.5, lat1: -1, kind: 'spill', name: 'Tide pool', tint: 0x8fd6e0 },
+  ],
+  hazardsAt: [
+    { kind: 'crab', name: 'Snappy crab', mode: 'spin', path: 'cross', t: 0.52, radius: 1.5, speed: 7.5, wait: 4.5, face: Math.PI / 2, bob: 0.16, bobRate: 12, glow: 0xff7a4a, draw: drawCrab },
+  ],
+  features: ['Table ramp', 'Snappy crab', 'Soft sand'],
   decorate,
 };
+
+function drawCrab(b) {
+  b.sphere('matte', 1.25, 0, 1.0, 0, 0xe5532f, 1.3, 0.6, 1, 12, 8);
+  for (const s of [-1, 1]) {
+    b.sphere('matte', 0.2, s * 0.45, 1.95, 0.8, 0x111111, 1, 1, 1, 6, 5);
+    b.cyl('matte', 0.07, 0.07, 0.7, s * 0.45, 1.3, 0.8, 0xe5532f, 5);
+    b.sphere('matte', 0.62, s * 2.0, 1.25, 1.0, 0xf0683f, 1.2, 0.8, 0.8, 8, 6);
+    for (let j = 0; j < 3; j++) b.add('matte', new THREE.CylinderGeometry(0.11, 0.07, 1.5, 5), 0xc9431f, s * (1.5 + j * 0.15), 0.6, -0.6 + j * 0.55, 0, 0, s * -0.9);
+  }
+}
 
 function shell(ctx, x, y, z, s, color) {
   const g = new THREE.ConeGeometry(s, s * 2.4, 9, 3);

@@ -258,6 +258,7 @@ export class ClientNet {
       while (step < 3 && clock >= r._countdownAt[step]) step++;
       if (step > r._cdStep) { r._cdStep = step; r._emit('countdown', 4 - step); }
       const go = clock >= r._goAt || (this.g >= 0 && clock >= this.g);
+      if (this.localSim) r._startWatch(pc); // rocket start: the local car's own business
       if (!go) {
         for (let i = 0; i < S.length; i++) {
           const st = S[i];
@@ -272,12 +273,14 @@ export class ClientNet {
       r.state = 'racing';
       for (let i = 0; i < cars.length; i++) cars[i].frozen = false;
       r._emit('go');
+      if (this.localSim) r._startGo(this.g >= 0 && this.g < r._goAt ? this.g : r._goAt);
     }
     const t = clock - (this.g >= 0 ? this.g : r._goAt - 0.008);
     if (t > r.time) r.time = t;
 
     // --- drivers: own car = local physics, everybody else = puppet of the host's snapshots
     const pst = r._pst, sim = this.localSim;
+    if (sim) r._slipstream(dt); // car-local: only our own car is simulated here
     if (pst.ai) pst.ai.update(dt, track, cars);
     else if (pc && sim) {
       const c = pst.car.controls;
@@ -285,6 +288,7 @@ export class ClientNet {
       c.steer = +pc.steer || 0;
       c.handbrake = !!pc.handbrake;
     }
+    if (sim && pst.burnout > 0) r._burnout(pst, dt);
     for (let i = 0; i < S.length; i++) {
       const st = S[i];
       if (st.pup) { st.pup.advance(st.car, wall, dt); st.teleported = st.pup.snapped; }
@@ -292,7 +296,10 @@ export class ClientNet {
     for (let i = 0; i < cars.length; i++) cars[i].update(dt, track);
     if (sim && (pst.towTarget || pst.slowTime > 0)) r._statusPhysics(pst, dt); // host-decided tow pull / speed cap on our own car
     const impact = cars.length > 1 ? r._collideNet() : 0;
-    if (sim) r._teleportCheck(pst, dt);
+    if (sim) {
+      r._local(pst, dt);           // hoops, rescue, style events of our own car (before the teleport check sees a rescue)
+      r._teleportCheck(pst, dt);
+    }
 
     // --- laps / progress come from the host; only wrong-way is judged here
     for (let i = 0; i < S.length; i++) {
@@ -491,7 +498,8 @@ export class ClientNet {
         if (!item) return;
         st.item = item;
         if (st === r._pst) this.itemHold = 0;
-        r._emit('pickup', car, item);
+        st.itemLevel = 1;
+        r._emit('pickup', car, item, 1);
         break;
       }
       case 'u': {
@@ -504,7 +512,7 @@ export class ClientNet {
         else if (item.id === 'shield') r.weapons._shield(st);
         else if (item.id === 'shockcloud') r.weapons._stormFx(st);
         else if (item.id === 'pogo') r.weapons._pogoArm(st); // landing ring is detected locally from the car's flight
-        r._emit('fire', car, item);
+        r._emit('fire', car, item, 1);
         break;
       }
       case 'h': {

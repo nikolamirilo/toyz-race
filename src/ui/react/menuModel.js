@@ -1,10 +1,11 @@
 // Menu state + actions, without any rendering (the React screens in Menu.jsx read it and call into it).
-// Flow: title -> main -> car select -> track select (skipped for championship) -> onStart(config)
+// Flow: title -> main -> car select (car + paint) -> track select (skipped for championship) -> onStart(config)
+// Modes: race, championship, timetrial, elimination, stunt. `progress` (optional) locks cars / paints and knows medals.
 // plus options and controls, and the multiplayer screens (CONTRACT-NET.md section 3):
 // main -> mp (name / host / join) -> car select -> "Connecting…" -> lobby (shown by the integrator).
 
 import { cleanName } from '../storage.js';
-import { isTouch } from '../util.js';
+import { isTouch, safe } from '../util.js';
 import { MULTIPLAYER } from '../../flags.js';
 import { Nav } from './store.js';
 
@@ -13,7 +14,14 @@ export const DIFFICULTIES = [
   { value: 1, label: 'Normal' },
   { value: 2, label: 'Hard' },
 ];
-export const MODE_LABEL = { race: 'Single Race', championship: 'Championship', timetrial: 'Time Trial' };
+export const MODE_LABEL = { race: 'Single Race', championship: 'Championship', timetrial: 'Time Trial', elimination: 'Elimination', stunt: 'Stunt Park' };
+/** What each mode asks for on the track screen. */
+export const MODE_ROWS = {
+  race: { laps: true, opponents: true, difficulty: true, go: 'Start race' },
+  timetrial: { laps: true, go: 'Start time trial' },
+  elimination: { difficulty: true, go: 'Start elimination' },
+  stunt: { go: 'Start stunt run' },
+};
 export const MAX_SEATS = 8;
 export const MAX_LINKS = 3;
 const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp' };
@@ -45,7 +53,7 @@ export const range = (a, b) => {
   return o;
 };
 
-export function createMenuModel({ tracks, cars, items, handlers, store, bump }) {
+export function createMenuModel({ tracks, cars, items, handlers, store, bump, progress = null, requestTilt = null }) {
   const { settings, sel, records } = store;
   const h = handlers || {};
   const sound = (n) => { if (h.onUiSound) h.onUiSound(n); };
@@ -57,6 +65,17 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
   if (!(sel.laps >= 2 && sel.laps <= 8)) sel.laps = null;
   if (!(sel.opponents >= 1 && sel.opponents <= 7)) sel.opponents = 7;
   if (![0, 1, 2].includes(sel.difficulty)) sel.difficulty = 1;
+  if (!sel.paints || typeof sel.paints !== 'object') sel.paints = {};
+
+  // ---- progression (all optional: without `progress` nothing is locked and there are no medals)
+  const pg = progress || null;
+  const carLocked = (id) => !!(pg && pg.isCarUnlocked && safe(() => !pg.isCarUnlocked(id), false));
+  // never come back to a car that is locked (e.g. "Unlock everything" was switched off again)
+  if (carLocked(sel.carId)) {
+    const free = cars.find((c) => !carLocked(c.id));
+    if (free) sel.carId = free.id;
+  }
+  let openCar = sel.carId; // last highlighted car that can actually be driven
 
   const m = {
     tracks, cars, items, settings, sel, records, store, sound, handlers: h,
@@ -68,6 +87,10 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
     returnTo: 'main', // where options / controls go back to
     index: {}, // remembered focus per screen
     refs: { codeInput: null },
+    progress: pg,
+    requestTilt,
+    paintCur: -1, // highlighted swatch on the car screen (-1: follow the selected paint)
+    nudge: 0, // bumps when a locked car / paint was asked for (replays the "locked" shake)
     mp: {
       purpose: null, // why the car screen is open: null (normal flow) | 'host' | 'join' | 'lobby' (change car)
       code: '', // join form
@@ -93,6 +116,67 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
   m.curTrack = () => m.trackList()[m.trackIndex()];
   m.curLaps = () => sel.laps || Math.min(8, Math.max(2, (m.curTrack() && m.curTrack().defaultLaps) || 3));
 
+  // ---- cars: locks, paints
+  m.carLocked = carLocked;
+  m.carHint = (id) => (pg && pg.carHint && safe(() => pg.carHint(id), '')) || 'Keep racing to unlock';
+  /** [{ id, name, color, accent, unlocked, hint }] — from progress, else the car's own list (all open), else []. */
+  m.paintsOf = (car) => {
+    if (!car) return [];
+    let list = pg && pg.paints ? safe(() => pg.paints(car.id), null) : null;
+    if (!Array.isArray(list)) list = Array.isArray(car.paints) ? car.paints.map((x) => Object.assign({ unlocked: true }, x)) : [];
+    return list.filter((x) => x && x.id != null);
+  };
+  /** The paint the car will wear: the stored choice if it is still valid and open, else the first open one. */
+  m.paintId = (carId = sel.carId) => {
+    const car = cars.find((c) => c.id === carId);
+    const list = m.paintsOf(car);
+    if (!list.length) return null;
+    const want = pg && pg.getPaint ? safe(() => pg.getPaint(carId), null) : sel.paints[carId];
+    const ok = list.find((x) => x.id === want && x.unlocked !== false) || list.find((x) => x.unlocked !== false);
+    return ok ? ok.id : null;
+  };
+  /** Highlight swatch i of the current car; an open one is put on straight away. */
+  m.setPaint = (i) => {
+    const car = cars[m.carIndex()];
+    const list = m.paintsOf(car);
+    const n = list.length;
+    if (!n) return;
+    i = ((i % n) + n) % n;
+    m.paintCur = i;
+    const x = list[i];
+    if (x.unlocked === false) {
+      sound('ui-back');
+      m.nudge++;
+    } else if (x.id !== m.paintId(car.id)) {
+      if (pg && pg.setPaint) safe(() => pg.setPaint(car.id, x.id));
+      else {
+        sel.paints[car.id] = x.id;
+        store.saveSel();
+      }
+      sound('ui-move');
+      m.emitPreview();
+    }
+    bump();
+  };
+  m.paintIndex = () => {
+    const list = m.paintsOf(cars[m.carIndex()]);
+    if (m.paintCur >= 0 && m.paintCur < list.length) return m.paintCur;
+    return Math.max(0, list.findIndex((x) => x.id === m.paintId()));
+  };
+
+  // ---- tracks: medals
+  /** { medal, targets, best } for the lap medal, or the stunt medal with stunt = true. Nulls without progress. */
+  m.trackMedal = (id, stunt) => {
+    const o = { medal: null, targets: null, best: null };
+    if (!pg) return o;
+    o.medal = safe(() => (stunt ? pg.stuntMedal(id) : pg.medal(id)), null) || null;
+    const t = safe(() => (stunt ? pg.stuntTargets(id) : pg.targets(id)), null);
+    o.targets = t && (t.gold != null || t.silver != null || t.bronze != null) ? t : null;
+    if (stunt) o.best = safe(() => pg.stuntBest(id), null);
+    return o;
+  };
+  m.summary = () => (pg && pg.summary ? safe(() => pg.summary(), null) : null);
+
   m.normSettings = (raw, base) => {
     const b = base || {};
     const o = Object.assign({}, b, raw || {});
@@ -105,7 +189,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
 
   m.emitPreview = () => {
     const lobbyTrack = m.current === 'lobby' && mp.lobby.settings.trackId;
-    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || sel.trackId });
+    // paintId is null on the multiplayer screens (cars race in their stock colours there)
+    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || sel.trackId, paintId: mp.purpose || m.current === 'lobby' || m.current === 'mp' ? null : m.paintId() });
   };
   m.emitSettings = () => {
     store.saveSettings();
@@ -130,6 +215,9 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
     if (!SCREENS.includes(name)) name = 'title';
     blurInput();
     if (m.current) m.index[m.current] = m.nav.index;
+    // leaving the car screen with a locked car highlighted: fall back to the last open one
+    if (m.current === 'car' && name !== 'car' && carLocked(sel.carId) && cars.some((c) => c.id === openCar)) sel.carId = openCar;
+    if (name === 'car') { m.paintCur = -1; openCar = carLocked(sel.carId) ? openCar : sel.carId; }
     m.current = name;
     m.seq++;
     if (name === 'mp') {
@@ -174,7 +262,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
     i = ((i % n) + n) % n;
     if (cars[i].id === sel.carId) return;
     sel.carId = cars[i].id;
-    store.saveSel();
+    m.paintCur = -1;
+    if (!carLocked(sel.carId)) { openCar = sel.carId; store.saveSel(); } // a locked car can be looked at, not kept
     sound('ui-move');
     m.emitPreview();
     bump();
@@ -197,14 +286,22 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
       mode,
       trackId: t ? t.id : null,
       carId: sel.carId,
+      paintId: m.paintId(),
       laps: mode === 'championship' ? Math.min(8, Math.max(2, (t && t.defaultLaps) || 3)) : m.curLaps(),
-      opponents: mode === 'timetrial' ? 0 : mode === 'championship' ? 7 : sel.opponents,
+      opponents: mode === 'timetrial' || mode === 'stunt' ? 0 : mode === 'championship' || mode === 'elimination' ? 7 : sel.opponents,
       difficulty: sel.difficulty,
       playerName: settings.playerName,
     };
   };
 
   m.confirmCar = () => {
+    if (carLocked(sel.carId)) {
+      // locked: say why (the hint is on the card) instead of going on
+      sound('ui-back');
+      m.nudge++;
+      bump();
+      return;
+    }
     if (mp.purpose === 'lobby') {
       // "Change car" from the lobby
       store.saveSel();
@@ -226,7 +323,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
 
   m.startRace = () => {
     store.saveSel();
-    if (h.onStart) h.onStart(m.buildConfig(sel.mode === 'timetrial' ? 'timetrial' : 'race'));
+    if (carLocked(sel.carId)) return;
+    if (h.onStart) h.onStart(m.buildConfig(MODE_ROWS[sel.mode] ? sel.mode : 'race'));
   };
 
   // ---- multiplayer: name / host / join
@@ -512,7 +610,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump }) 
     m.visible = false;
     bump();
   };
-  m.getSelection = () => ({ mode: sel.mode, carId: sel.carId, trackId: sel.trackId, laps: m.curLaps(), opponents: sel.opponents, difficulty: sel.difficulty });
+  m.getSelection = () => ({ mode: sel.mode, carId: sel.carId, paintId: m.paintId(), trackId: sel.trackId, laps: m.curLaps(), opponents: sel.opponents, difficulty: sel.difficulty });
   m.isTouch = isTouch;
 
   return m;

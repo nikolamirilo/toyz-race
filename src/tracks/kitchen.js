@@ -36,10 +36,32 @@ export const kitchen = {
     { t: 0.3, lat: -3.5, r: 1.2, kind: 'salt' }, { t: 0.62, lat: 3.5, r: 1.2, kind: 'sugar' }, { t: 0.86, lat: -3, r: 1.2, kind: 'salt' },
     { t: 0.18, lat: 2, r: 0.9, kind: 'orange' }, { t: 0.185, lat: -3, r: 0.9, kind: 'orange' }, { t: 0.665, lat: -3, r: 0.9, kind: 'orange' },
   ],
-  rampAt: [{ t: 1 - 45 / 676, lat: 2.5 }, { t: 0.055, lat: -2.5 }],
+  rampAt: [
+    { t: 1 - 45 / 676, lat: 2.5 }, { t: 0.055, lat: -2.5 },
+    // chopping-board table-top on the west straight (the speed strip at 0.72 is in its lane)
+    { t: 0.7573, lat: 2, type: 'table', pad: false },
+  ],
   ramp: { top: [0xff8a1e, 0xffffff], side: 0x2b7de9 },
+  surfacesAt: [
+    { t0: 0.145, t1: 0.172, lat0: -7.5, lat1: -2, kind: 'spill', name: 'Orange juice', tint: 0xffb648 },
+    { t0: 0.215, t1: 0.245, lat0: -7.5, lat1: -1.5, kind: 'carpet', name: 'Tea towel', tint: 0xd9463a },
+    { t0: 0.335, t1: 0.365, lat0: 0, lat1: 7.5, kind: 'spill', name: 'Spilled milk' },
+  ],
+  hazardsAt: [
+    { kind: 'vacuum', name: 'Robot vacuum', mode: 'bump', path: 'sweep', t: 0.575, radius: 1.6, speed: 4.5, wait: 2.5, glow: 0x35e0ff, draw: drawVacuum },
+  ],
+  features: ['Table ramp', 'Robot vacuum', 'Spilled milk'],
   decorate,
 };
+
+function drawVacuum(b) {
+  b.cyl('gloss', 1.6, 1.6, 0.55, 0, 0.08, 0, 0x2a2f3a, 22);
+  b.cyl('gloss', 1.25, 1.35, 0.14, 0, 0.63, 0, 0x8d99a6, 20);
+  b.cyl('gloss', 0.5, 0.5, 0.12, 0, 0.77, 0, 0x1b1b22, 14);
+  b.sphere('glow', 0.2, 0, 0.86, 0.85, 0x35e0ff, 1, 0.5, 1, 8, 5);
+  b.box('matte', 2.1, 0.3, 0.3, 0, 0.2, 1.42, 0x1b1b22);                      // front bumper
+  for (const s of [-1, 1]) b.cyl('matte', 0.45, 0.45, 0.06, s * 1.25, 0.02, 1.0, 0xffc928, 8); // side brushes
+}
 
 function wallPlane(w, h, uRep, vRep) {
   const g = new THREE.PlaneGeometry(w, h);

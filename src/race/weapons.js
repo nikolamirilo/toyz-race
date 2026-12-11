@@ -1,8 +1,15 @@
 // Item behaviour + visuals: rockets, marbles, goo puddles, zap rings, bubble shields, turbo,
-// tow beams, shrink storms, pogo hops.
+// tow beams, shrink storms, pogo hops, the big paw (bigpaw.js), toy blocks (kickables.js), jumbo, paper glider,
+// remote jammer. `use(st, id, level)`: level 2 is the upgraded item.
+//
+// Per-car status added here (created in _initState, a missing field counts as 0 / false):
+//   st.jamTime, st.squashTime, st.jumboTime (s left), st.glideWings (bool: wings out)
+// Car inputs written here: steerFlip (jammer), glideTime (glider), massMul + sizeMul (jumbo; the bulldozer power
+// asks for mass through st.powMass), mesh.scale (shrink x jumbo x squash, composed in _updateStatus only).
 import * as THREE from 'three';
 import { ITEM_TUNING as T } from './items.js';
 import { canvasTexture } from './particles.js';
+import { BigPaw } from './bigpaw.js';
 
 const TAU = Math.PI * 2;
 const _v = new THREE.Vector3();
@@ -13,6 +20,9 @@ function wrapAngle(a) {
   while (a < -Math.PI) a += TAU;
   return a;
 }
+
+/** out of the race: finished, knocked out (elimination mode) or a ghost */
+const gone = (o) => o.finished || o.eliminated === true || o.car.noCollide === true;
 
 export class Weapons {
   constructor(race) {
@@ -160,21 +170,96 @@ export class Weapons {
     // --- storm cloud (three puffs sharing one sphere)
     this.cloudGeo = keep(new THREE.SphereGeometry(0.5, 10, 7));
     this.cloudMat = keep(new THREE.MeshStandardMaterial({ color: 0x5b6075, emissive: 0x23263a, roughness: 0.95 }));
+
+    // --- pooled shock rings (zap ring, landing thumps, paw / power shockwaves): one material each for the fade
+    this._ringFree = [];
+    this._ringAll = [];
+
+    // --- paper glider: one creased paper wing (root along Z at x = 0, tip toward +X)
+    const wing = new THREE.BufferGeometry();
+    wing.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0, 1.05, 1.0, 0.16, -0.7, 0, 0, -0.85,
+      0, 0, 1.05, 2.1, 0, -0.55, 1.0, 0.16, -0.7,
+    ], 3));
+    wing.computeVertexNormals();
+    this.wingGeo = keep(wing);
+    this.wingMat = keep(new THREE.MeshStandardMaterial({
+      color: 0xfbfaf2, emissive: 0x6a6a66, emissiveIntensity: 0.6, roughness: 0.9, side: THREE.DoubleSide, flatShading: true,
+    }));
+
+    // --- jammer: flickering "static" rings over the victim's antenna
+    this.jamMat = keep(new THREE.MeshBasicMaterial({
+      color: 0xff4dff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    }));
+
+    this.paw = new BigPaw(this);
+    for (let i = 0; i < race.states.length; i++) this._initState(race.states[i]);
+  }
+
+  /** the per-car fields of the newer items (the race's _addCar does not know them) */
+  _initState(st) {
+    st.jamTime = 0; st.jamAcc = 0; st.jamMesh = null;
+    st.squashTime = 0; st.squashVis = 0; st.squashVel = 0;
+    st.jumboTime = 0; st.growVis = 1; st.jumboAcc = 0;
+    st.glideWings = false; st.glide = 0; st.glideT = 0; st.glideLeft = 0; st.wingVis = 0; st.wingMesh = null; st.wingAcc = 0;
+    st.sclX = 1; st.sclY = 1; st.massOut = 1; st.sizeOut = 1;
+    if (st.powMass === undefined) st.powMass = 1;
+    st.towLevel = 1; st.towAcc = 0; st.pogoHops = 0;
+  }
+
+  // ------------------------------------------------------------------ pooled rings
+  _ringGet(color, opacity) {
+    let r = this._ringFree.pop();
+    if (!r) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(this.ringGeo, mat);
+      mesh.renderOrder = 9;
+      r = { mesh, mat };
+      this._ringAll.push(r);
+    }
+    r.mat.color.setHex(color);
+    r.mat.opacity = opacity;
+    this.race.root.add(r.mesh);
+    return r;
+  }
+
+  _ringPut(r) {
+    this.race.root.remove(r.mesh);
+    this._ringFree.push(r);
+  }
+
+  /** visual only: a flat ring that grows to `radius` over `dur` s (landing thumps, paw and power shockwaves) */
+  shockRing(x, y, z, radius, color = 0xffd76a, dur = T.pogo.ring) {
+    const r = this._ringGet(color, 0.9);
+    r.mesh.position.set(x, y, z);
+    r.mesh.scale.setScalar(0.1);
+    this.rings.push({ mesh: r.mesh, mat: r.mat, ring: r, age: 0, radius, dur: dur > 0.05 ? dur : 0.05 });
   }
 
   // ------------------------------------------------------------------ use
-  use(st, id) {
+  /** use item `id` for car state `st`. `level` 2 = upgraded (a second crate was collected while holding it). */
+  use(st, id, level = 1) {
+    const L = level >= 2 ? 2 : 1;
     switch (id) {
-      case 'rocket': this._fireRocket(st); break;
-      case 'turbo': this._turbo(st); break;
-      case 'glue': this._dropGoo(st); break;
-      case 'pulse': this._pulse(st); break;
-      case 'marble': this._rollMarble(st); break;
-      case 'shield': this._shield(st); break;
-      case 'zaptow': this._tow(st); break;
-      case 'shockcloud': this._storm(st); break;
-      case 'pogo': this._pogo(st); break;
+      case 'rocket': this._fireRocket(st, L); break;
+      case 'turbo': this._turbo(st, L > 1 ? T.turbo.boost2 : T.turbo.boost); break;
+      case 'glue': this._dropGoo(st, L); break;
+      case 'pulse': this._pulse(st, L); break;
+      case 'marble': this._rollMarble(st, L); break;
+      case 'shield': this._shield(st, L > 1 ? T.shield.time2 : T.shield.time); break;
+      case 'zaptow': this._tow(st, L); break;
+      case 'shockcloud': this._storm(st, L); break;
+      case 'pogo': this._pogo(st, L); break;
+      case 'bigpaw': this._paw(st, L); break;
+      case 'blocks': this._dropBlocks(st, L); break;
+      case 'jumbo': this._jumbo(st, L); break;
+      case 'glider': this._glider(st, L); break;
+      case 'jammer': this._jam(st, L); break;
+      default: return false;
     }
+    return true;
   }
 
   _turbo(st, time = T.turbo.boost) {
@@ -200,14 +285,38 @@ export class Weapons {
     this.race.fx.burst(p.x, p.y + 0.6, p.z, 16, 5, 0.45, 0.5, 0.1, 0.5, 0.9, 1.0, 0.9, 0, 2, 0.5, this.race.random);
   }
 
-  _fireRocket(st) {
-    const race = this.race, car = st.car;
-    const h = car.heading, dx = Math.sin(h), dz = Math.cos(h);
-    const r = this._spawnRocket(++race._nextId, car.pos.x + dx * 1.9, car.pos.y + 0.75, car.pos.z + dz * 1.9, h,
-      Math.max(52, Math.max(0, car.speed || 0) + 30));
-    r.owner = st;
-    r.target = race._targetAhead(st, 0.35);
-    r.t = car.trackT;
+  _fireRocket(st, level = 1) {
+    const race = this.race, car = st.car, R = T.rocket;
+    const h = car.heading, n = level >= 2 ? 3 : 1;
+    const speed = Math.max(52, Math.max(0, car.speed || 0) + 30);
+    // level 2: a fan of three, each after a different car when there is one (else it follows the road)
+    const t1 = race._targetAhead(st, 0.35);
+    const t2 = n > 1 && t1 ? this._aheadExcept(st, 0.35, t1, null) : null;
+    const t3 = n > 1 && t2 ? this._aheadExcept(st, 0.35, t1, t2) : null;
+    for (let k = 0; k < n; k++) {
+      const off = k === 0 ? 0 : k === 1 ? 1 : -1; // centre, left, right
+      const a = h + off * R.fan, dx = Math.sin(a), dz = Math.cos(a);
+      const r = this._spawnRocket(++race._nextId, car.pos.x + dx * 1.9 + Math.cos(h) * off * 0.7, car.pos.y + 0.75,
+        car.pos.z + dz * 1.9 - Math.sin(h) * off * 0.7, a, speed);
+      r.owner = st;
+      r.target = k === 0 ? t1 : k === 1 ? t2 : t3;
+      r.multi = n > 1;
+      r.t = car.trackT;
+    }
+  }
+
+  /** nearest car ahead within `maxFrac` of a lap that is neither `a` nor `b` */
+  _aheadExcept(st, maxFrac, a, b) {
+    const S = this.race.states;
+    let best = null, bd = maxFrac;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || o === a || o === b) continue;
+      let d = (o.progress - st.progress) % 1;
+      if (d < 0) d += 1;
+      if (d < bd) { bd = d; best = o; }
+    }
+    return best;
   }
 
   _spawnRocket(id, x, y, z, ang, speed) {
@@ -228,7 +337,7 @@ export class Weapons {
       ang, speed,
       life: T.rocket.life,
       t: undefined,
-      age: 0,
+      age: 0, acc: 0,
       net: null, // replica: last host sample [id, x, y, z, ang, speed]
       nt: 0,     //          and its host time stamp
     };
@@ -239,13 +348,18 @@ export class Weapons {
     return r;
   }
 
-  _rollMarble(st) {
-    const race = this.race, car = st.car;
-    const h = car.heading, dx = Math.sin(h), dz = Math.cos(h);
-    const m = this._spawnMarble(++race._nextId, car.pos.x + dx * 2.2, car.pos.y + T.marble.radius, car.pos.z + dz * 2.2,
-      dx, dz, Math.max(T.marble.speed, Math.max(0, car.speed || 0) + 16));
-    m.owner = st;
-    m.t = car.trackT;
+  _rollMarble(st, level = 1) {
+    const race = this.race, car = st.car, M = T.marble;
+    const h = car.heading, n = level >= 2 ? 2 : 1;
+    const speed = Math.max(M.speed, Math.max(0, car.speed || 0) + 16);
+    for (let k = 0; k < n; k++) {
+      const off = n === 1 ? 0 : k ? 1 : -1; // level 2: a pair, side by side, rolling slightly apart
+      const a = h + off * M.fan, dx = Math.sin(a), dz = Math.cos(a);
+      const m = this._spawnMarble(++race._nextId, car.pos.x + Math.sin(h) * 2.2 + Math.cos(h) * off * M.spread, car.pos.y + M.radius,
+        car.pos.z + Math.cos(h) * 2.2 - Math.sin(h) * off * M.spread, dx, dz, speed);
+      m.owner = st;
+      m.t = car.trackT;
+    }
   }
 
   _spawnMarble(id, x, y, z, dx, dz, speed) {
@@ -257,7 +371,7 @@ export class Weapons {
       dx, dz, speed,
       life: T.marble.life,
       t: undefined,
-      age: 0,
+      age: 0, acc: 0,
       net: null, nt: 0,
     };
     mesh.position.copy(m.pos);
@@ -266,14 +380,31 @@ export class Weapons {
     return m;
   }
 
-  _dropGoo(st) {
-    const race = this.race, car = st.car;
+  _dropGoo(st, level = 1) {
+    const race = this.race, car = st.car, G = T.glue, track = race.track;
     const h = car.heading;
     const x = car.pos.x - Math.sin(h) * 2.6, z = car.pos.z - Math.cos(h) * 2.6;
     _v.set(x, car.pos.y, z);
-    const pr = race.track.project(_v, car.trackT);
+    const pr = track.project(_v, car.trackT);
     const y = pr && Number.isFinite(pr.y) ? pr.y : car.pos.y;
+    const pt = pr && Number.isFinite(pr.t) ? pr.t : car.trackT;
+    const lat = pr && Number.isFinite(pr.lateral) ? pr.lateral : 0, hw = pr && pr.halfWidth > 0 ? pr.halfWidth : 8;
     this._spawnPuddle(++race._nextId, x, y, z).owner = st;
+    if (level < 2) return;
+    // level 2: two more, either side across the road (kept off the barriers)
+    let rx = Math.cos(h), rz = -Math.sin(h);
+    const sp = track.sample(pt);
+    if (sp && sp.right) { rx = sp.right.x; rz = sp.right.z; }
+    const lim = hw - G.radius * 0.7;
+    for (let side = -1; side <= 1; side += 2) {
+      let off = side * G.spread;
+      if (lat + off > lim) off = lim - lat;
+      else if (lat + off < -lim) off = -lim - lat;
+      if (off * side < G.radius * 0.8) continue; // no room on that side
+      const px = x + rx * off, pz = z + rz * off;
+      const q = track.project(_v.set(px, y, pz), pt);
+      this._spawnPuddle(++race._nextId, px, q && Number.isFinite(q.y) ? q.y : y, pz).owner = st;
+    }
   }
 
   _spawnPuddle(id, x, y, z) {
@@ -290,35 +421,28 @@ export class Weapons {
     return p;
   }
 
-  _pulse(st) {
+  _pulse(st, level = 1) {
     const race = this.race;
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x9fd8ff,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+    const r = this._ringGet(0x9fd8ff, 0.95);
+    r.mesh.scale.setScalar(0.1);
+    this.pulses.push({
+      owner: st, mesh: r.mesh, mat: r.mat, ring: r, age: 0, hit: new Uint8Array(race.states.length),
+      radius: level >= 2 ? T.pulse.radius2 : T.pulse.radius,
     });
-    const mesh = new THREE.Mesh(this.ringGeo, mat);
-    mesh.renderOrder = 9;
-    mesh.scale.setScalar(0.1);
-    race.root.add(mesh);
-    this.pulses.push({ owner: st, mesh, mat, age: 0, hit: new Uint8Array(race.states.length) });
     const p = st.car.pos;
     race.fx.burst(p.x, p.y + 0.5, p.z, 40, 22, 0.4, 0.55, 0.1, 0.6, 0.85, 1.0, 1, 0, 3, 0.15, race.random);
   }
 
   // ------------------------------------------------------------ tow beam
   /** nearest car ahead on the road within the beam's range (lapped cars count), or null */
-  _towTarget(st) {
-    const race = this.race, S = race.states, Z = T.zaptow;
+  _towTarget(st, range = T.zaptow.range, skip = null) {
+    const race = this.race, S = race.states;
     const len = race.track.length || 500;
-    const p = st.car.pos, far = Z.range + 10;
-    let best = null, bd = Z.range / len;
+    const p = st.car.pos, far = range + 10;
+    let best = null, bd = range / len;
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
-      if (o === st || o.finished) continue;
+      if (o === st || o === skip || o.finished) continue;
       let d = (o.progress - st.progress) % 1;
       if (d < 0) d += 1;
       if (d >= bd) continue;
@@ -329,7 +453,7 @@ export class Weapons {
     return best;
   }
 
-  _tow(st) {
+  _tow(st, level = 1) {
     const race = this.race, Z = T.zaptow, p = st.car.pos;
     const tg = this._towTarget(st);
     if (!tg) {
@@ -338,8 +462,9 @@ export class Weapons {
       this._turbo(st, Z.fizzleBoost);
       return;
     }
-    if (race._slowHit(tg, 'zaptow', Z.time, Z.slow, false) === 2) return; // popped a shield instead
+    if (race._slowHit(tg, 'zaptow', Z.time, level >= 2 ? Z.slow2 : Z.slow, false) === 2) return; // popped a shield instead
     this._latch(st, tg, Z.time);
+    st.towLevel = level >= 2 ? 2 : 1; // level 2: a stronger reel (see _updateStatus) and a heavier drag
     race._emit('tow', st.car, tg.car, Z.time);
   }
 
@@ -347,6 +472,7 @@ export class Weapons {
   _latch(st, tg, time) {
     if (!tg || tg === st || !(time > 0)) return;
     st.towTarget = tg;
+    st.towLevel = 1;
     st.towTime = Math.min(T.zaptow.time, time);
     if (!st.towMesh) {
       st.towMesh = new THREE.Mesh(this.beamGeo, this.beamMat);
@@ -363,6 +489,7 @@ export class Weapons {
   _unlatch(st) {
     st.towTarget = null;
     st.towTime = 0;
+    st.towLevel = 1;
     if (st.towMesh) st.towMesh.visible = false;
   }
 
@@ -380,13 +507,14 @@ export class Weapons {
   }
 
   // -------------------------------------------------------------- storm
-  _storm(st) {
+  _storm(st, level = 1) {
     const race = this.race, S = race.states, Z = T.shockcloud;
+    const slow = level >= 2 ? Z.slow2 : Z.slow;
     this._stormFx(st);
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
       if (o === st || o.finished || o.position >= st.position) continue; // only the cars in front
-      race._slowHit(o, 'shockcloud', Z.time, Z.slow, true);
+      race._slowHit(o, 'shockcloud', Z.time, slow, true);
     }
   }
 
@@ -415,12 +543,13 @@ export class Weapons {
   }
 
   // --------------------------------------------------------------- pogo
-  _pogo(st) {
+  _pogo(st, level = 1) {
     const race = this.race, car = st.car, P = T.pogo;
     if (st.pup && race._net) race._net.effect(st, 'pogo', 0, P.launch, 0, 0, 0, 0, 0, 0, P.kick); // the owner hops
     else {
-      car.launch(P.launch);
+      car.launch(level >= 2 ? P.launch2 : P.launch);
       car.applyImpulse(_v.set(Math.sin(car.heading) * P.kick, 0, Math.cos(car.heading) * P.kick));
+      st.pogoHops = level >= 2 ? 1 : 0; // level 2: one more hop straight off the landing
     }
     this._pogoArm(st);
   }
@@ -436,20 +565,7 @@ export class Weapons {
 
   _pogoLand(st) {
     const race = this.race, S = race.states, P = T.pogo, p = st.car.pos;
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffd76a,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(this.ringGeo, mat);
-    mesh.renderOrder = 9;
-    mesh.position.set(p.x, p.y + 0.2, p.z);
-    mesh.scale.setScalar(0.1);
-    race.root.add(mesh);
-    this.rings.push({ mesh, mat, age: 0 });
+    this.shockRing(p.x, p.y + 0.2, p.z, P.radius, 0xffd76a, P.ring);
     race.smoke.burst(p.x, p.y + 0.2, p.z, 10, 5, 0.7, 0.6, 2.0, 0.8, 0.8, 0.8, 0.4, 0, 2, 0.15, race.random);
     race._emit('land', st.car, 'pogo');
     if (this.replica) return; // hits are decided by the host
@@ -465,26 +581,68 @@ export class Weapons {
     }
   }
 
-  /** per-car status: slow / shrink timers + scale + cloud, tow beam, pogo landing watch */
+  /**
+   * per-car status: slow / shrink / jumbo / squash timers + the car's visual scale (composed HERE and nowhere
+   * else), mass / size inputs, cloud, tow beam, pogo landing watch, jammer, glider
+   */
   _updateStatus(dt, time) {
     const race = this.race, S = race.states, fx = race.fx, rnd = race.random;
-    const Z = T.zaptow, small = T.shockcloud.scale;
+    const Z = T.zaptow, small = T.shockcloud.scale, J = T.jumbo;
+    const kS = 1 - Math.exp(-13.4 * dt); // (what 12 * dt was per 1/60 s frame, at any step size)
     for (let j = 0; j < S.length; j++) {
       const st = S[j], car = st.car, p = car.pos;
+      if (st.jumboTime === undefined) this._initState(st);
       if (st.slowTime > 0) st.slowTime -= dt;
       if (st.slowImmune > 0) st.slowImmune -= dt;
 
-      // --- shrink: mesh scale + cloud
+      // --- size: shrink (storm) x grow (jumbo) x squash (paw)
       let want = 1;
       if (st.shrinkTime > 0) {
         st.shrinkTime -= dt;
         if (st.shrinkTime > 0) want = small;
       }
       if (st.scaleVis !== want) {
-        st.scaleVis += (want - st.scaleVis) * Math.min(1, 12 * dt);
+        st.scaleVis += (want - st.scaleVis) * kS;
         if (Math.abs(want - st.scaleVis) < 0.004) st.scaleVis = want;
-        if (car.mesh) car.mesh.scale.setScalar(st.scaleVis);
       }
+      let grow = 1;
+      if (st.jumboTime > 0) {
+        st.jumboTime -= dt;
+        if (st.jumboTime > 0) { grow = J.scale; this._jumboStep(st, dt); }
+        else this._jumboEnd(st);
+      }
+      if (st.growVis !== grow) {
+        st.growVis += (grow - st.growVis) * (1 - Math.exp(-10 * dt));
+        if (Math.abs(grow - st.growVis) < 0.006) st.growVis = grow;
+      }
+      let q = st.squashVis;
+      if (st.squashTime > 0) {
+        st.squashTime -= dt;
+        if (st.squashTime > 0) { // pressed flat
+          q += (1 - q) * (1 - Math.exp(-40 * dt));
+          if (q > 0.997) q = 1;
+          st.squashVel = 0;
+        } else { st.squashTime = 0; st.squashVel = -3; this._unsquashFx(st); }
+      } else if (q !== 0 || st.squashVel !== 0) { // springs back with a wobble
+        st.squashVel += (-320 * q - 14 * st.squashVel) * dt;
+        q += st.squashVel * dt;
+        if (q < -0.35) q = -0.35;
+        if (Math.abs(q) < 0.004 && Math.abs(st.squashVel) < 0.08) { q = 0; st.squashVel = 0; }
+      }
+      st.squashVis = q;
+      const s0 = st.scaleVis * st.growVis;
+      const sx = s0 * (1 + 0.3 * q), sy = s0 * (1 - 0.72 * q);
+      if (sx !== st.sclX || sy !== st.sclY) {
+        st.sclX = sx; st.sclY = sy;
+        if (car.mesh) car.mesh.scale.set(sx, sy, sx);
+      }
+      // --- mass / collision size (jumbo here; the bulldozer power asks through st.powMass)
+      const pm = st.powMass > 1 ? st.powMass : 1;
+      const mass = st.jumboTime > 0 && J.mass > pm ? J.mass : pm;
+      if (mass !== st.massOut) { st.massOut = mass; car.massMul = mass; }
+      const size = st.jumboTime > 0 ? J.scale : 1;
+      if (size !== st.sizeOut) { st.sizeOut = size; car.sizeMul = size; }
+
       const cl = st.cloudMesh;
       if (cl) {
         if (st.shrinkTime > 0) {
@@ -508,10 +666,29 @@ export class Weapons {
         if (st.towTime > 0) d = this._beam(st, time);
         // the host decides when the beam snaps (too far / somebody finished); clients follow its state
         if (!(st.towTime > 0) || (!this.replica && (d > Z.snap || tg.finished || st.finished))) this._unlatch(st);
-        else if (rnd() < 0.5) {
-          const u = rnd(), q = tg.car.pos;
-          fx.emit(p.x + (q.x - p.x) * u, p.y + 0.55 + (q.y - p.y) * u, p.z + (q.z - p.z) * u, (rnd() - 0.5) * 3, rnd() * 2, (rnd() - 0.5) * 3,
-            0.2, 0.3, 0.05, u < 0.5 ? 1.0 : 0.5, u < 0.5 ? 0.45 : 0.75, u < 0.5 ? 0.85 : 1.0, 1, 0, 0);
+        else {
+          const q2 = tg.car.pos;
+          if (st.towLevel > 1 && !this.replica && !st.pup && !(car.spinTime > 0)) {
+            // level 2: a stronger reel. The race applies `pull` up to `top`; this adds the difference up to `top2`
+            const dx = q2.x - p.x, dz = q2.z - p.z, hd = Math.hypot(dx, dz);
+            if (hd > 3.5) {
+              const nx = dx / hd, nz = dz / hd, v = car.vel;
+              const along = v.x * nx + v.z * nz, cap = ((car.def && car.def.topSpeed) || 35) * Z.top2;
+              if (along < cap) {
+                const add = Math.min((Z.pull2 - Z.pull) * dt, cap - along);
+                v.x += nx * add; v.z += nz * add;
+                car.speed += add * (nx * Math.sin(car.heading) + nz * Math.cos(car.heading));
+              }
+            }
+          }
+          st.towAcc += dt * 30;
+          if (st.towAcc > 4) st.towAcc = 4;
+          while (st.towAcc >= 1) {
+            st.towAcc -= 1;
+            const u = rnd();
+            fx.emit(p.x + (q2.x - p.x) * u, p.y + 0.55 + (q2.y - p.y) * u, p.z + (q2.z - p.z) * u, (rnd() - 0.5) * 3, rnd() * 2, (rnd() - 0.5) * 3,
+              0.2, 0.3, 0.05, u < 0.5 ? 1.0 : 0.5, u < 0.5 ? 0.45 : 0.75, u < 0.5 ? 0.85 : 1.0, 1, 0, 0);
+          }
         }
       }
 
@@ -519,23 +696,35 @@ export class Weapons {
       if (st.pogo) {
         st.pogoT += dt;
         if (st.pogo === 1) { if (car.onGround === false) st.pogo = 2; }
-        else if (car.onGround !== false && st.pogoT > 0.15) { st.pogo = 0; this._pogoLand(st); }
-        if (st.pogoT > 3) st.pogo = 0;
+        else if (car.onGround !== false && st.pogoT > 0.15) {
+          st.pogo = 0;
+          this._pogoLand(st);
+          if (st.pogoHops > 0 && !this.replica && !st.pup && !(car.spinTime > 0)) {
+            // level 2: bounce straight into a second hop
+            const P2 = T.pogo;
+            st.pogoHops--;
+            car.launch(P2.launch2 * P2.rehop);
+            car.applyImpulse(_v.set(Math.sin(car.heading) * P2.kick * 0.5, 0, Math.cos(car.heading) * P2.kick * 0.5));
+            this._pogoArm(st);
+          } else st.pogoHops = 0;
+        }
+        if (st.pogoT > 3) { st.pogo = 0; st.pogoHops = 0; }
       }
+
+      if (st.jamTime > 0) this._jamStep(st, dt, time);
+      if (st.glide || st.wingVis > 0) this._glideStep(st, dt, time);
     }
 
-    // --- landing rings
-    const P = T.pogo;
+    // --- shock rings
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i];
       r.age += dt;
-      const k = Math.min(1, r.age / P.ring);
-      const rad = P.radius * (1 - (1 - k) * (1 - k));
+      const k = Math.min(1, r.age / r.dur);
+      const rad = r.radius * (1 - (1 - k) * (1 - k));
       r.mesh.scale.set(rad, 1, rad);
       r.mat.opacity = 0.9 * (1 - k * k);
       if (k >= 1) {
-        race.root.remove(r.mesh);
-        r.mat.dispose();
+        this._ringPut(r.ring);
         this.rings.splice(i, 1);
       }
     }
@@ -552,6 +741,7 @@ export class Weapons {
     this._updatePulses(dt);
     this._updateShields(dt, time);
     this._updateStatus(dt, time);
+    this.paw.update(dt, time);
   }
 
   // ------------------------------------------------------- replica (multiplayer client)
@@ -622,7 +812,7 @@ export class Weapons {
       r.mesh.position.copy(r.pos);
       r.mesh.rotation.y = r.ang;
       r.mesh.rotation.z += dt * 9;
-      this._rocketTrail(r, Math.sin(r.ang), Math.cos(r.ang));
+      this._rocketTrail(r, Math.sin(r.ang), Math.cos(r.ang), dt);
     }
     const R = T.marble.radius;
     for (let i = 0; i < this.marbles.length; i++) {
@@ -641,24 +831,34 @@ export class Weapons {
       m.mesh.position.copy(m.pos);
       _axis.set(m.dz, 0, -m.dx);
       if (_axis.lengthSq() > 1e-6) m.mesh.rotateOnWorldAxis(_axis.normalize(), (m.speed * dt) / R);
-      this._marbleTrail(m);
+      this._marbleTrail(m, dt);
     }
   }
 
-  _rocketTrail(r, dx, dz) {
+  // (trails are paced by time, not by update calls: the race is sub-stepped)
+  _rocketTrail(r, dx, dz, dt) {
     const race = this.race, fx = race.fx, rnd = race.random;
-    fx.emit(r.pos.x - dx * 0.7, r.pos.y, r.pos.z - dz * 0.7,
-      -dx * 6 + (rnd() - 0.5) * 2, (rnd() - 0.5) * 2, -dz * 6 + (rnd() - 0.5) * 2,
-      0.28, 0.6, 0.1, 1.0, 0.7 + rnd() * 0.3, 0.25, 1, 0, 0);
-    if (rnd() < 0.5)
-      race.smoke.emit(r.pos.x - dx, r.pos.y, r.pos.z - dz, 0, 0.8, 0, 0.6, 0.4, 1.4, 0.8, 0.8, 0.8, 0.3, 0, 1);
+    r.acc += dt * 60;
+    if (r.acc > 6) r.acc = 6;
+    while (r.acc >= 1) {
+      r.acc -= 1;
+      fx.emit(r.pos.x - dx * 0.7, r.pos.y, r.pos.z - dz * 0.7,
+        -dx * 6 + (rnd() - 0.5) * 2, (rnd() - 0.5) * 2, -dz * 6 + (rnd() - 0.5) * 2,
+        0.28, 0.6, 0.1, 1.0, 0.7 + rnd() * 0.3, 0.25, 1, 0, 0);
+      if (rnd() < 0.5)
+        race.smoke.emit(r.pos.x - dx, r.pos.y, r.pos.z - dz, 0, 0.8, 0, 0.6, 0.4, 1.4, 0.8, 0.8, 0.8, 0.3, 0, 1);
+    }
   }
 
-  _marbleTrail(m) {
+  _marbleTrail(m, dt) {
     const fx = this.race.fx, rnd = this.race.random, R = T.marble.radius;
-    if (rnd() < 0.5)
+    m.acc += dt * 30;
+    if (m.acc > 4) m.acc = 4;
+    while (m.acc >= 1) {
+      m.acc -= 1;
       fx.emit(m.pos.x, m.pos.y - R * 0.6, m.pos.z, (rnd() - 0.5) * 3, 1 + rnd() * 2, (rnd() - 0.5) * 3,
         0.35, 0.35, 0.05, 0.6, 0.85, 1.0, 0.9, 6, 0);
+    }
   }
 
   _explode(x, y, z, big) {
@@ -708,7 +908,7 @@ export class Weapons {
       r.mesh.rotation.y = r.ang;
       r.mesh.rotation.z += dt * 9;
 
-      this._rocketTrail(r, dx, dz);
+      this._rocketTrail(r, dx, dz, dt);
 
       // walls / obstacles
       if (pr && Math.abs(pr.lateral) > pr.halfWidth + 0.4) dead = true;
@@ -725,6 +925,8 @@ export class Weapons {
         for (let k = 0; k < S.length; k++) {
           const st = S[k];
           if (st === r.owner) continue;
+          // a rocket of a fan flies past a car one of its sisters has just hit, on to its own target
+          if (r.multi && st !== r.target && st.hitImmune > 0 && !(st.shieldTime > 0)) continue;
           const cp = st.car.pos, cx = cp.x - r.pos.x, cz = cp.z - r.pos.z;
           const rr = (st.car.radius || 1) + 0.75;
           if (cx * cx + cz * cz < rr * rr && Math.abs(cp.y + 0.5 - r.pos.y) < 2.6) {
@@ -802,7 +1004,7 @@ export class Weapons {
       m.mesh.position.copy(m.pos);
       _axis.set(m.dz, 0, -m.dx);
       m.mesh.rotateOnWorldAxis(_axis, (m.speed * dt) / R);
-      this._marbleTrail(m);
+      this._marbleTrail(m, dt);
 
       if (!dead) {
         for (let k = 0; k < S.length; k++) {
@@ -871,7 +1073,7 @@ export class Weapons {
       const p = this.pulses[i];
       p.age += dt;
       const k = Math.min(1, p.age / P.duration);
-      const rad = P.radius * (1 - (1 - k) * (1 - k));
+      const rad = p.radius * (1 - (1 - k) * (1 - k));
       const op = p.owner.car.pos;
       p.mesh.position.set(op.x, op.y + 0.45, op.z);
       p.mesh.scale.set(rad, 1, rad);
@@ -889,8 +1091,7 @@ export class Weapons {
         }
       }
       if (k >= 1) {
-        race.root.remove(p.mesh);
-        p.mat.dispose();
+        this._ringPut(p.ring);
         this.pulses.splice(i, 1);
       }
     }
@@ -916,20 +1117,391 @@ export class Weapons {
     }
   }
 
+  // ================================================================== the five newer items
+  /** the best placed car still racing that is not `st` */
+  _bestOther(st) {
+    const S = this.race.states;
+    let best = null;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || gone(o)) continue;
+      if (!best || o.position < best.position) best = o;
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------- big paw
+  _paw(st, level = 1) {
+    const race = this.race;
+    let tg = typeof race.leader === 'function' ? race.leader() : null;
+    if (!tg || tg === st || gone(tg)) tg = this._bestOther(st); // used by the leader: it goes for whoever is second
+    if (!tg || !this.paw.strike(st, tg, level)) this._turbo(st, T.jammer.fizzleBoost); // nobody to swat
+  }
+
+  /** squash visual for `time` s (the speed cap is st.slowTime / st.slowFactor, set by the caller through _slowHit) */
+  _squash(st, time) {
+    if (st.jumboTime === undefined) this._initState(st);
+    st.squashTime = Math.min(T.bigpaw.squash, time);
+    st.squashVis = 1;
+    st.squashVel = 0;
+    const p = st.car.pos, race = this.race;
+    race.smoke.burst(p.x, p.y + 0.2, p.z, 10, 6, 0.6, 0.7, 2.2, 0.8, 0.78, 0.7, 0.4, 0, 2, 0.1, race.random);
+  }
+
+  _unsquashFx(st) {
+    const p = st.car.pos, race = this.race;
+    race.fx.burst(p.x, p.y + 0.5, p.z, 12, 6, 0.35, 0.4, 0.06, 1.0, 0.95, 0.6, 0.9, 6, 1.5, 0.8, race.random);
+  }
+
+  // ---------------------------------------------------------------- block party
+  _dropBlocks(st, level = 1) {
+    const race = this.race, car = st.car, B = T.blocks, kk = race.kickables, track = race.track, rnd = race.random;
+    if (!kk || typeof kk.spawn !== 'function') return;
+    const h = car.heading, fxh = Math.sin(h), fzh = Math.cos(h);
+    const rows = level >= 2 ? 2 : 1;
+    for (let r = 0; r < rows; r++) {
+      const back = B.back + r * B.rowGap;
+      const cx = car.pos.x - fxh * back, cz = car.pos.z - fzh * back;
+      const pr = track.project(_v.set(cx, car.pos.y, cz), car.trackT);
+      const pt = pr && Number.isFinite(pr.t) ? pr.t : car.trackT;
+      const lat = pr && Number.isFinite(pr.lateral) ? pr.lateral : 0, hw = pr && pr.halfWidth > 0 ? pr.halfWidth : 8;
+      const y = pr && Number.isFinite(pr.y) ? pr.y : car.pos.y;
+      let rx = fzh, rz = -fxh;
+      const sp = track.sample(pt);
+      if (sp && sp.right) { rx = sp.right.x; rz = sp.right.z; }
+      // a row across the road, centred on the car's lane and kept inside the barriers
+      const lim = hw - B.radius - 0.3;
+      let n = Math.min(B.count, Math.floor((2 * lim) / B.spacing) + 1);
+      if (!(n >= 1)) n = 1;
+      const half = ((n - 1) * B.spacing) / 2;
+      let c = lat + (r ? (lat > 0 ? -0.5 : 0.5) * B.spacing : 0); // the second row covers the gaps of the first
+      const room = Math.max(0, lim - half);
+      if (c > room) c = room; else if (c < -room) c = -room;
+      for (let i = 0; i < n; i++) {
+        const off = c - half + i * B.spacing - lat;
+        const bx = cx + rx * off, bz = cz + rz * off;
+        const q = track.project(_v.set(bx, y, bz), pt);
+        kk.spawn({
+          kind: 'block', x: bx, y: q && Number.isFinite(q.y) ? q.y : y, z: bz, radius: B.radius,
+          life: B.life + i * 0.07, mass: B.mass, share: B.share, heading: h + (rnd() - 0.5) * 0.6, vy: 3 + rnd() * 2,
+        });
+      }
+      race.smoke.burst(cx, y + 0.4, cz, 8, 4, 0.5, 0.6, 1.8, 0.9, 0.88, 0.8, 0.35, 0, 1.5, 0.4, rnd);
+    }
+    race._emit('blocks', car);
+  }
+
+  // ---------------------------------------------------------------- jumbo juice
+  _jumbo(st, level = 1) {
+    const race = this.race, J = T.jumbo, p = st.car.pos;
+    if (st.jumboTime === undefined) this._initState(st);
+    const time = level >= 2 ? J.time2 : J.time;
+    st.jumboTime = Math.max(st.jumboTime, time);
+    if (!(st.hitImmune >= time)) st.hitImmune = time; // nothing hurts a giant
+    st.shrinkTime = 0; st.slowTime = 0;               // ...and it grows straight out of a storm or a tow
+    race.fx.burst(p.x, p.y + 0.8, p.z, 34, 10, 0.6, 0.7, 0.1, 1.0, 0.6, 0.9, 1, 0, 2, 0.6, race.random);
+    race.smoke.burst(p.x, p.y + 0.3, p.z, 8, 5, 0.6, 0.8, 2.4, 1.0, 0.8, 0.9, 0.35, 0, 1.5, 0.2, race.random);
+    race._emit('grow', st.car);
+  }
+
+  _jumboStep(st, dt) {
+    const race = this.race, car = st.car, J = T.jumbo, S = race.states, p = car.pos;
+    if (!(st.hitImmune >= st.jumboTime)) st.hitImmune = st.jumboTime;
+    if (this.replica || st.pup) return;
+    // a touch faster: nudged up to `speed` x its top speed while on the power
+    if (car.onGround !== false && !(car.spinTime > 0) && (car.controls.throttle || 0) > 0.2) {
+      const top = ((car.def && car.def.topSpeed) || 35) * J.speed;
+      if (car.speed > top * 0.5 && car.speed < top) {
+        const add = Math.min(J.assist * dt, top - car.speed);
+        car.vel.x += Math.sin(car.heading) * add; car.vel.z += Math.cos(car.heading) * add;
+        car.speed += add;
+      }
+    }
+    // cars it touches are flicked aside
+    const ra = car.radius || 1;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || o.hitImmune > 0 || o.car.noCollide === true) continue;
+      const cp = o.car.pos, dx = cp.x - p.x, dz = cp.z - p.z;
+      const rr = ra + (o.car.radius || 1) + 0.3; // (ra already includes the giant's size: car.sizeMul)
+      const d2 = dx * dx + dz * dz;
+      if (d2 > rr * rr || Math.abs(cp.y - p.y) > 2.2) continue;
+      const d = Math.sqrt(d2), inv = d > 1e-3 ? 1 / d : 0;
+      race._hit(o, 'jumbo', J.flickSpin, J.flickHop, dx * inv * J.flick, dz * inv * J.flick, 0, st);
+    }
+    st.jumboAcc += dt * 14;
+    while (st.jumboAcc >= 1) {
+      st.jumboAcc -= 1;
+      const rnd = race.random, a = rnd() * TAU;
+      race.fx.emit(p.x + Math.sin(a) * ra, p.y + 0.3 + rnd() * 1.6, p.z + Math.cos(a) * ra, 0, 1.5 + rnd(), 0, 0.4, 0.35, 0.05, 1.0, 0.6, 0.9, 0.9, 0, 0);
+    }
+  }
+
+  _jumboEnd(st) {
+    const p = st.car.pos, race = this.race;
+    st.jumboTime = 0;
+    race.smoke.burst(p.x, p.y + 0.6, p.z, 12, 6, 0.6, 0.9, 2.6, 1.0, 0.82, 0.92, 0.4, 0, 1.5, 0.5, race.random);
+  }
+
+  // ---------------------------------------------------------------- paper glider
+  _wingMesh() {
+    const g = new THREE.Group();
+    for (let side = 1; side >= -1; side -= 2) {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 0.3, 0.82, -0.05);
+      const m = new THREE.Mesh(this.wingGeo, this.wingMat);
+      m.scale.x = side;
+      m.castShadow = true;
+      m.frustumCulled = false;
+      pivot.add(m);
+      g.add(pivot);
+    }
+    return g;
+  }
+
+  _glider(st, level = 1) {
+    const race = this.race, G = T.glider, car = st.car, p = car.pos;
+    if (st.jumboTime === undefined) this._initState(st);
+    let time = level >= 2 ? G.time2 : G.time;
+    if (car.onGround === false) { // already flying (off a ramp): a much longer glide from up there
+      time += G.airBonus;
+      car.launch(G.airLift);
+      st.glide = 2;
+    } else {
+      car.launch(G.hop);
+      st.glide = 1;
+    }
+    car.glideTime = time;
+    st.glideLeft = time; st.glideT = 0; st.glideWings = true;
+    if (!st.wingMesh) { st.wingMesh = this._wingMesh(); race.root.add(st.wingMesh); }
+    race.fx.burst(p.x, p.y + 0.7, p.z, 14, 6, 0.4, 0.45, 0.08, 1.0, 1.0, 0.95, 0.9, 0, 2, 0.5, race.random);
+    race._emit('glide', car);
+  }
+
+  _glideStep(st, dt, time) {
+    const car = st.car, race = this.race;
+    if (st.glide) {
+      st.glideT += dt;
+      if (st.glide === 1) {
+        if (car.onGround === false) st.glide = 2;
+        else if (st.glideT > 0.25) this._glideEnd(st, false); // never left the ground
+      } else {
+        st.glideLeft -= dt;
+        if (car.spinTime > 0) this._glideEnd(st, false); // shot down
+        else if (car.onGround !== false && st.glideT > 0.12) this._glideEnd(st, true);
+        else if (st.glideT > 15) this._glideEnd(st, false);
+        else if (st.glideLeft <= 0 && st.glideWings) { st.glideWings = false; car.glideTime = 0; } // out of lift: falling
+      }
+    }
+    const w = st.wingMesh;
+    if (!w) { st.wingVis = 0; return; }
+    const tgt = st.glideWings ? 1 : 0;
+    if (st.wingVis !== tgt) {
+      st.wingVis += (tgt - st.wingVis) * (1 - Math.exp(-(tgt ? 16 : 10) * dt));
+      if (Math.abs(tgt - st.wingVis) < 0.01) st.wingVis = tgt;
+    }
+    if (!(st.wingVis > 0)) { w.visible = false; return; }
+    w.visible = true;
+    const m = car.mesh;
+    if (m) { w.position.copy(m.position); w.quaternion.copy(m.quaternion); w.scale.copy(m.scale); }
+    else w.position.copy(car.pos);
+    const fold = (1 - st.wingVis) * 1.4 + 0.1 + (st.glideWings ? Math.sin(time * 7 + st.index) * 0.07 : 0);
+    w.children[0].rotation.z = fold;
+    w.children[1].rotation.z = -fold;
+    if (st.glideWings) { // paper-white streaks off the wing tips
+      st.wingAcc += dt * 26;
+      if (st.wingAcc > 4) st.wingAcc = 4;
+      const lx = Math.cos(car.heading), lz = -Math.sin(car.heading), s = (st.sclX || 1) * 2.3;
+      while (st.wingAcc >= 1) {
+        st.wingAcc -= 1;
+        const side = race.random() < 0.5 ? -s : s;
+        race.smoke.emit(car.pos.x + lx * side, car.pos.y + 0.85, car.pos.z + lz * side, 0, 0.2, 0, 0.45, 0.22, 0.5, 1, 1, 1, 0.35, 0, 0.5);
+      }
+    }
+  }
+
+  _glideEnd(st, landed) {
+    const car = st.car, race = this.race, p = car.pos;
+    st.glide = 0; st.glideWings = false; st.glideLeft = 0;
+    car.glideTime = 0;
+    if (!landed) return;
+    race.smoke.burst(p.x, p.y + 0.2, p.z, 8, 4, 0.6, 0.6, 1.8, 0.95, 0.95, 0.9, 0.35, 0, 2, 0.15, race.random);
+    this.shockRing(p.x, p.y + 0.2, p.z, 3.5, 0xffffff, 0.3);
+    this._turbo(st, T.glider.landBoost); // a clean touchdown slings the car forward
+    race._emit('land', car, 'glider');
+  }
+
+  // ---------------------------------------------------------------- remote jammer
+  _jam(st, level = 1) {
+    const race = this.race, J = T.jammer, p = st.car.pos;
+    const a = this._towTarget(st, J.range, null);
+    if (!a) { // nobody in range: the gadget fizzles into a small kick
+      race.fx.burst(p.x, p.y + 0.6, p.z, 14, 6, 0.4, 0.4, 0.08, 1.0, 0.3, 1.0, 0.9, 0, 2, 0.5, race.random);
+      this._turbo(st, J.fizzleBoost);
+      return;
+    }
+    const b = level >= 2 ? this._towTarget(st, J.range, a) : null; // level 2: the two cars ahead
+    this._jamHit(st, a);
+    if (b) this._jamHit(st, b);
+  }
+
+  _jamHit(from, tg) {
+    const race = this.race, J = T.jammer, fx = race.fx, rnd = race.random;
+    const a = from.car.pos, b = tg.car.pos;
+    for (let k = 0; k < 14; k++) { // a crackle of static from the jammer to its victim
+      const u = k / 13;
+      fx.emit(a.x + (b.x - a.x) * u + (rnd() - 0.5) * 1.2, a.y + 0.8 + (b.y - a.y) * u + (rnd() - 0.5) * 0.8, a.z + (b.z - a.z) * u + (rnd() - 0.5) * 1.2,
+        (rnd() - 0.5) * 2, rnd() * 2, (rnd() - 0.5) * 2, 0.3 + u * 0.2, 0.4, 0.05, 1.0, 0.3, 1.0, 1, 0, 0);
+    }
+    if (race._hit(tg, 'jammer', 0, 0, 0, 0, 0, from) !== 1) return; // popped a shield / recently hit
+    if (tg.jumboTime === undefined) this._initState(tg);
+    tg.jamTime = J.time;
+    tg.car.steerFlip = J.time;
+    if (!tg.jamMesh) {
+      const g = new THREE.Group();
+      const r1 = new THREE.Mesh(this.ringGeo, this.jamMat), r2 = new THREE.Mesh(this.ringGeo, this.jamMat);
+      r1.scale.setScalar(0.42); r2.scale.setScalar(0.28); r2.position.y = 0.22;
+      r1.renderOrder = r2.renderOrder = 9;
+      g.add(r1, r2);
+      tg.jamMesh = g;
+      race.root.add(g);
+    }
+    race._emit('jam', tg.car, J.time);
+  }
+
+  _jamStep(st, dt, time) {
+    const car = st.car, race = this.race, p = car.pos;
+    st.jamTime -= dt;
+    const m = st.jamMesh;
+    if (!(st.jamTime > 0)) {
+      st.jamTime = 0;
+      car.steerFlip = 0;
+      if (m) m.visible = false;
+      return;
+    }
+    if (!this.replica && !st.pup) car.steerFlip = st.jamTime; // (the car counts it down too: keep the two in step)
+    // sparks on the antenna
+    const an = car.mesh && car.mesh.userData && car.mesh.userData.antenna;
+    const ax = an ? an.position.x : 0, ay = (an ? an.position.y : 0.7) + 0.62, az = an ? an.position.z : -0.6;
+    const sh = Math.sin(car.heading), ch = Math.cos(car.heading), sx = st.sclX || 1, sy = st.sclY || 1;
+    const wx = p.x + (ax * ch + az * sh) * sx, wy = p.y + ay * sy, wz = p.z + (-ax * sh + az * ch) * sx;
+    if (m) {
+      m.visible = Math.sin(time * 61 + st.index) > -0.5;
+      m.position.set(wx, wy + 0.12, wz);
+      m.rotation.y = time * 9;
+      const s = 1 + 0.35 * Math.sin(time * 37);
+      m.scale.set(s, 1, s);
+    }
+    st.jamAcc += dt * 42;
+    if (st.jamAcc > 4) st.jamAcc = 4;
+    const fx = race.fx, rnd = race.random;
+    while (st.jamAcc >= 1) {
+      st.jamAcc -= 1;
+      const c = rnd();
+      fx.emit(wx, wy, wz, (rnd() - 0.5) * 6, 1 + rnd() * 4, (rnd() - 0.5) * 6, 0.25, 0.28, 0.04,
+        c < 0.5 ? 1.0 : 0.4, c < 0.5 ? 0.3 : 1.0, 1.0, 1, 9, 0);
+    }
+  }
+
+  // ---------------------------------------------------------------- AI
+  /** should an AI driver holding item `id` use it now? `due`: its hold timer ran out, `wants`: the driver asked */
+  aiWants(st, id, opt) {
+    const due = !!(opt && opt.due), wants = !!(opt && opt.wants);
+    const race = this.race, car = st.car, held = st.itemHeld || 0;
+    switch (id) {
+      case 'bigpaw': // from the pack at the leader; a leader keeps it for whoever is second
+        return st.position > 1 ? due || wants || st.position > 3 : held > 9;
+      case 'blocks': { // somebody close behind
+        const S = race.states, lim = 32 / (race.track.length || 500);
+        let behind = false;
+        for (let i = 0; i < S.length && !behind; i++) {
+          const o = S[i];
+          if (o === st || gone(o)) continue;
+          let d = (st.progress - o.progress) % 1;
+          if (d < 0) d += 1;
+          behind = d < lim;
+        }
+        return (behind && (due || wants)) || held > 8;
+      }
+      case 'jumbo':
+        return race._nearestOther(st) < 9 || (due && wants) || held > 9;
+      case 'glider': {
+        if (car.spinTime > 0) return false;
+        if (car.onGround === false) return car.airTime > 0.15 && !st.pogo && !(car.glideTime > 0); // off a ramp: the long glide
+        const top = (car.def && car.def.topSpeed) || 35;
+        const straight = typeof race._straightAhead === 'function' ? race._straightAhead(st) : Math.abs(car.controls.steer || 0) < 0.3;
+        return (straight && car.speed > top * 0.5 && (due || wants)) || held > 14;
+      }
+      case 'jammer': {
+        const tg = this._towTarget(st, T.jammer.range, null);
+        if (tg) return !(tg.jamTime > 0) && !(tg.shieldTime > 0 && held < 4);
+        return held > 12;
+      }
+      default:
+        return due;
+    }
+  }
+
+  // ---------------------------------------------------------------- warm-up
+  /** one small instance of every material / texture / sprite the items can show (not attached to anything) */
+  warmGroup() {
+    const g = new THREE.Group();
+    g.name = 'warm-weapons';
+    const add = (o, shadow) => {
+      o.frustumCulled = false;
+      if (shadow) o.castShadow = true;
+      g.add(o);
+      return o;
+    };
+    add(new THREE.Mesh(this.rocketGeo.body, this.rocketMat.body));
+    add(new THREE.Mesh(this.rocketGeo.nose, this.rocketMat.nose));
+    add(new THREE.Mesh(this.rocketGeo.stick, this.rocketMat.stick));
+    add(new THREE.Sprite(this.glowMat));
+    add(new THREE.Mesh(this.marbleGeo, this.marbleMat), true);
+    add(new THREE.Mesh(this.gooGeo, this.gooMat));
+    const ring = this._ringFree.length ? this._ringFree[this._ringFree.length - 1] : this._ringAll[0];
+    let ringMat = ring && ring.mat;
+    if (!ringMat) { const r = this._ringGet(0xffffff, 1); this._ringPut(r); ringMat = r.mat; }
+    add(new THREE.Mesh(this.ringGeo, ringMat));
+    add(new THREE.Mesh(this.shieldGeo, this.shieldMat));
+    add(new THREE.Mesh(this.beamGeo, this.beamMat));
+    add(new THREE.Mesh(this.cloudGeo, this.cloudMat));
+    add(new THREE.Mesh(this.wingGeo, this.wingMat), true);
+    add(new THREE.Mesh(this.ringGeo, this.jamMat));
+    this.paw.warm(g);
+    const kk = this.race.kickables;
+    if (kk && typeof kk.warm === 'function') kk.warm(g);
+    g.scale.setScalar(0.01);
+    return g;
+  }
+
   dispose() {
     const root = this.race.root;
     for (const r of this.rockets) root.remove(r.mesh);
     for (const m of this.marbles) root.remove(m.mesh);
     for (const p of this.puddles) root.remove(p.mesh);
-    for (const p of this.pulses) { root.remove(p.mesh); p.mat.dispose(); }
-    for (const r of this.rings) { root.remove(r.mesh); r.mat.dispose(); }
     for (const st of this.race.states) {
+      const car = st.car;
       if (st.shieldMesh) { root.remove(st.shieldMesh); st.shieldMesh = null; }
       if (st.towMesh) { root.remove(st.towMesh); st.towMesh = null; }
       if (st.cloudMesh) { root.remove(st.cloudMesh); st.cloudMesh = null; }
-      st.towTarget = null;
-      if (st.scaleVis !== 1 && st.car.mesh) { st.scaleVis = 1; st.car.mesh.scale.setScalar(1); }
+      if (st.wingMesh) { root.remove(st.wingMesh); st.wingMesh = null; }
+      if (st.jamMesh) { root.remove(st.jamMesh); st.jamMesh = null; }
+      st.towTarget = null; st.towLevel = 1; st.pogoHops = 0;
+      // statuses back to neutral, car inputs back to their defaults
+      if (st.jamTime > 0) car.steerFlip = 0;
+      if (st.glide || car.glideTime > 0) car.glideTime = 0;
+      if (st.massOut !== undefined && st.massOut !== 1) car.massMul = 1;
+      if (st.sizeOut !== undefined && st.sizeOut !== 1) car.sizeMul = 1;
+      st.jamTime = 0; st.squashTime = 0; st.squashVis = 0; st.squashVel = 0; st.jumboTime = 0; st.growVis = 1;
+      st.glide = 0; st.glideWings = false; st.glideLeft = 0; st.wingVis = 0; st.massOut = 1; st.sizeOut = 1;
+      st.scaleVis = 1;
+      if (car.mesh && (st.sclX !== 1 || st.sclY !== 1 || car.mesh.scale.x !== 1 || car.mesh.scale.y !== 1)) car.mesh.scale.setScalar(1);
+      st.sclX = 1; st.sclY = 1;
     }
+    this.paw.dispose();
+    for (const r of this._ringAll) { root.remove(r.mesh); r.mat.dispose(); }
+    this._ringAll.length = this._ringFree.length = 0;
     this.rockets.length = this.marbles.length = this.puddles.length = this.pulses.length = this.rings.length = 0;
     for (const x of this._res) x.dispose();
     this._res.length = 0;

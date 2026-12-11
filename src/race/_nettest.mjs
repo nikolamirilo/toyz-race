@@ -81,7 +81,8 @@ class Session {
       const e = this.ev[id];
       (e[name] || (e[name] = [])).push(a);
     });
-    for (const n of ['countdown', 'go', 'lap', 'finalLap', 'finish', 'raceOver', 'pickup', 'fire', 'hit', 'boost', 'crash', 'block', 'explode', 'tow', 'land']) count(n);
+    for (const n of ['countdown', 'go', 'lap', 'finalLap', 'finish', 'raceOver', 'pickup', 'fire', 'hit', 'boost', 'crash', 'block', 'explode', 'tow', 'land',
+      'stunt', 'driftTier', 'driftBoost', 'draft', 'startBoost', 'hoop', 'special', 'meterFull', 'hazard', 'rescue', 'eliminated', 'elimWarn']) count(n);
     race.on('go', () => { sim.goAt = this.T; });
     race.on('raceOver', (st) => { sim.over = st; });
     race.on('lap', (car) => { if (car === race.player) sim.lapEvt = true; });
@@ -391,6 +392,22 @@ section(`A. full 2-lap race on ${TRACK_A}: 3 humans + 4 bots, latency ${LAT_MIN 
     }
     ok(e.raceOver.length === 1, id + ": 'raceOver' exactly once");
   }
+  // --- a network race keeps the ORIGINAL feature set (CONTRACT-FEEL section 0); car-local mechanics stay local
+  const ORIGINAL = ['rocket', 'turbo', 'glue', 'pulse', 'marble', 'shield', 'zaptow', 'shockcloud', 'pogo'];
+  for (const [n, R] of [['H', H], ['A', A], ['B', B]]) {
+    const e = S.ev[n];
+    ok(R.mode === 'race' && R.meterOn === false && R.info(R.player).special === null && R.states.every((s) => s.meter === 0 && s.itemLevel === 1 && !s.eliminated),
+      n + ': plain race, no style meter, every item at level 1');
+    ok((e.pickup || []).length > 0 && (e.pickup || []).every((a) => ORIGINAL.includes(a[1].id) && a[2] === 1) && (e.fire || []).every((a) => ORIGINAL.includes(a[1].id) && a[2] === 1),
+      n + ': only the nine original items, at level 1 (' + [...new Set((e.pickup || []).map((a) => a[1].id))].join(' ') + ')');
+    ok(!(e.special || []).length && !(e.meterFull || []).length && !(e.hazard || []).length && !(e.eliminated || []).length && !(e.elimWarn || []).length && R._hazards === null,
+      n + ': no special / meterFull / hazard / elimination events, hazards off');
+    const local = (car) => { const st = R.states[R.cars.indexOf(car)]; return !!st && !st.pup; };
+    const mine = ['stunt', 'driftTier', 'driftBoost', 'draft', 'startBoost', 'hoop', 'rescue'];
+    ok(mine.every((k) => (e[k] || []).every((a) => local(a[0]))),
+      n + ': car-local events only for locally simulated cars (' + mine.map((k) => k + '=' + (e[k] || []).length).join(' ') + ')');
+    ok(Math.abs(R.clock - H.clock) < 0.25, n + ': race.clock follows the host clock (' + (R.clock - H.clock).toFixed(3) + ' s)');
+  }
   ok(S.nan === 0, 'no NaN anywhere');
   const secs = S.T;
   console.log(`   traffic: host->each client ${(S.stats.bytesDown / 2 / secs / 1024).toFixed(1)} KB/s, each client->host ${(S.stats.bytesUp / 2 / secs / 1024).toFixed(1)} KB/s, lost ${S.stats.lost}/${S.stats.sent} packets`);
@@ -683,7 +700,7 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 4 laps, 3 huma
           spun = spun || B.player.spinTime > 0 || A.player.spinTime > 0;
           if (pa.towTarget) vPull = Math.max(vPull, A.player.speed);
           close = close || Math.hypot(A.player.pos.x - A.cars[iB].pos.x, A.player.pos.z - A.cars[iB].pos.z) < 4.5;
-          if (s.T > t0 + 0.7 && pb.slowTime > 0.1) overB = Math.max(overB, hsp(B.player) / topB);
+          if (s.T > t0 + 0.7 && pb.slowTime > 0.1 && !close) overB = Math.max(overB, hsp(B.player) / topB); // (once A has caught up it rams B along: not the cap's business)
         }
         return t0 >= 0 && s.T > t0 + 1.8;
       }, 4);

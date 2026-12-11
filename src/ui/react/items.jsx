@@ -46,7 +46,7 @@ export function makeKit({ sound, bump }) {
     },
 
     /** 0..1 slider row (20 steps). */
-    slider(id, label, { get, set }) {
+    slider(id, label, { get, set, cls, hidden = false }) {
       const step = (d) => {
         const cur = Math.round(clamp(get(), 0, 1) * 20);
         const nx = clamp(cur + d, 0, 20);
@@ -57,7 +57,7 @@ export function makeKit({ sound, bump }) {
         }
         return true;
       };
-      return { kind: 'slider', id, label, get, set, left: () => step(-1), right: () => step(1), click: () => {} };
+      return { kind: 'slider', id, label, cls, hidden, get, set, left: () => step(-1), right: () => step(1), click: () => {} };
     },
 
     /**
@@ -129,7 +129,7 @@ export function SliderRow({ it, nav, i, sound, bump }) {
     dragging.current = false;
   };
   return (
-    <div className={cx('tr-row', b.focused && 'tr-focus')} onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
+    <div className={cx('tr-row', it.cls, b.focused && 'tr-focus')} style={it.hidden ? { display: 'none' } : undefined} onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
       <span className="tr-row-l">{it.label}</span>
       <span className="tr-rowr">
         <span
@@ -234,3 +234,18 @@ export function Stars({ n, max = 4 }) {
 export const BackBtn = ({ onBack }) => (
   <i className="tr-backbtn" role="button" aria-label="Back" onClick={(e) => { e.stopPropagation(); onBack(); }}>◀</i>
 );
+
+/** Padlock (locked cars / paints). */
+export const Lock = () => (
+  <svg className="tr-lock" viewBox="0 0 20 22" aria-hidden="true">
+    <path d="M5.6 10V7.2a4.4 4.4 0 0 1 8.8 0V10" fill="none" stroke="currentColor" strokeWidth="2.7" strokeLinecap="round" />
+    <rect x="2.4" y="9.4" width="15.2" height="11.2" rx="2.8" fill="currentColor" />
+  </svg>
+);
+
+/** Medal disc: kind 'gold' | 'silver' | 'bronze', anything else draws an empty slot. */
+export const Medal = ({ kind }) => {
+  const k = kind === 'gold' || kind === 'silver' || kind === 'bronze' ? kind : 'none';
+  return <i className={'tr-medal ' + k} title={k === 'none' ? 'No medal yet' : k[0].toUpperCase() + k.slice(1) + ' medal'}>{k === 'none' ? '' : '★'}</i>;
+};
+export const MEDAL_RANK = { bronze: 1, silver: 2, gold: 3 };

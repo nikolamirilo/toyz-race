@@ -2,6 +2,9 @@
 
 export const hasDOM = typeof document !== 'undefined';
 
+/** championship points by finishing position */
+export const CHAMPIONSHIP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
+
 export function el(tag, cls, html) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -119,3 +122,8 @@ export function starsHtml(n, max = 4) {
   for (let i = 1; i <= max; i++) s += '<i class="' + (i <= n ? 'on' : '') + '">★</i>';
   return s + '</span>';
 }
+
+/** Call into code we do not own (progress, handlers): a throw there must never break the menu. */
+export const safe = (fn, d) => {
+  try { return fn(); } catch (e) { return d; }
+};

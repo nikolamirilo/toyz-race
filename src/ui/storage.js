@@ -39,7 +39,13 @@ export const DEFAULT_SETTINGS = {
   cameraShake: true,
   cameraView: null, // 'close' | 'medium' | 'far'. null = not chosen yet -> medium on touch, far on desktop
   autoGas: null, // touch controls: accelerate automatically. null = not chosen yet -> ON on touch devices
+  steerMode: null, // touch steering: 'buttons' | 'slider' | 'tilt'. null = not chosen yet -> 'slider'
+  tiltSensitivity: 0.5, // 0..1 (tilt steering): 0 = ~40 degrees for full lock, 1 = ~12 degrees
+  haptics: true, // vibration / gamepad rumble (applied by the integrator)
+  ghost: true, // time trial: show the best-lap ghost
+  motionFx: true, // speed lines / slow motion / hit-stop
 };
+export const STEER_MODES = ['buttons', 'slider', 'tilt'];
 
 function load(key) {
   try {
@@ -78,6 +84,11 @@ function sanitizeSettings(raw) {
     cameraShake: typeof r.cameraShake === 'boolean' ? r.cameraShake : d.cameraShake,
     autoGas: typeof r.autoGas === 'boolean' ? r.autoGas : null,
     cameraView: ['close', 'medium', 'far'].includes(r.cameraView) ? r.cameraView : null,
+    steerMode: STEER_MODES.includes(r.steerMode) ? r.steerMode : null,
+    tiltSensitivity: num01(r.tiltSensitivity, d.tiltSensitivity),
+    haptics: typeof r.haptics === 'boolean' ? r.haptics : d.haptics,
+    ghost: typeof r.ghost === 'boolean' ? r.ghost : d.ghost,
+    motionFx: typeof r.motionFx === 'boolean' ? r.motionFx : d.motionFx,
   };
 }
 
@@ -85,7 +96,7 @@ export function createStore() {
   migrateLegacyKeys();
   const settings = sanitizeSettings(load(STORAGE_KEYS.settings));
   const sel = Object.assign(
-    { mode: 'race', carId: null, trackId: null, laps: null, opponents: 7, difficulty: 1, mainIndex: 0 },
+    { mode: 'race', carId: null, trackId: null, laps: null, opponents: 7, difficulty: 1, mainIndex: 0, paints: {} },
     load(STORAGE_KEYS.menu) || {}
   );
   let rec = load(STORAGE_KEYS.records) || {};
@@ -130,11 +141,12 @@ export function createStore() {
     settings,
     sel,
     records,
-    /** copy of the settings as handed to the integrator: autoGas resolved to a boolean (default ON on touch devices) */
+    /** copy of the settings as handed to the integrator: autoGas resolved to a boolean (default ON on touch devices), steerMode to a mode */
     getSettings() {
       return Object.assign({}, settings, {
         autoGas: settings.autoGas == null ? isTouch() : !!settings.autoGas,
         cameraView: settings.cameraView || (isTouch() ? 'medium' : 'far'),
+        steerMode: settings.steerMode || 'slider',
       });
     },
     saveSettings() { save(STORAGE_KEYS.settings, settings); },

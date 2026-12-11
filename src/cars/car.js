@@ -19,6 +19,63 @@ const RAMP_LIFT = 1.05;
 const RAMP_POP = 2.0;
 const _rc = {};
 
+// ---- earned boosts / stunts (CONTRACT-FEEL.md 1.3, 1.4) ------------------------------------------------------
+/** seconds of drift charge needed for tier 1, 2, 3 */
+export const DRIFT_TIERS = [0.6, 1.3, 2.2];
+/** boost time (s) paid out when a slide of tier 1, 2, 3 ends */
+export const DRIFT_BOOST = [0.5, 0.9, 1.4];
+/** one air trick rotation takes this long (s) */
+export const TRICK_TIME = 0.5;
+const DRIFT_SLIP = 0.14;            // |side speed| / speed that counts as "a real slip angle" (8 deg)
+const DRIFT_MIN_SPEED = 0.45;       // of def.topSpeed
+const DRIFT_GRACE = 0.15;           // s the slide may pause before it counts as over
+const DRIFT_LOSE_HIT = 6;           // wall / car impact that loses the charge
+const TRICK_MIN_AIR = 0.12, TRICK_MIN_HEIGHT = 0.7, TRICK_SNAP = 0.7; // a rotation >= 70 % done at touchdown counts
+const TRICK_PIVOT = 0.4;            // tricks rotate the mesh about this height above the ground point
+const CLEAN_AIR = 0.45, CLEAN_ANGLE = (14 * Math.PI) / 180;
+const WOBBLE_TIME = 0.45;
+const AIR_STEER = 0.5;              // steering authority in the air
+const GLIDE_GRAVITY = 0.22, GLIDE_SINK = 2.5;
+// Handbrake under power = a held, steerable slide (the drift that charges the boost): softer but still strong
+// lateral hold, most of the scrubbed speed kept, hardly any brake drag. Without throttle the handbrake is the old
+// handbrake turn (very little grip, lots of drag). `lim` is the slip (side speed / speed) where the drift assist
+// starts to stop the nose from over-rotating.
+const SLIDE = { grip: 0.26, lat: 0.8, retain: 0.6, drag: 5, lim: 0.5 };
+const HBRAKE = { grip: 0.16, lat: 0.32, retain: 0.3, drag: 9, lim: 0.62 };
+const _qB = new THREE.Quaternion(), _qT = new THREE.Quaternion(), _eu = new THREE.Euler(), _tv = new THREE.Vector3();
+const AXIS_X = new THREE.Vector3(1, 0, 0), AXIS_Y = new THREE.Vector3(0, 1, 0), AXIS_Z = new THREE.Vector3(0, 0, 1);
+
+// ---- step-size independence -------------------------------------------------------------------------------
+// update(dt) is called with steps anywhere between 1/240 s and 1/30 s. 60 Hz is the reference feel: every
+// first-order smoothing `x += (target - x) * k * dt` of the original 60 Hz model is applied as
+// `x += (target - x) * ease(k, dt)`, which is exactly `k / 60` at dt = 1/60 and the matching exponential at any
+// other step. Per-contact kicks (wall nose-steer, obstacle scrub) are scaled by the time since the previous
+// contact, and the flight integrator is exact (CAL_VY reproduces the 60 Hz semi-implicit trajectory).
+const REF_DT = 1 / 60;
+const REF_HZ = 60;
+/** blend factor of a 60 Hz-calibrated first-order smoothing with rate k (1/s) over a step dt */
+export function ease(k, dt) {
+  const p = k * REF_DT;
+  return p >= 1 ? 1 : 1 - Math.pow(1 - p, dt * REF_HZ);
+}
+/**
+ * A 60 Hz smoothing that is fed every step (`x = (x + input) * (1 - k / 60)`: lateral slip fed by the yaw, the yaw
+ * rate chasing a moving target) has a steady state that depends on the order of "feed" and "decay" inside a
+ * step. lagStep() returns the decay `q` and the input gain `c` for a step dt so that both the time constant and
+ * that steady state are the 60 Hz ones: `x = q * (x + c * input)`. At dt = 1/60: q = 1 - k / 60, c = 1.
+ */
+let _lagQ = 0, _lagC = 1;
+function lagStep(k, dt) {
+  let p = k * REF_DT;
+  if (p > 0.95) p = 0.95;
+  if (dt === REF_DT || p <= 0) { _lagQ = 1 - p; _lagC = 1; return; }
+  const q = Math.pow(1 - p, dt * REF_HZ);
+  _lagQ = q;
+  _lagC = ((REF_DT * (1 - p)) / p) * ((1 - q) / (dt * q));
+}
+const CAL_VY = GRAVITY * REF_DT * 0.5;         // constant sink that makes the exact parabola match the 60 Hz one
+const G_HIST = 24;                              // ground height history (take-off test over 2 x 1/60 s)
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export function wrapAngle(a) {
   a = (a + Math.PI) % TWO_PI;
@@ -47,13 +104,15 @@ export class Car {
     this.name = opts.name || this.def.name;
     this.isPlayer = !!opts.isPlayer;
     this.color = opts.color || this.def.color;
-    this.mesh = createCarMesh(this.def.id, opts.color);
+    this.accent = opts.accent || this.def.accent;
+    this.mesh = createCarMesh(this.def.id, opts.color, opts.accent);
 
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.heading = 0;
     this.speed = 0;              // signed forward speed
-    this.radius = this.def.radius || 1.0;
+    this._baseRadius = this.def.radius || 1.0;
+    this.radius = this._baseRadius;
     this.onGround = true;
     this.trackT = 0;
     this.lateral = 0;
@@ -66,6 +125,35 @@ export class Car {
     this.wallHit = 0;
     this.drifting = false;
 
+    // ---- inputs set by the race / items before update() (CONTRACT-FEEL.md 1.2) ----
+    this.draft = 0;              // 0..1 slipstream: top speed x (1 + 0.09 draft), acceleration x (1 + 0.3 draft)
+    this.boostMul = 1;           // strength of the running boost; back to 1 when boostTime reaches 0
+    this.steerFlip = 0;          // s; steering inverted while > 0
+    this.glideTime = 0;          // s; airborne: low gravity, capped sink, full steering. Zeroed on landing
+    this.massMul = 1;            // x def.mass in resolveCarCollisions
+    this.sizeMul = 1;            // radius = def.radius x sizeMul
+    this.gripMul = 1;            // x lateral grip (+ a turn rate bonus)
+    this.noCollide = false;      // skipped by resolveCarCollisions
+
+    // ---- drift charge (1.3) ----
+    this.driftCharge = 0;        // s of charge in the running slide (0: none)
+    this.driftTier = 0;          // 0..3, see DRIFT_TIERS
+    this.driftBoost = 0;         // per step: tier paid out as a boost on this step (else 0)
+    // ---- air tricks and landings (1.4) ----
+    this._trick = { name: '', progress: 0 };
+    this.trick = null;           // null | { name, progress 0..1 } (the same object is reused)
+    this.airTricks = 0;          // rotations completed in this flight
+    this.trickDone = '';         // per step: name of the trick completed on this step
+    this.trickLanded = 0;        // per step: number of tricks landed
+    this.trickFailed = false;    // per step: touched down in the middle of a rotation
+    this.cleanLanding = false;   // per step: long flight landed nose first
+    this.lastAir = 0;            // air time of the flight that just ended (valid on the landing step)
+    // ---- shortcuts and surfaces (1.5) ----
+    this.freeFlight = false;     // launched off a shortcut ramp: no walls, global track search until it lands
+    this.shortcutLanded = false; // per step: a free flight came down on the road
+    this.offTrack = false;       // per step: a free flight came down outside the road (the race rescues the car)
+    this.surface = null;         // track.surfaceAt(t, lateral) under the car: { kind, grip, drag, bump, color } | null
+
     // extras (beyond the contract; handy for audio / camera / particles)
     this.carHit = 0;             // strongest car-vs-car impact since the last update()
     this.landed = 0;             // landing impact strength this frame (0 if none)
@@ -73,11 +161,18 @@ export class Car {
     this.rampJump = 0;           // launch speed along the ramp on the frame the car left a ramp lip (0 if none)
     this.slip = 0;               // lateral slide speed (units/s, signed, + = sliding to the car's left)
     this.yawRate = 0;
+    this._yawT = 0;              // yaw rate target of the previous step
     this.steerAngle = 0;         // smoothed steering -1..1 (what the front wheels show)
     this.airTime = 0;
     this.sideSpeed = 0;
 
     this._vy = 0;
+    this._gY = new Float64Array(G_HIST); this._gT = new Float64Array(G_HIST); this._gN = 0; this._gHead = 0; this._gClock = 0;
+    this._gReset(0, 0);
+    this._driftGrace = 0; this._hbPrev = false;
+    this._trickAxis = 0; this._trickDir = 1; this._wobble = 0; this._bumpPhase = 0; this._bumpY = 0;
+    this._lipT = -1;             // >= 0 on the step a ramp lip launched the car: flight time already integrated
+    this._wallGap = 1; this._obsGap = 1;   // time since the last wall / obstacle contact
     this._pitch = 0;             // chassis pitch following slope / flight path
     this._bodyRoll = 0; this._bodyPitch = 0;
     this._squash = 0; this._squashVel = 0;
@@ -98,18 +193,33 @@ export class Car {
   }
 
   /** current top speed including boost (extra) */
-  get topSpeedNow() { return this.def.topSpeed * (this.boostTime > 0 ? BOOST_TOP : 1); }
+  get topSpeedNow() { return this._top(this.boostTime > 0); }
+
+  /** height above the ground (road or ramp surface) under the car */
+  get height() { return this.pos.y - this._groundY; }
+
+  _top(boosting) {
+    let top = this.def.topSpeed * (1 + 0.09 * clamp(+this.draft || 0, 0, 1));
+    if (boosting) top *= 1 + (BOOST_TOP - 1) * this.boostMul;
+    const sf = this.surface;
+    if (sf && sf.drag > 0 && this.onGround) top *= 1 - Math.min(0.9, sf.drag) * (boosting ? 0.5 : 1);
+    return top;
+  }
 
   placeAt(pos, heading, track) {
     this.pos.copy(pos);
     this.heading = heading;
     this.vel.set(0, 0, 0);
-    this.speed = 0; this.sideSpeed = 0; this.slip = 0; this.yawRate = 0; this.steerAngle = 0;
-    this._vy = 0; this.onGround = true; this.airTime = 0;
+    this.speed = 0; this.sideSpeed = 0; this.slip = 0; this.yawRate = 0; this._yawT = 0; this.steerAngle = 0;
+    this._vy = 0; this.onGround = true; this.airTime = 0; this._lipT = -1;
+    this._wallGap = 1; this._obsGap = 1;
     this.boostTime = 0; this.spinTime = 0; this._spinVis = 0;
     this.wallHit = 0; this.drifting = false; this.carHit = 0; this.landed = 0;
     this._pitch = 0; this._bodyRoll = 0; this._bodyPitch = 0; this._squash = 0; this._squashVel = 0;
     this._padIndex = -1; this._rampIndex = -1; this.rampJump = 0;
+    this._clearStunts();
+    this.freeFlight = false; this.shortcutLanded = false; this.offTrack = false; this.surface = null;
+    this.glideTime = 0; this.steerFlip = 0; this._wobble = 0; this._hbPrev = false;
     if (track) {
       const p = track.project(this.pos); // global search
       this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
@@ -120,7 +230,14 @@ export class Car {
       if (rc && rc.inside) { this.pos.y += rc.h; this._rampIndex = rc.index; this._rampU = rc.u; }
     }
     this._groundY = this.pos.y;
+    this._gReset(this.pos.y, 0);
     this._syncMesh();
+  }
+
+  _clearStunts() {
+    this.driftCharge = 0; this.driftTier = 0; this.driftBoost = 0; this._driftGrace = 0;
+    this.trick = null; this.airTricks = 0;
+    this.trickDone = ''; this.trickLanded = 0; this.trickFailed = false; this.cleanLanding = false;
   }
 
   applyImpulse(v) {
@@ -135,7 +252,11 @@ export class Car {
   }
 
   update(dt, track) {
+    // per-step flags: valid from the end of this update() until the next one
     this.wallHit = 0; this.landed = 0; this.boostPadHit = false; this.rampJump = 0;
+    this.driftBoost = 0; this.trickDone = ''; this.trickLanded = 0; this.trickFailed = false;
+    this.cleanLanding = false; this.shortcutLanded = false; this.offTrack = false;
+    this.radius = this._baseRadius * (this.sizeMul > 0 ? this.sizeMul : 1);
     if (this.frozen || !(dt > 0)) {
       this.drifting = false; this.carHit = 0;
       this._syncMesh();
@@ -143,6 +264,7 @@ export class Car {
     }
     if (dt > MAX_DT) dt = MAX_DT;
     if (this.puppet) { this._updatePuppet(dt, track); return; }
+    const carHitIn = this.carHit;                 // strongest car-vs-car impact since the last update
     this.carHit = 0;
     const def = this.def;
     const c = this.controls;
@@ -161,11 +283,19 @@ export class Car {
       else this._spinVis += Math.sign(target - this._spinVis) * step;
     }
     const boosting = this.boostTime > 0;
+    const bm = boosting ? (this.boostMul > 0 ? this.boostMul : 1) : 0;
     if (boosting) this.boostTime = Math.max(0, this.boostTime - dt);
+    if (!(this.boostTime > 0)) this.boostMul = 1;
+    if (this.glideTime > 0) this.glideTime = Math.max(0, this.glideTime - dt);
+    const gliding = !this.onGround && this.glideTime > 0;
+    if (this._wobble > 0) this._wobble = Math.max(0, this._wobble - dt);
 
     let throttle = spinning ? 0 : clamp(+c.throttle || 0, -1, 1);
-    const steerIn = spinning ? 0 : clamp(+c.steer || 0, -1, 1);
+    let steerIn = spinning ? 0 : clamp(+c.steer || 0, -1, 1);
+    const steerRaw = steerIn;                       // what the driver asks for (picks the trick)
+    if (this.steerFlip > 0) { steerIn = -steerIn; this.steerFlip = Math.max(0, this.steerFlip - dt); }
     const handbrake = !spinning && !!c.handbrake;
+    const throttleRaw = throttle;
     if (boosting && throttle > -0.1) throttle = 1;
 
     // ---- car-frame velocity -------------------------------------------------------------------------
@@ -175,26 +305,36 @@ export class Car {
     let vl = this.vel.x * ch - this.vel.z * sh;
     const vfPrev = vf;
 
-    const top = def.topSpeed * (boosting ? BOOST_TOP : 1);
-    const acc = def.acceleration * (boosting ? BOOST_ACCEL : 1);
+    const draft = clamp(+this.draft || 0, 0, 1);
+    const top = this._top(boosting);
+    const acc = def.acceleration * (1 + (BOOST_ACCEL - 1) * bm) * (1 + 0.3 * draft);
     const grounded = this.onGround || this.airTime < 0.07;
+    const surf = this.onGround ? this.surface : null;
+    const gripMul = (this.gripMul > 0 ? this.gripMul : 1);
+    // handbrake: 0 = handbrake turn / stop, 1 = power slide (see SLIDE)
+    const slide = handbrake && vf > 4 ? clamp((throttle - 0.2) / 0.3, 0, 1) : 0;
 
     // ---- steering -----------------------------------------------------------------------------------
     const sRate = (Math.abs(steerIn) > Math.abs(this.steerAngle) || steerIn * this.steerAngle < 0) ? 9 : 12;
     this.steerAngle += clamp(steerIn - this.steerAngle, -sRate * dt, sRate * dt);
     let yawTarget = this.steerAngle * maxYawRate(def, vf, def.topSpeed) * (vf >= 0 ? 1 : -1);
     if (handbrake && grounded) yawTarget *= 1.3;
-    if (!grounded) yawTarget *= 0.3;
+    if (gripMul !== 1) yawTarget *= clamp(1 + 0.3 * (gripMul - 1), 0.6, 1.6);   // grip power-ups also turn in harder
+    if (!grounded) { if (!gliding) yawTarget *= AIR_STEER; }
     else if (this.drifting && yawTarget * this.sideSpeed < 0) {
       // drift assist: stop the nose from over-rotating into a spin once the slide angle is big
       const sp = Math.hypot(vf, vl);
       const ratio = sp > 1 ? Math.abs(vl) / sp : 0;
-      const lim = handbrake ? 0.62 : 0.42;
+      const lim = handbrake ? HBRAKE.lim + (SLIDE.lim - HBRAKE.lim) * slide : 0.42;
       if (ratio > lim) yawTarget *= clamp(1 - (ratio - lim) / 0.25, 0.1, 1);
     }
-    this.yawRate += (yawTarget - this.yawRate) * Math.min(1, 14 * dt);
+    if (this._wobble > 0 && grounded) yawTarget += Math.sin(this._wobble * 30) * 0.8 * (this._wobble / WOBBLE_TIME);
+    lagStep(14, dt);
+    this.yawRate = yawTarget + _lagQ * (this.yawRate - this._yawT - _lagC * (yawTarget - this._yawT));
+    this._yawT = yawTarget;
     const dYaw = this.yawRate * dt;
     this.heading += dYaw;
+    const vlPre = vl;
     // rotating the frame under a fixed world velocity shifts velocity between the car axes
     if (dYaw !== 0) {
       const cs = Math.cos(dYaw), sn = Math.sin(dYaw);
@@ -209,43 +349,47 @@ export class Car {
         if (vf < -0.5) vf += brakeDecel(def) * throttle * dt;           // braking out of reverse
         else {
           const x = vf / top;
-          let f = x < 0.55 ? 1 : (1 - x) / 0.45;                        // falloff toward top speed
-          if (f < -1.2) f = -1.2;
-          vf += acc * (f > 0 ? throttle * f : f) * dt;
+          if (x < 0.55) vf += acc * throttle * dt;                       // full shove
+          else {
+            // falloff toward top speed: f = (1 - x) / 0.45, i.e. a first-order approach to `top`
+            const f = (1 - x) / 0.45;
+            if (f < -1.2) vf -= 1.2 * acc * dt;
+            else vf += (top - vf) * ease((acc * (f > 0 ? throttle : 1)) / (0.45 * top), dt);
+          }
         }
       } else if (throttle < 0) {
         if (vf > 0.8) vf = Math.max(0, vf + brakeDecel(def) * throttle * dt);
         else {
           const rTop = def.topSpeed * 0.42;
-          const f = clamp(1 + vf / rTop, 0, 1);
-          vf += acc * 0.75 * throttle * f * dt;
+          if (vf >= 0) vf += acc * 0.75 * throttle * dt;
+          else if (vf > -rTop) vf -= (vf + rTop) * ease((acc * 0.75 * -throttle) / rTop, dt);  // approach reverse top
         }
       }
       // rolling resistance + drag (only when not on the power, so topSpeed is exact)
       const coast = 1 - Math.abs(throttle);
-      let res = (1.5 + 0.22 * Math.abs(vf)) * coast;
-      if (vf > top) res += (vf - top) * 1.6;                              // bleed off boost overspeed
-      if (handbrake) res += 9;
-      if (spinning) res += 7;
-      if (res > 0) {
-        const dv = res * dt;
-        vf = Math.abs(vf) <= dv ? 0 : vf - Math.sign(vf) * dv;
-      }
+      let dv = 1.5 * coast * dt + Math.abs(vf) * ease(0.22 * coast, dt);
+      if (vf > top) dv += (vf - top) * ease(1.6, dt);                     // bleed off boost overspeed
+      if (handbrake) dv += (HBRAKE.drag + (SLIDE.drag - HBRAKE.drag) * slide) * dt;
+      if (spinning) dv += 7 * dt;
+      if (dv > 0) vf = Math.abs(vf) <= dv ? 0 : vf - Math.sign(vf) * dv;
 
       // ---- lateral grip ---------------------------------------------------------------------------
       const spd = Math.hypot(vf, vl);
-      let gripRate = 15 * def.gripFactor;
-      let maxLat = maxLateralAccel(def);
-      if (handbrake) { gripRate *= 0.16; maxLat *= 0.32; }
+      let gripRate = 15 * def.gripFactor * gripMul;
+      let maxLat = maxLateralAccel(def) * gripMul;
+      if (surf) { gripRate *= surf.grip; maxLat *= surf.grip; }
+      if (handbrake) { gripRate *= HBRAKE.grip + (SLIDE.grip - HBRAKE.grip) * slide; maxLat *= HBRAKE.lat + (SLIDE.lat - HBRAKE.lat) * slide; }
       else if (spinning) { gripRate *= 0.12; maxLat *= 0.25; }
       else if (this.drifting) { gripRate *= 0.6; maxLat *= 0.85; }       // a slide, once started, lingers
-      let latDec = gripRate * Math.abs(vl);
-      if (latDec > maxLat) latDec = maxLat;
-      const dvl = latDec * dt;
+      // first-order pull to zero slip (fed by the yaw of this step, see lagStep), capped by what the tyres can give
+      lagStep(gripRate, dt);
+      let dvl = vl - _lagQ * (_lagC === 1 ? vl : vlPre + _lagC * (vl - vlPre));
+      const cap = maxLat * dt;
+      if (dvl > cap) dvl = cap; else if (dvl < -cap) dvl = -cap;
       const before2 = vf * vf + vl * vl;
-      vl = Math.abs(vl) <= dvl ? 0 : vl - Math.sign(vl) * dvl;
+      vl -= dvl;
       // arcade grip: most of the scrubbed sideways speed is redirected along the car instead of lost
-      const retain = handbrake ? 0.3 : spinning ? 0 : 0.7;
+      const retain = handbrake ? HBRAKE.retain + (SLIDE.retain - HBRAKE.retain) * slide : spinning ? 0 : 0.7;
       if (retain > 0 && Math.abs(vf) > 1) {
         const after2 = vf * vf + vl * vl;
         const want2 = after2 + (before2 - after2) * retain;
@@ -257,8 +401,15 @@ export class Car {
       else this.drifting = spd > 7 && (slipRatio > 0.3 || (handbrake && Math.abs(vf) > 7) || spinning);
     } else {
       // airborne: tiny air drag, no grip, no drive
-      const k = 1 - 0.15 * dt;
+      const k = Math.pow(1 - 0.15 * REF_DT, dt * REF_HZ);
       vf *= k; vl *= k;
+      if (gliding) {
+        // paper wings: the glider follows its nose and is pulled toward its top speed
+        const before2 = vf * vf + vl * vl;
+        vl -= vl * ease(4, dt);
+        vf = Math.sign(vf || 1) * Math.sqrt(Math.max(0, before2 - vl * vl));
+        vf += (top - vf) * ease(1.5, dt);
+      }
       this.drifting = false;
     }
 
@@ -272,14 +423,17 @@ export class Car {
     let groundY = this._groundY;
     if (track) {
       // ---- track projection (once per update) ---------------------------------------------------------
-      const p = track.project(this.pos, this._hasTrack ? this.trackT : undefined);
+      // (free flight off a shortcut ramp: global search, so t and the ground follow the nearest piece of road)
+      const p = track.project(this.pos, this._hasTrack && !this.freeFlight ? this.trackT : undefined);
       this._hasTrack = true;
       this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
       groundY = this._groundY = p.y;
+      this.surface = track.surfaceAt ? track.surfaceAt(p.t, p.lateral) || null : null;
 
-      // ---- walls --------------------------------------------------------------------------------------
+      // ---- walls (none while flying a shortcut) ----------------------------------------------------------
       const lim = Math.max(0.2, p.halfWidth - this.radius);
-      if (this.lateral > lim || this.lateral < -lim) {
+      this._wallGap += dt;
+      if (!this.freeFlight && (this.lateral > lim || this.lateral < -lim)) {
         const side = this.lateral > 0 ? 1 : -1;
         const s = track.sample(this.trackT);
         const nx = s.right.x * side, nz = s.right.z * side;     // outward wall normal
@@ -302,9 +456,12 @@ export class Car {
             if (tl > 1) {
               const want = Math.atan2(tx, tz);
               const d = wrapAngle(want - this.heading);
-              if (Math.abs(d) < 1.6) this.heading += d * Math.min(1, (3 + vn * 0.6) * dt);
+              // a kick per contact: scaled by the time since the last one, so both a rattling slide and a
+              // continuous scrape turn the nose at the same rate whatever the step
+              if (Math.abs(d) < 1.6) this.heading += d * ease(3 + vn * 0.6, clamp(this._wallGap, dt, REF_DT));
             }
           }
+          this._wallGap = 0;
         }
       }
 
@@ -313,6 +470,7 @@ export class Car {
 
       // ---- circular obstacles -------------------------------------------------------------------------
       const obs = track.obstacles;
+      this._obsGap += dt;
       if (obs) {
         for (let i = 0; i < obs.length; i++) {
           const o = obs[i];
@@ -324,17 +482,21 @@ export class Car {
             if (d < 1e-4) { nx = -sh2; nz = -ch2; d = 0; } else { nx = dx / d; nz = dz / d; }
             this.pos.x += nx * (minD - d); this.pos.z += nz * (minD - d);
             const vn = this.vel.x * nx + this.vel.z * nz;
+            // per-contact effects count once per 1/60 s of touching, whatever the step
+            const cs = clamp(this._obsGap, dt, REF_DT) * REF_HZ;
+            this._obsGap = 0;
             if (vn < 0) {
               const j = -vn * (1 + OBSTACLE_RESTITUTION) + 0.8;
               this.vel.x += nx * j; this.vel.z += nz * j;
-              this.vel.x *= 0.94; this.vel.z *= 0.94;
+              const sc = cs === 1 ? 0.94 : Math.pow(0.94, cs);
+              this.vel.x *= sc; this.vel.z *= sc;
               if (-vn > 1.2 && -vn > this.wallHit) this.wallHit = -vn;
             }
             // Deflect around the obstacle so a head-on hit never pins the car in place.
             const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
             if (fx * nx + fz * nz < -0.2) {
               const side = (fx * nz - fz * nx) >= 0 ? 1 : -1;
-              this.vel.x += nz * side * 1.6; this.vel.z += -nx * side * 1.6;
+              this.vel.x += nz * side * 1.6 * cs; this.vel.z += -nx * side * 1.6 * cs;
             }
           }
         }
@@ -363,21 +525,34 @@ export class Car {
     // ---- vertical ---------------------------------------------------------------------------------------
     if (this.onGround) {
       const vyG = (groundY - this.pos.y) / dt;                 // vertical speed needed to follow the road
-      const freeY = this.pos.y + this._vy * dt - 0.5 * GRAVITY * dt * dt;
-      if (freeY > groundY + 0.5 * GRAVITY * dt * dt && this._vy > vyG) {
-        // the road drops away faster than the car can fall: take off
-        this.onGround = false; this.airTime = 0;
-        this._vy *= TAKEOFF_KEEP;                              // toy-sized hops, not moon jumps
-        this.pos.y = Math.max(groundY, this.pos.y + this._vy * dt); this._vy -= GRAVITY * dt;
+      // the road drops away faster than the car can fall (its vertical speed fell by more than g / 60 within
+      // 1/60 s): take off with the speed it had back then
+      // The test looks at the road height now, 1/60 s ago and 2/60 s ago (whatever the step): the car leaves the
+      // ground when the road's climb rate fell by more than g / 60 between those two windows.
+      const now = this._gClock + dt;
+      const y1 = this._gAt(now - REF_DT), y2 = this._gAt(now - 2 * REF_DT);
+      const vyWas = clamp((y1 - y2) * REF_HZ, -25, 25);
+      if (vyWas - (groundY - y1) * REF_HZ > GRAVITY * REF_DT && this._vy > vyG) {
+        this.onGround = false; this.airTime = REF_DT - dt;
+        const vy0 = vyWas * TAKEOFF_KEEP;                      // toy-sized hops, not moon jumps
+        this.pos.y = Math.max(groundY, y1 + vy0 * REF_DT);
+        this._vy = vy0 - GRAVITY * REF_DT;
       } else {
         this.pos.y = groundY;
         this._vy = clamp(vyG, -25, 25);
         this.airTime = 0;
+        this._gPush(groundY, now);
       }
     } else {
-      this.airTime += dt;
-      this._vy -= GRAVITY * dt;
-      this.pos.y += this._vy * dt;
+      if (this._lipT >= 0) { this.airTime = this._lipT; this._lipT = -1; }   // launched this step, see _ramps()
+      else {
+        this.airTime += dt;
+        // exact parabola (CAL_VY: the constant that makes it land where the 60 Hz steps always did)
+        const g = this.glideTime > 0 ? GRAVITY * GLIDE_GRAVITY : GRAVITY;
+        this.pos.y += (this._vy - CAL_VY) * dt - 0.5 * g * dt * dt;
+        this._vy -= g * dt;
+        if (this.glideTime > 0 && this._vy < -GLIDE_SINK) this._vy = -GLIDE_SINK;
+      }
       if (this.pos.y <= groundY) {
         this.pos.y = groundY;
         this.onGround = true;
@@ -387,7 +562,9 @@ export class Car {
           this._squashVel -= Math.min(impact, 18) * 0.11;
         }
         if (this._vy > 0) this._vy = 0;
-      }
+        this._gReset(groundY, this._vy);
+        this._touchdown();
+      } else this._airTricks(dt, handbrake, steerRaw, throttleRaw, groundY);
     }
     this.vel.y = this.onGround ? 0 : this._vy;
 
@@ -397,8 +574,139 @@ export class Car {
     this.sideSpeed = this.vel.x * ch3 - this.vel.z * sh3;
     this.slip = this.sideSpeed;
 
+    this._driftCharge(dt, handbrake, throttle, spinning, carHitIn);
+
     this._animate(dt, (vf - vfPrev) / dt, handbrake);
     this._syncMesh();
+  }
+
+  // ---- drift charge (CONTRACT-FEEL.md 1.3) --------------------------------------------------------------------
+  /**
+   * A slide on the ground under power charges `driftCharge` (s) through the tiers of DRIFT_TIERS. When the slide
+   * is over (the car has straightened up for DRIFT_GRACE, or the driver lets go of the handbrake) a tier >= 1
+   * pays out DRIFT_BOOST and sets `driftBoost` for this step. Hits, a spin-out, a failed trick or falling
+   * below the speed threshold lose the charge.
+   */
+  _driftCharge(dt, handbrake, throttle, spinning, carHit) {
+    const sp = Math.hypot(this.speed, this.sideSpeed);
+    const sliding = this.onGround && this.drifting && sp > 1 && Math.abs(this.sideSpeed) > DRIFT_SLIP * sp;
+    const fast = sp > DRIFT_MIN_SPEED * this.def.topSpeed;
+    const released = this._hbPrev && !handbrake;
+    this._hbPrev = handbrake;
+    if (spinning || this.trickFailed || this.wallHit > DRIFT_LOSE_HIT || carHit > DRIFT_LOSE_HIT) {
+      this.driftCharge = 0; this.driftTier = 0; this._driftGrace = 0;
+      return;
+    }
+    if (sliding && fast && !released) {
+      if (throttle > 0.2) this.driftCharge += dt;
+      this._driftGrace = 0;
+      const ch = this.driftCharge;
+      this.driftTier = ch >= DRIFT_TIERS[2] ? 3 : ch >= DRIFT_TIERS[1] ? 2 : ch >= DRIFT_TIERS[0] ? 1 : 0;
+      return;
+    }
+    if (!(this.driftCharge > 0)) return;
+    if (this.onGround && !fast) {                       // too slow: the charge fizzles
+      this.driftCharge = 0; this.driftTier = 0; this._driftGrace = 0;
+      return;
+    }
+    this._driftGrace += dt;
+    if (released || this._driftGrace > DRIFT_GRACE) {
+      const tier = this.driftTier;
+      if (tier >= 1) {
+        const b = DRIFT_BOOST[tier - 1];
+        if (this.boostTime < b) this.boostTime = b;
+        this.driftBoost = tier;
+      }
+      this.driftCharge = 0; this.driftTier = 0; this._driftGrace = 0;
+    }
+  }
+
+  // ---- air tricks (CONTRACT-FEEL.md 1.4) ---------------------------------------------------------------------
+  /** airborne step: run the current rotation, start / chain one while the handbrake is held */
+  _airTricks(dt, handbrake, steer, throttle, groundY) {
+    if (this.spinTime > 0) { this.trick = null; return; }
+    const canStart = handbrake && this.airTime > TRICK_MIN_AIR && this.pos.y - groundY > TRICK_MIN_HEIGHT && !(this.glideTime > 0);
+    const tr = this._trick;
+    let carry = 0;
+    if (this.trick) {
+      tr.progress += dt / TRICK_TIME;
+      if (tr.progress < 1) return;
+      carry = tr.progress - 1;
+      this.trickDone = tr.name;
+      this.airTricks++;
+      this.trick = null;
+    }
+    if (!canStart) return;
+    // picked by the other inputs at this moment
+    if (steer > 0.5) { tr.name = 'roll-left'; this._trickAxis = 2; this._trickDir = -1; }
+    else if (steer < -0.5) { tr.name = 'roll-right'; this._trickAxis = 2; this._trickDir = 1; }
+    else if (throttle > 0.5) { tr.name = 'frontflip'; this._trickAxis = 0; this._trickDir = 1; }
+    else if (throttle < -0.5) { tr.name = 'backflip'; this._trickAxis = 0; this._trickDir = -1; }
+    else { tr.name = 'spin'; this._trickAxis = 1; this._trickDir = steer < 0 ? -1 : 1; }
+    tr.progress = carry;
+    this.trick = tr;
+  }
+
+  /** the step the car comes down: tricks landed / failed, clean landing, landing boost, shortcut result */
+  _touchdown() {
+    const air = this.airTime;
+    this.lastAir = air;
+    this.glideTime = 0;
+    let failed = false;
+    if (this.trick) {
+      if (this._trick.progress >= TRICK_SNAP) { this.trickDone = this._trick.name; this.airTricks++; }  // close enough: snaps to done
+      else failed = true;
+      this.trick = null;
+    }
+    const n = this.airTricks;
+    this.airTricks = 0;
+    if (failed) {
+      this.trickFailed = true;
+      this._wobble = WOBBLE_TIME;
+      this.vel.x *= 0.8; this.vel.z *= 0.8;
+    } else {
+      const sp = Math.hypot(this.vel.x, this.vel.z);
+      const off = sp > 3 ? Math.abs(wrapAngle(Math.atan2(this.vel.x, this.vel.z) - this.heading)) : 0;
+      const clean = air >= CLEAN_AIR && off < CLEAN_ANGLE;
+      this.cleanLanding = clean;
+      let b = 0;
+      if (n > 0) { this.trickLanded = n; b = Math.min(1.5, 0.45 + 0.3 * n); }
+      else if (clean) b = 0.3;
+      if (b > this.boostTime) this.boostTime = b;
+    }
+    if (this.freeFlight) {
+      this.freeFlight = false;
+      if (Math.abs(this.lateral) <= this.halfWidth - this.radius + 0.5) this.shortcutLanded = true;
+      else this.offTrack = true;
+    }
+  }
+
+  // ---- road height under the car over the last 2/60 s (ring buffer, time stamped) ----
+  _gReset(y, vy) {
+    this._gN = 0; this._gHead = 0; this._gClock = 0;
+    this._gPush(y - 2 * vy * REF_DT, -2 * REF_DT);
+    this._gPush(y - vy * REF_DT, -REF_DT);
+    this._gPush(y, 0);
+  }
+  _gPush(y, t) {
+    const h = this._gHead;
+    this._gY[h] = y; this._gT[h] = t;
+    this._gHead = (h + 1) % G_HIST;
+    if (this._gN < G_HIST) this._gN++;
+    this._gClock = t;
+  }
+  /** road height the car stood on at time t of its ground clock (interpolated; clamped to the history) */
+  _gAt(t) {
+    const Y = this._gY, T = this._gT, n = this._gN;
+    let i = (this._gHead + G_HIST - 1) % G_HIST;      // newest
+    if (t >= T[i] - 1e-9) return Y[i];
+    for (let k = 1; k < n; k++) {
+      const j = (i + G_HIST - 1) % G_HIST;             // one older
+      if (Math.abs(T[j] - t) < 1e-9) return Y[j];
+      if (T[j] < t) return Y[j] + ((Y[i] - Y[j]) * (t - T[j])) / (T[i] - T[j]);
+      i = j;
+    }
+    return Y[i];
   }
 
   /**
@@ -437,12 +745,25 @@ export class Car {
       // just rolled off the lip: fly
       const r = track.ramps[this._rampIndex];
       const along = r ? this.vel.x * r.fx + this.vel.z * r.fz : 0;
-      if (r && this._rampU > r.len - 2.5 && along > 4) {
+      const hEnd = r && r.hEnd !== undefined ? r.hEnd : r ? r.h : 0;
+      if (r && hEnd > 0.3 && this._rampU > r.len - 2.5 && along > 4) {
+        // A lip: launch. The step that notices it is somewhere past the lip, so the flight is started where the
+        // 60 Hz model starts it on average (half a 60 Hz step before the lip) and integrated up to now: the
+        // jump is the same whatever the step size and phase.
+        const slope = r.exitSlope !== undefined ? r.exitSlope : r.h / r.len;
+        const vy0 = along * slope * RAMP_LIFT + RAMP_POP;
+        const uNow = (this.pos.x - r.x) * r.fx + (this.pos.z - r.z) * r.fz;
+        const uL = r.len - along * REF_DT * 0.5;
+        const T = clamp((uNow - uL) / along, 0, dt + REF_DT);
         this.onGround = false;
-        this.airTime = 0;
-        this._vy = along * (r.h / r.len) * RAMP_LIFT + RAMP_POP;
+        this.pos.y += slope * (uL - this._rampU) + (vy0 - CAL_VY) * T - 0.5 * GRAVITY * T * T;
+        this._vy = vy0 - GRAVITY * T;
+        this._lipT = T;
+        this.airTime = T;
         this.rampJump = along;
+        if (r.shortcut === true) this.freeFlight = true;
       }
+      // (a ramp whose far end comes back down to the road, `hEnd` ~ 0, is simply driven off)
     }
     this._rampIndex = riding;
     return groundY;
@@ -486,7 +807,7 @@ export class Car {
     const y = this.pos.y;
     const vy = this._pupY === undefined ? 0 : clamp((y - this._pupY) / dt, -25, 25);
     this._pupY = y;
-    if (this.onGround) { this._vy += (vy - this._vy) * Math.min(1, 12 * dt); this.airTime = 0; }
+    if (this.onGround) { this._vy += (vy - this._vy) * ease(12, dt); this.airTime = 0; }
     else { this._vy = Number.isFinite(this.vel.y) ? this.vel.y : vy; this.airTime += dt; }
 
     const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
@@ -512,15 +833,24 @@ export class Car {
       pitchT = clamp(Math.atan2(this._vy, Math.max(6, Math.abs(vf))) * 0.55, -0.45, 0.45);
     }
     pitchT = clamp(pitchT, -0.5, 0.5);
-    this._pitch += (pitchT - this._pitch) * Math.min(1, (this.onGround ? 10 : 5) * dt);
+    this._pitch += (pitchT - this._pitch) * ease(this.onGround ? 10 : 5, dt);
 
     // body roll (lean out of the corner) and pitch (squat / dive)
     const latAcc = this.onGround ? this.yawRate * vf - this.slip * 2.0 : 0;
     const rollT = clamp(latAcc * 0.0035 * this._rollGain, -0.2, 0.2);
     const pitchB = clamp(-ax * 0.0025 * this._rollGain, -0.1, 0.12);
-    const k = Math.min(1, 9 * dt);
+    const k = ease(9, dt);
     this._bodyRoll += (rollT - this._bodyRoll) * k;
     this._bodyPitch += (pitchB - this._bodyPitch) * k;
+
+    // rough surfaces shake the body (visual only)
+    const sf = this.onGround ? this.surface : null;
+    if (sf && sf.bump > 0 && Math.abs(vf) > 2) {
+      this._bumpPhase += Math.abs(vf) * dt * 2.3;
+      const a = sf.bump * Math.min(1, Math.abs(vf) / 15);
+      this._bumpY = a * 0.035 * (Math.sin(this._bumpPhase * 1.7) + Math.sin(this._bumpPhase * 2.9 + 1));
+      this._bodyRoll += a * 0.02 * Math.sin(this._bumpPhase * 2.3 + 2);
+    } else this._bumpY = 0;
 
     // landing squash spring
     this._squashVel += (-260 * this._squash - 16 * this._squashVel) * dt;
@@ -541,11 +871,25 @@ export class Car {
   _syncMesh() {
     const m = this.mesh;
     m.position.copy(this.pos);
-    m.rotation.set(-this._pitch, this.heading + this._spinVis, 0, 'YXZ');
+    const tr = this.trick;
+    if (tr) {
+      // air trick: a visual rotation about the car's centre (heading and velocity are untouched)
+      const ang = this._trickDir * TWO_PI * tr.progress;
+      _qB.setFromEuler(_eu.set(-this._pitch, this.heading + this._spinVis, 0, 'YXZ'));
+      _qT.setFromAxisAngle(this._trickAxis === 0 ? AXIS_X : this._trickAxis === 1 ? AXIS_Y : AXIS_Z, ang);
+      m.quaternion.copy(_qB).multiply(_qT);
+      const ph = TRICK_PIVOT * (this.sizeMul > 0 ? this.sizeMul : 1);
+      _tv.set(0, ph, 0).applyQuaternion(_qT);
+      _tv.set(-_tv.x, ph - _tv.y, -_tv.z).applyQuaternion(_qB);
+      m.position.add(_tv);
+    } else {
+      const wob = this._wobble > 0 ? Math.sin(this._wobble * 34) * 0.16 * (this._wobble / WOBBLE_TIME) : 0;
+      m.rotation.set(-this._pitch, this.heading + this._spinVis, wob, 'YXZ');
+    }
     const body = this._body;
     if (body) {
       body.rotation.set(this._bodyPitch, 0, this._bodyRoll);
-      body.position.y = this._squash;
+      body.position.y = this._squash + this._bumpY;
     }
     const w = this._wheels;
     if (w) {

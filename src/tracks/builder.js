@@ -677,7 +677,12 @@ function buildBoostPads(ctx) {
   const pads = [], geos = [];
   const half = Math.max(2, Math.round(3 / line.seg));
   // every ramp gets a speed strip in its lane a little before it (unless the ramp says pad: false)
-  const rampPads = ctx.ramps.filter((r) => r.pad).map((r) => ({ t: r.t - r.padGap / line.L, lat: r.lat }));
+  const tmp = new THREE.Vector3();
+  const rampPads = ctx.ramps.filter((r) => r.pad).map((r) => {
+    if (!r.yaw) return { t: r.t - r.padGap / line.L, lat: r.lat };
+    const p = ctx.project(tmp.set(r.x - r.fx * r.padGap, 0, r.z - r.fz * r.padGap), r.t); // on the ramp's own axis
+    return { t: p.t, lat: p.lateral };
+  });
   for (const b of (def.boostAt || []).concat(rampPads)) {
     const i = ((Math.round(b.t * line.N) % line.N) + line.N) % line.N, lat = b.lat || 0;
     geos.push(ribbonGeo(line, i - half, half * 2, () => lat - 2.3, () => lat + 2.3, 0.05, 1, 2));
@@ -709,10 +714,48 @@ function buildBoostPads(ctx) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Jump ramps: rigid wedges ("kickers") standing on the road, low edge first. In ramp space u runs along the
-// ramp's heading from the low front edge (0) to the lip (len), v across it (+ = left). The surface sits
-// h * u / len above the road; the sides and the back are solid. Cars use rampContact() via track.rampContact.
+// Jump ramps: rigid bodies standing on the road, low edge first. In ramp space u runs along the ramp's heading
+// from the low front edge (0) to the far end (len), v across it (+ = left). The surface follows a piecewise
+// linear height profile [[u, h], ...] above the road; the sides and (when hEnd > 0) the back are solid.
+//   kicker: a plain wedge                       mega: long, high, steeper toward the lip
+//   table:  up-slope, flat top, down-slope (hEnd = 0: nothing to fall off, safe at any speed)
+// Cars use rampContact() via track.rampContact.
 // ---------------------------------------------------------------------------------------------
+
+/** Flight model of the cars (src/cars/car.js: GRAVITY, RAMP_LIFT, RAMP_POP, TAKEOFF_KEEP) + reference speeds. */
+export const FLIGHT = { gravity: 30, lift: 1.05, pop: 2.0, crestKeep: 0.8, vPlain: 31, vBoost: 44, vCheck: 46 };
+
+export const RAMP_TYPES = {
+  kicker: { w: 5, len: 7, h: 1.7 },
+  mega: { w: 5.5, len: 14, h: 2.6 },
+  table: { w: 5.5, len: 22, h: 1.5 },
+};
+
+function rampProfile(type, len, h) {
+  if (type === 'mega') {
+    const K = 8, p = [];
+    for (let k = 0; k <= K; k++) { const x = k / K; p.push([x * len, h * (0.3 * x + 0.7 * x * x)]); }
+    return p;
+  }
+  if (type === 'table') { const a = len * 0.32, b = len * 0.36; return [[0, 0], [a, h], [a + b, h], [len, 0]]; }
+  return [[0, 0], [len, h]];
+}
+
+/**
+ * Ballistic estimate of a jump at speed v along the ramp (flat road): where the car leaves (u0, h0), its
+ * vertical speed, air time, apex (apexU, apexH) and landing point (land), all in ramp space.
+ */
+export function rampFlight(r, v, out = {}) {
+  const g = FLIGHT.gravity;
+  let u0, h0, vy;
+  if (r.hEnd > 0.3) { u0 = r.len; h0 = r.hEnd; vy = v * r.exitSlope * FLIGHT.lift + FLIGHT.pop; }
+  else { u0 = r.crestU; h0 = r.h; vy = v * r.crestSlope * FLIGHT.crestKeep; } // rolls off the crest of the up-slope
+  const T = (vy + Math.sqrt(vy * vy + 2 * g * h0)) / g;
+  out.u0 = u0; out.h0 = h0; out.vy = vy; out.time = T;
+  out.apexU = u0 + (v * vy) / g; out.apexH = h0 + (vy * vy) / (2 * g);
+  out.land = u0 + v * T; out.dist = v * T;
+  return out;
+}
 
 /** First ramp whose footprint, grown by `pad`, contains (x, z): fills `out` and returns it, else null. */
 export function rampContact(ramps, x, z, pad = 0, out = {}) {
@@ -725,44 +768,105 @@ export function rampContact(ramps, x, z, pad = 0, out = {}) {
     if (v < -r.hw - pad || v > r.hw + pad) continue;
     const uc = u < 0 ? 0 : u > r.len ? r.len : u;
     out.index = i; out.ramp = r; out.u = u; out.v = v;
-    out.h = (r.h * uc) / r.len;                      // surface height above the road at (clamped) u
+    const P = r.profile;
+    if (P.length === 2) {                              // wedge
+      out.h = (r.h * uc) / r.len;
+      out.slope = r.h / r.len;
+    } else {                                           // surface height above the road at (clamped) u
+      let k = 1;
+      while (k < P.length - 1 && uc > P[k][0]) k++;
+      const a = P[k - 1], b = P[k], s = (b[1] - a[1]) / (b[0] - a[0]);
+      out.h = a[1] + s * (uc - a[0]);
+      out.slope = s;
+    }
     out.inside = u >= 0 && u <= r.len && v >= -r.hw && v <= r.hw;
     return out;
   }
   return null;
 }
 
+const RAMP_LOOKS = {
+  mega: { top: [0x7a3ff2, 0xffffff], side: 0x241a4d, lip: 0xffd21f },
+  table: { top: [0x35b56a, 0xfff6dc], side: 0x1f6f8c, lip: 0xffffff },
+  shortcut: { top: [0xff2bd0, 0x1b1b22], side: 0xffd21f, lip: 0xffffff },
+};
+
 function buildRamps(ctx) {
   const { def, line } = ctx;
+  const { N, L, seg, head } = line;
+  const tmp = new THREE.Vector3(), pr = {};
+  const wrapA = (d) => { while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
   for (const d of def.rampAt || []) {
-    const i = ((Math.round(d.t * line.N) % line.N) + line.N) % line.N;
-    const lat = d.lat || 0, head = line.head[i];
-    const fx = Math.sin(head), fz = Math.cos(head);
-    ctx.ramps.push({
+    const type = d.type || 'kicker';
+    const T = RAMP_TYPES[type];
+    if (!T) throw new Error(`track ${def.id}: unknown ramp type '${type}'`);
+    const i = ((Math.round(d.t * N) % N) + N) % N;
+    const lat = d.lat || 0, yaw = d.yaw || 0, heading = head[i] + yaw;
+    const fx = Math.sin(heading), fz = Math.cos(heading);
+    const len = d.len || T.len, h = d.h || T.h;
+    const profile = rampProfile(type, len, h);
+    const n = profile.length, last = profile[n - 1], prev = profile[n - 2];
+    const r = {
       x: line.px[i] + line.rx[i] * lat, z: line.pz[i] + line.rz[i] * lat, y: line.py[i],
-      heading: head, fx, fz, lx: fz, lz: -fx,
-      len: d.len || 7, hw: (d.w || 5) / 2, h: d.h || 1.7,
-      t: i / line.N, lat, pad: d.pad !== false, padGap: d.padGap || 16,
-    });
+      heading, fx, fz, lx: fz, lz: -fx,
+      len, hw: (d.w || T.w) / 2, h,
+      t: i / N, lat, pad: d.pad !== false, padGap: d.padGap || 16,
+      type, profile, hEnd: last[1], exitSlope: (last[1] - prev[1]) / (last[0] - prev[0]),
+      shortcut: !!d.shortcut, yaw,
+      crestU: profile[1][0], crestSlope: (profile[1][1] - profile[0][1]) / (profile[1][0] - profile[0][0]),
+      hoop: d.hoop !== undefined ? !!d.hoop : type !== 'table', crate: d.crate !== undefined ? !!d.crate : type !== 'table',
+      colors: d.colors || null,
+    };
+    // ---- placement checks: the whole footprint on the road, and room for the boosted flight ----
+    for (const [u, v] of [[0, -r.hw], [0, r.hw], [len, -r.hw], [len, r.hw]]) {
+      const p = ctx.project(tmp.set(r.x + fx * u + r.lx * v, 0, r.z + fz * u + r.lz * v), r.t, pr);
+      if (Math.abs(p.lateral) > p.halfWidth - 0.2) throw new Error(`track ${def.id}: ${type} ramp at t=${d.t} does not fit on the road (corner lateral ${p.lateral.toFixed(2)})`);
+    }
+    const fl = rampFlight(r, FLIGHT.vCheck);
+    r.flight = fl.land;                                  // u of the boosted touchdown (estimate)
+    if (r.shortcut) {
+      // free flight across the infield: the boosted arc must come down on the road, roughly along it
+      const fb = rampFlight(r, FLIGHT.vBoost);
+      const p = ctx.project(tmp.set(r.x + fx * fb.land, 0, r.z + fz * fb.land), undefined, pr);
+      const j = Math.round(p.t * N) % N;
+      if (Math.abs(p.lateral) > p.halfWidth - 1.5) throw new Error(`track ${def.id}: shortcut ramp at t=${d.t} lands off the road (lateral ${p.lateral.toFixed(1)} of ${p.halfWidth.toFixed(1)})`);
+      if (Math.abs(wrapA(head[j] - heading)) > 0.61) throw new Error(`track ${def.id}: shortcut ramp at t=${d.t} lands across the road (${(wrapA(head[j] - heading) * 57.3).toFixed(0)}°)`);
+      r.landT = p.t;
+    } else {
+      if (Math.abs(yaw) > 0.2) throw new Error(`track ${def.id}: ramp at t=${d.t}: only shortcut ramps may be yawed this much`);
+      const steps = Math.ceil((fl.land + 4) / seg);
+      for (let k = -Math.round(4 / seg); k <= steps; k++) {
+        const bend = Math.abs(wrapA(head[(((i + k) % N) + N) % N] - head[i]));
+        if (bend > 0.21) throw new Error(`track ${def.id}: ${type} ramp at t=${d.t} needs ${fl.land.toFixed(0)} units of straight road, but it bends ${(bend * 57.3).toFixed(0)}° after ${(k * seg).toFixed(0)}`);
+      }
+    }
+    ctx.ramps.push(r);
   }
   if (!ctx.ramps.length) return;
-  const C = { top: [0xffd21f, 0xe53a2f], side: 0x2b7de9, lip: 0xffffff, ...(def.ramp || {}) };
-  const top = C.top.map(col), side = col(C.side), lip = col(C.lip), dark = col(C.side).multiplyScalar(0.62);
+  const base = { top: [0xffd21f, 0xe53a2f], side: 0x2b7de9, lip: 0xffffff, ...(def.ramp || {}) };
   const pos = [], colr = [];
   const tri = (a, b, c, k) => { pos.push(...a, ...b, ...c); for (let q = 0; q < 3; q++) colr.push(k.r, k.g, k.b); };
   const quad = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
-  const tmp = new THREE.Vector3();
   for (const r of ctx.ramps) {
-    // world point at ramp (u, v), `up` above the road surface there (the wedge follows the road under it)
+    const C = r.type === 'kicker' && !r.shortcut ? base : { ...RAMP_LOOKS[r.shortcut ? 'shortcut' : r.type], ...((def.rampLooks || {})[r.type] || {}), ...(r.colors || {}) };
+    const top = C.top.map(col), side = col(C.side), lip = col(C.lip), dark = col(C.side).multiplyScalar(0.62);
+    // world point at ramp (u, v), `up` above the road surface there (the ramp follows the road under it)
     const P = (u, v, up) => {
       const x = r.x + r.fx * u + r.lx * v, z = r.z + r.fz * u + r.lz * v;
       return [x, ctx.project(tmp.set(x, 0, z), r.t).y + up, z];
     };
-    const S = 8; // stripes along the slope
-    for (let k = 0; k < S; k++) {
-      const u0 = (k / S) * r.len, u1 = ((k + 1) / S) * r.len;
-      const h0 = (r.h * u0) / r.len + 0.03, h1 = (r.h * u1) / r.len + 0.03;
-      const c = k === S - 1 ? lip : top[k % top.length];
+    // slices along the ramp: every profile node, and at most ~0.9 units apart; stripes of ~len / 8
+    const us = [], hs = [];
+    for (let k = 0; k < r.profile.length - 1; k++) {
+      const a = r.profile[k], b = r.profile[k + 1], m = Math.max(1, Math.ceil((b[0] - a[0]) / 0.9));
+      for (let q = 0; q < m; q++) { us.push(a[0] + ((b[0] - a[0]) * q) / m); hs.push(a[1] + ((b[1] - a[1]) * q) / m); }
+    }
+    us.push(r.len); hs.push(r.hEnd);
+    const S = Math.max(8, Math.round(r.len / 1.75));
+    for (let k = 0; k < us.length - 1; k++) {
+      const u0 = us[k], u1 = us[k + 1], h0 = hs[k] + 0.03, h1 = hs[k + 1] + 0.03;
+      const stripe = Math.min(S - 1, Math.floor(((u0 + u1) / 2 / r.len) * S));
+      const c = stripe === S - 1 && r.hEnd > 0.3 ? lip : top[stripe % top.length];
       // top (counter-clockwise seen from above: normal up)
       quad(P(u0, -r.hw, h0), P(u1, -r.hw, h1), P(u1, r.hw, h1), P(u0, r.hw, h0), c);
       // sides
@@ -770,8 +874,10 @@ function buildRamps(ctx) {
       quad(P(u0, -r.hw, -0.05), P(u1, -r.hw, -0.05), P(u1, -r.hw, h1), P(u0, -r.hw, h0), side);
     }
     // back face under the lip
-    const H = r.h + 0.03;
-    quad(P(r.len, -r.hw, -0.05), P(r.len, r.hw, -0.05), P(r.len, r.hw, H), P(r.len, -r.hw, H), dark);
+    if (r.hEnd > 0.02) {
+      const H = r.hEnd + 0.03;
+      quad(P(r.len, -r.hw, -0.05), P(r.len, r.hw, -0.05), P(r.len, r.hw, H), P(r.len, -r.hw, H), dark);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
@@ -865,6 +971,336 @@ function buildKickables(ctx) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Hoops + air crates: a glowing ring at the apex of the BOOSTED flight of a ramp, an item crate at the apex
+// of the plain one (track.pickupSpots entries with .air = true). Heights are where the car's centre passes.
+// ---------------------------------------------------------------------------------------------
+const CAR_CENTRE = 0.5;
+
+function rampAirPoint(ctx, r, v, out) {
+  const f = rampFlight(r, v);
+  const tmp = new THREE.Vector3(r.x + r.fx * r.len, 0, r.z + r.fz * r.len);
+  const yLip = ctx.project(tmp, r.t).y;                        // flights start from the road height at the lip
+  out.set(r.x + r.fx * f.apexU, yLip + f.apexH + CAR_CENTRE, r.z + r.fz * f.apexU);
+  return f;
+}
+
+function buildAirCrates(ctx, pickupSpots) {
+  for (const r of ctx.ramps) {
+    if (!r.crate || r.hEnd <= 0.3) continue;
+    const v = new THREE.Vector3();
+    rampAirPoint(ctx, r, FLIGHT.vPlain, v);
+    v.air = true;
+    pickupSpots.push(v);
+  }
+}
+
+function buildHoops(ctx) {
+  const hoops = [], views = [];
+  const list = ctx.ramps.filter((r) => r.hoop && r.hEnd > 0.3);
+  if (!list.length) return { hoops, hit() {} };
+  const H = { color: 0x35e0ff, flash: 0xffffff, ...(ctx.def.hoop || {}) };
+  const tmp = new THREE.Vector3();
+  for (const r of list) {
+    const radius = r.type === 'mega' ? 2.6 : 2.3;
+    rampAirPoint(ctx, r, FLIGHT.vBoost, tmp);
+    const t = ctx.project(tmp).t;
+    const hoop = { x: tmp.x, y: tmp.y, z: tmp.z, heading: r.heading, radius, t, ramp: ctx.ramps.indexOf(r) };
+    const g = new THREE.Group();
+    g.name = 'hoop';
+    const ringMat = new THREE.MeshBasicMaterial({ color: r.shortcut ? 0xff5ad8 : H.color });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.25, 0.25, 8, 30), ringMat);
+    const filmMat = new THREE.MeshBasicMaterial({ color: ringMat.color.getHex(), transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const film = new THREE.Mesh(new THREE.CircleGeometry(radius, 26), filmMat);
+    ring.name = film.name = 'hoop';
+    film.renderOrder = 3;
+    g.add(ring, film);
+    g.position.set(hoop.x, hoop.y, hoop.z);
+    g.rotation.y = r.heading;
+    ctx.add(g);
+    hoops.push(hoop);
+    views.push({ g, ring, ringMat, filmMat, base: ringMat.color.clone(), flash: new THREE.Color(H.flash), pop: 0, phase: hoops.length * 1.9 });
+  }
+  ctx.onUpdate((dt, time) => {
+    for (const v of views) {
+      if (v.pop > 0) v.pop = Math.max(0, v.pop - dt * 2.2);
+      const k = v.pop * v.pop;
+      v.g.scale.setScalar(1 + 0.035 * Math.sin(time * 4 + v.phase) + 0.45 * k);
+      v.ring.rotation.z = time * 0.9 + v.phase;
+      v.ringMat.color.copy(v.base).lerp(v.flash, k);
+      v.filmMat.opacity = 0.14 + 0.05 * Math.sin(time * 6 + v.phase) + 0.6 * k;
+    }
+  });
+  return { hoops, hit(i) { if (views[i]) views[i].pop = 1; } };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Surfaces: zones of the road with their own grip / drag, drawn as decals. def.surfacesAt:
+//   [{ t0, t1, lat0, lat1, kind }]  (t0 -> t1 in racing direction, lateral range, + = `right`)
+// grip multiplies lateral grip, drag cuts the top speed (1 - drag), bump (0..1) shakes the body, color = dust.
+// ---------------------------------------------------------------------------------------------
+export const SURFACES = {
+  sand: { grip: 0.75, drag: 0.22, bump: 0.5, color: 0xe6c88c },
+  ice: { grip: 0.38, drag: 0, bump: 0, color: 0xdff1ff },
+  mud: { grip: 0.62, drag: 0.3, bump: 0.7, color: 0x6b4a2b },
+  carpet: { grip: 1.15, drag: 0.15, bump: 0.25, color: 0xc86a8a },
+  spill: { grip: 0.5, drag: 0.04, bump: 0, color: 0xf4f1e6 },
+  snow: { grip: 0.7, drag: 0.18, bump: 0.35, color: 0xffffff },
+  grass: { grip: 0.8, drag: 0.16, bump: 0.6, color: 0x5fae3c },
+};
+const SURFACE_LOOK = {
+  sand: { roughness: 1, opacity: 0.96 }, ice: { roughness: 0.08, metalness: 0.25, opacity: 0.8 },
+  mud: { roughness: 0.55, opacity: 0.96 }, carpet: { roughness: 1, opacity: 1 },
+  spill: { roughness: 0.05, metalness: 0.1, opacity: 0.82 }, snow: { roughness: 0.9, opacity: 0.95 },
+  grass: { roughness: 1, opacity: 0.95 },
+};
+
+function buildSurfaces(ctx) {
+  const { def, line } = ctx;
+  const { N, L, seg, hw } = line;
+  const zones = [];
+  const mats = {};
+  for (const d of def.surfacesAt || []) {
+    const K = SURFACES[d.kind];
+    if (!K) throw new Error(`track ${def.id}: unknown surface '${d.kind}'`);
+    const t0 = d.t0 - Math.floor(d.t0);
+    let span = d.t1 - d.t0;
+    span -= Math.floor(span);
+    const i0 = Math.round(t0 * N), count = Math.max(2, Math.round(span * N));
+    const hwMin = hw[i0 % N];
+    const lat0 = Math.max(-hwMin, d.lat0 ?? -hwMin), lat1 = Math.min(hwMin, d.lat1 ?? hwMin);
+    // a zone that reaches the kerb also covers the strip a car can still reach beyond the white line
+    const z = {
+      kind: d.kind, ...K, color: d.color ?? K.color, name: d.name || d.kind,
+      t0, t1: (t0 + span) % 1, span, lat0, lat1,
+      latMin: lat0 <= -hwMin + 0.01 ? -1e9 : lat0, latMax: lat1 >= hwMin - 0.01 ? 1e9 : lat1,
+      length: span * L, width: lat1 - lat0,
+    };
+    zones.push(z);
+    // decal: rounded ends, slightly wobbly edges
+    const ends = Math.min(3, (count * seg) / 3), tint = col(d.tint ?? z.color);
+    const edge = (i, side) => {
+      const k = (((i - i0) % N) + N) % N, dEnd = Math.min(k, count - k) * seg;
+      const f = dEnd >= ends ? 1 : Math.sqrt(Math.max(0, 1 - (1 - dEnd / ends) ** 2));
+      const mid = (lat0 + lat1) / 2, half = ((lat1 - lat0) / 2) * (0.25 + 0.75 * f);
+      const atKerb = side < 0 ? lat0 <= -hwMin + 0.01 : lat1 >= hwMin - 0.01;
+      const wob = atKerb ? 0 : 0.28 * Math.sin(k * 0.9 + side * 1.3) + 0.16 * Math.sin(k * 2.3 + side);
+      return atKerb ? side * hw[i] : mid + side * (half + wob * f);
+    };
+    const geo = ribbonGeo(line, i0, count, (i) => edge(i, -1), (i) => edge(i, 1), 0.028, 1, Math.max(1, Math.round((count * seg) / Math.max(2, lat1 - lat0))));
+    let mat = mats[d.kind];
+    if (!mat) {
+      const tex = ctx.tex(128, 128, TX.drawSurface(d.kind), { aniso: 4 });
+      const look = SURFACE_LOOK[d.kind];
+      mat = mats[d.kind] = new THREE.MeshStandardMaterial({
+        map: tex, color: tex ? 0xffffff : tint, roughness: look.roughness, metalness: look.metalness || 0,
+        transparent: look.opacity < 1, opacity: look.opacity, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      });
+    }
+    const m = new THREE.Mesh(geo, mat);
+    m.receiveShadow = true;
+    m.renderOrder = 1;
+    m.name = 'surface';
+    ctx.add(m);
+  }
+  const n = zones.length;
+  /** zone under track parameter t (0..1) and lateral offset, or null. Allocation free. */
+  const surfaceAt = (t, lateral) => {
+    for (let i = 0; i < n; i++) {
+      const z = zones[i];
+      if (lateral < z.latMin || lateral > z.latMax) continue;
+      let d = t - z.t0;
+      if (d < 0) d += 1;
+      if (d <= z.span) return z;
+    }
+    return null;
+  };
+  return { zones, surfaceAt };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Moving hazards. def.hazardsAt: [{ kind, name, mode: 'bump' | 'spin', radius, t, path, draw(batch, h), ... }]
+//   path 'cross': parks beside the road, crosses it at `speed`, parks on the other side for `wait` s, comes back
+//   path 'sweep': stays on the road, patrols from kerb to kerb with a rest of `wait` s at each
+//   path 'orbit': circles on the road (centre lateral `lat`, radius `orbit`, one lap in `period` s)
+// Everything is a pure function of the hazard clock (track.setHazardTime): the same time gives the same world.
+// ---------------------------------------------------------------------------------------------
+const HAZARD_WARN = 1.2;
+
+function buildHazards(ctx) {
+  const { def, line } = ctx;
+  const list = def.hazardsAt || [];
+  const hazards = [], views = [];
+  const s = { pos: new THREE.Vector3(), tangent: new THREE.Vector3(), right: new THREE.Vector3(), halfWidth: 0 };
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0x401010 });
+  const lampGeo = new THREE.SphereGeometry(0.42, 10, 8);
+  for (const d of list) {
+    const radius = d.radius || 1.4, path = d.path || 'cross';
+    ctx.sample(d.t, s);
+    const hw = s.halfWidth, edge = hw + 1.3;               // the cars' reach: main.js lets them onto the kerb strip
+    const h = {
+      kind: d.kind, name: d.name || d.kind, x: 0, y: 0, z: 0, radius, vx: 0, vz: 0,
+      mode: d.mode === 'spin' ? 'spin' : 'bump', active: false, warn: false,
+      t: d.t - Math.floor(d.t), path, period: 0, lateral: 0, heading: 0,
+    };
+    const v = { h, d, hw, edge, group: null, ring: null, ringMat: null, strip: null, lamps: [] };
+    if (path === 'cross') {
+      v.D = hw + ctx.edgeTotal + radius + (d.park ?? 1.2);    // parking spot: clear of the barrier
+      v.speed = d.speed || 9; v.wait = d.wait ?? 4; v.Tc = (2 * v.D) / v.speed;
+      h.period = 2 * (v.wait + v.Tc);
+      for (const side of [-1, 1]) {
+        const px = s.pos.x + s.right.x * side * v.D, pz = s.pos.z + s.right.z * side * v.D;
+        ctx.reserve('hazard-park', px, pz, radius + 0.8, true);
+        // warning lamp on a post, just up the road from the crossing
+        const la = side * (hw + ctx.edgeTotal + 0.55), back = radius + 1.4;
+        const lx = s.pos.x + s.right.x * la - s.tangent.x * back, lz = s.pos.z + s.right.z * la - s.tangent.z * back;
+        ctx.batch.cyl('matte', 0.16, 0.2, 3.3 + Math.max(0, s.pos.y), lx, 0, lz, 0x30343f, 8);
+        ctx.batch.box('matte', 0.9, 0.9, 0.5, lx, s.pos.y + 2.9, lz, 0x1b1b22, Math.atan2(s.tangent.x, s.tangent.z));
+        ctx.reserve('hazard-lamp', lx, lz, 0.4, false);
+        const lamp = new THREE.Mesh(lampGeo, lampMat);
+        lamp.position.set(lx - s.tangent.x * 0.3, s.pos.y + 3.35, lz - s.tangent.z * 0.3);
+        lamp.name = 'hazard-fx';
+        ctx.add(lamp);
+        v.lamps.push(lamp);
+      }
+      // hatched strip across the road where it crosses
+      const i0 = Math.round(h.t * line.N), half = Math.max(2, Math.round((radius + 0.9) / line.seg));
+      const tex = ctx.tex(128, 128, TX.drawHazardStripes(d.stripe || '#ffd21f'), { aniso: 4 });
+      v.stripMat = new THREE.MeshBasicMaterial({
+        map: tex, color: tex ? 0xffffff : 0xffd21f, transparent: true, opacity: 0.4, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+      });
+      v.strip = new THREE.Mesh(ribbonGeo(line, i0 - half, half * 2, (i) => -line.hw[i], (i) => line.hw[i], 0.04, Math.round(hw / (radius + 0.9)), 1), v.stripMat);
+      v.strip.name = 'hazard-fx';
+      v.strip.renderOrder = 2;
+      ctx.add(v.strip);
+    } else if (path === 'sweep') {
+      v.A = hw - radius - (d.margin ?? 0.2);                  // rests tucked against the kerb
+      v.speed = d.speed || 5; v.wait = d.wait ?? 2.5; v.Tc = (2 * v.A) / v.speed;
+      h.period = 2 * (v.wait + v.Tc);
+    } else if (path === 'orbit') {
+      v.R = d.orbit || 3.5; v.lat = d.lat || 0;
+      h.period = d.period || 6;
+      if (Math.abs(v.lat) + v.R + radius > hw) throw new Error(`track ${def.id}: hazard '${h.kind}' orbits off the road`);
+    } else throw new Error(`track ${def.id}: unknown hazard path '${path}'`);
+    v.offset = d.phase || 0;
+    // the body: drawn by the track around the origin, facing +Z, standing on y = 0
+    const b = new Batch();
+    d.draw(b, h);
+    const g = new THREE.Group();
+    g.name = 'hazard';
+    v.body = new THREE.Group();
+    for (const m of b.build(ctx.mats, ctx.flags)) { m.name = 'hazard'; m.geometry.computeBoundingSphere(); v.body.add(m); }
+    g.add(v.body);
+    ctx.add(g);
+    v.group = g;
+    // glow ring on the ground under it (the telegraph that travels with the hazard)
+    v.ringMat = new THREE.MeshBasicMaterial({ color: d.glow ?? 0xff5a3c, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    v.ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.95, radius * 1.3, 26).rotateX(-Math.PI / 2), v.ringMat);
+    v.ring.position.y = 0.09;
+    v.ring.renderOrder = 3;
+    v.ring.name = 'hazard-fx';
+    g.add(v.ring);
+    hazards.push(h);
+    views.push(v);
+  }
+
+  let enabled = true, clock = 0;
+  const wallH = def.wall.height;
+  const place = (v, time) => {
+    const h = v.h, d = v.d;
+    let tau = (time + v.offset) % h.period;
+    if (tau < 0) tau += h.period;
+    let lat = 0, along = 0, dLat = 0, dAlong = 0, warn = false, tele = false, active = true, lift = 0, climb = 1;
+    if (h.path === 'orbit') {
+      const a = (tau / h.period) * TAU, w = TAU / h.period;
+      lat = v.lat + v.R * Math.cos(a); along = v.R * Math.sin(a);
+      dLat = -v.R * w * Math.sin(a); dAlong = v.R * w * Math.cos(a);
+    } else {
+      // half cycle: rest at one side, then travel to the other
+      const A = h.path === 'cross' ? v.D : v.A, halfP = v.wait + v.Tc;
+      const second = tau >= halfP, u = second ? tau - halfP : tau, dir = second ? -1 : 1;
+      if (u < v.wait) { lat = -dir * A; }
+      else { lat = -dir * A + dir * v.speed * (u - v.wait); dLat = dir * v.speed; }
+      if (h.path === 'cross') {
+        const reach = v.edge + h.radius;                       // overlaps the cars' part of the road inside this
+        active = dLat !== 0 && Math.abs(lat) < reach;
+        const tIn = v.wait + (A - reach) / v.speed;            // moment it enters the road
+        warn = tele = -dir * lat >= reach && u > tIn - HAZARD_WARN;   // still on the side it starts from, about to come in
+        // an elevated road is a slab: it scrambles up the side on the way in and back down on the way out
+        const far = Math.abs(lat) - (v.hw + ctx.edgeTotal);
+        if (far > 0) { const k = Math.min(1, far / (A - v.hw - ctx.edgeTotal)); climb = 1 - k * k * (3 - 2 * k); }
+        // climbs over the barrier
+        const over = Math.abs(lat) - v.hw;
+        if (over > -0.4 && over < ctx.edgeTotal + h.radius + 0.4) {
+          const k = (over + 0.4) / (ctx.edgeTotal + h.radius + 0.8);
+          lift = (d.climb ?? 1) * wallH * Math.sin(Math.PI * k) ** 0.6;
+        }
+      } else {
+        tele = u < v.wait && u > v.wait - HAZARD_WARN;         // lives on the road (always `active`): the ring just blinks before it sets off
+      }
+    }
+    ctx.sample(h.t + along / line.L, s);
+    h.lateral = lat;
+    h.x = s.pos.x + s.right.x * lat; h.z = s.pos.z + s.right.z * lat;
+    const outside = Math.abs(lat) > v.hw + ctx.edgeTotal;
+    h.y = s.pos.y * climb + lift;
+    const tl = Math.hypot(s.tangent.x, s.tangent.z) || 1;
+    h.vx = s.right.x * dLat + (s.tangent.x / tl) * dAlong; h.vz = s.right.z * dLat + (s.tangent.z / tl) * dAlong;
+    h.active = enabled && active; h.warn = enabled && warn;
+    // ---- view ----
+    const g = v.group;
+    g.visible = enabled;
+    g.position.set(h.x, h.y, h.z);
+    const moving = h.vx * h.vx + h.vz * h.vz > 1e-6;
+    if (h.path === 'cross' || h.path === 'sweep') {
+      // faces the way it goes (or will go next); `face` turns the model (a crab walks sideways)
+      const dir = dLat !== 0 ? Math.sign(dLat) : lat < 0 ? 1 : -1;
+      h.heading = Math.atan2(s.right.x * dir, s.right.z * dir) + (d.face || 0);
+    } else if (moving) h.heading = Math.atan2(h.vx, h.vz) + (d.face || 0);
+    const body = v.body;
+    body.rotation.set(0, d.spin ? tau * d.spin : h.heading, 0);
+    body.position.y = d.bob && (moving || d.spin) ? Math.abs(Math.sin(tau * (d.bobRate || 9))) * d.bob : 0;
+    if (d.roll && h.path !== 'orbit') {                        // rolls like a ball: about the road direction
+      const turn = lat / (d.rollRadius || h.radius);
+      body.rotation.set(turn * s.tangent.z / tl, 0, -turn * s.tangent.x / tl);
+      body.position.y = d.rollRadius || h.radius;
+    }
+    if (d.tilt) { body.rotation.x = Math.sin(tau * 5) * d.tilt; body.rotation.z = Math.cos(tau * 5) * d.tilt; }
+    if (d.animate) d.animate(body, tau, h);
+    v.ring.visible = !outside;
+    const blink = Math.sin(time * 14) > 0;
+    tele = enabled && tele;
+    v.ringMat.opacity = tele ? (blink ? 0.85 : 0.2) : h.active ? 0.45 + 0.2 * Math.sin(time * 7) : 0.18;
+    if (v.stripMat) v.stripMat.opacity = tele || (h.active && h.path === 'cross') ? (blink ? 0.95 : 0.35) : 0.3;
+    return tele || (h.active && h.path === 'cross');
+  };
+  const setTime = (time) => {
+    clock = +time || 0;
+    let alarm = false;
+    for (const v of views) if (place(v, clock)) alarm = true;
+    lampMat.color.setHex(alarm && enabled ? (Math.sin(clock * 14) > 0 ? 0xff2a1a : 0x5a1410) : 0x401010);
+  };
+  setTime(0);
+  return {
+    hazards,
+    setTime,
+    setEnabled(on) { enabled = !!on; setTime(clock); },
+  };
+}
+
+/** Keep scenery out of the flight path of shortcut ramps: a row of solid footprints from the lip to the landing. */
+function reserveCorridors(ctx) {
+  for (const r of ctx.ramps) {
+    if (!r.shortcut) continue;
+    for (let u = r.len + 4; u < r.flight + 6; u += 5) {
+      const x = r.x + r.fx * u, z = r.z + r.fz * u;
+      if (ctx.clearance(x, z) > 0.5) ctx.solids.push({ name: 'shortcut-corridor', x, z, r: 6 });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------------------------
 
@@ -879,8 +1315,13 @@ export function createTrack(def) {
   const boostPads = buildBoostPads(ctx);
   const startGrid = buildGrid(ctx);
   const pickupSpots = buildPickups(ctx);
+  buildAirCrates(ctx, pickupSpots);
   const obstacles = buildObstacles(ctx);
   ctx.obstacles = obstacles;
+  const surf = buildSurfaces(ctx);
+  const hoopSet = buildHoops(ctx);
+  const haz = buildHazards(ctx);
+  reserveCorridors(ctx);
 
   def.decorate(ctx); // theme: lights, sky, ground, scenery, obstacle visuals
   const kickables = buildKickables(ctx);
@@ -921,9 +1362,18 @@ export function createTrack(def) {
     boostPads: boostPads.map((p) => ({ x: p.x, z: p.z, radius: p.radius, heading: p.heading })),
     minimap,
     // ---- extras: jump ramps + kickable props ----
-    ramps, // [{ x, z, y, heading, fx, fz, lx, lz, len, hw, h, t, lat }] see rampContact()
+    ramps, // [{ x, z, y, heading, fx, fz, lx, lz, len, hw, h, t, lat, type, profile, hEnd, exitSlope, shortcut, yaw }]
     rampContact: (x, z, pad, out) => (ramps.length ? rampContact(ramps, x, z, pad, out) : null),
     kickables, // [{ kind, mesh, x, y, z, radius, rest, height, mass, bounce, roll }] (x, y, z = home on the road)
+    // ---- "game feel" additions (CONTRACT-FEEL.md section 2) ----
+    hoops: hoopSet.hoops, // [{ x, y, z, heading, radius, t, ramp }] rings on the boosted flight path of ramps
+    hoopHit: (i) => hoopSet.hit(i), // play the "collected" pop of hoop i
+    surfaces: surf.zones, // [{ kind, grip, drag, bump, color, t0, t1, lat0, lat1, ... }]
+    surfaceAt: surf.surfaceAt, // (t, lateral) -> zone | null
+    hazards: haz.hazards, // [{ kind, name, x, y, z, radius, vx, vz, mode, active, warn, ... }] moved by setHazardTime
+    setHazardTime: haz.setTime, // (seconds): positions are a pure function of this clock
+    setHazardsEnabled: haz.setEnabled, // (bool): time trial / multiplayer switch them off
+    features: (def.features || []).slice(),
     update(dt, time) {
       for (const f of ctx.anims) f(dt, time);
     },

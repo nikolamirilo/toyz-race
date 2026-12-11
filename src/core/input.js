@@ -1,28 +1,31 @@
 // Keyboard + gamepad input. Driving keys are only swallowed while `input.capture` is true.
 const DRIVE_CODES = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyX', 'KeyB', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyX', 'KeyB', 'KeyE', 'KeyF', 'Enter', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
 ]);
 
 export function createInput() {
   const down = new Set();
   const pressHandlers = [];
   const FIRE_CODES = new Set(['Space', 'KeyX', 'ControlLeft', 'ControlRight']);
+  const SPECIAL_CODES = new Set(['KeyE', 'KeyF', 'Enter']);
   let fireLatch = false; // a quick tap must survive until a simulation step has seen it
+  let specialLatch = false;
   const input = {
     capture: false,
     onPress(cb) { pressHandlers.push(cb); },
     isDown: (code) => down.has(code),
-    clear() { down.clear(); fireLatch = false; },
-    consumeFire() { fireLatch = false; },
+    clear() { down.clear(); fireLatch = false; specialLatch = false; },
+    consumeFire() { fireLatch = false; specialLatch = false; },
     read(out) {
-      let throttle = 0, steer = 0, handbrake = false, fire = false;
+      let throttle = 0, steer = 0, handbrake = false, fire = false, special = false;
       if (down.has('ArrowUp') || down.has('KeyW')) throttle += 1;
       if (down.has('ArrowDown') || down.has('KeyS')) throttle -= 1;
       if (down.has('ArrowLeft') || down.has('KeyA')) steer += 1;
       if (down.has('ArrowRight') || down.has('KeyD')) steer -= 1;
       if (down.has('ShiftLeft') || down.has('ShiftRight') || down.has('KeyB')) handbrake = true;
       if (down.has('Space') || down.has('KeyX') || down.has('ControlLeft') || down.has('ControlRight')) fire = true;
+      if (down.has('KeyE') || down.has('KeyF') || down.has('Enter')) special = true;
 
       const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
       for (const pad of pads) {
@@ -35,12 +38,14 @@ export function createInput() {
         if (b(15) > 0.5) steer -= 1;
         if (b(0) > 0.5 || b(1) > 0.5) handbrake = true;
         if (b(2) > 0.5 || b(5) > 0.5) fire = true;
+        if (b(3) > 0.5 || b(4) > 0.5) special = true;
         break;
       }
       out.throttle = Math.max(-1, Math.min(1, throttle));
       out.steer = Math.max(-1, Math.min(1, steer));
       out.handbrake = handbrake;
       out.fire = fire || fireLatch;
+      out.special = special || specialLatch;
       return out;
     },
   };
@@ -50,6 +55,7 @@ export function createInput() {
     if (e.repeat) return;
     down.add(e.code);
     if (FIRE_CODES.has(e.code)) fireLatch = true;
+    if (SPECIAL_CODES.has(e.code)) specialLatch = true;
     for (const cb of pressHandlers) cb(e.code, e);
   });
   window.addEventListener('keyup', (e) => down.delete(e.code));

@@ -25,17 +25,46 @@ export const toyshop = {
   chevronCurvature: 1 / 20,
   chevron: { bg: '#12142c', fg: '#27f0ff' },
   gantry: { beam: 0xff3fd0, post: 0x2a2f55, bannerBg: '#0c0e24', bannerFg: '#27f0ff', accent: '#ff3fd0' },
-  boostAt: [{ t: 0.5 }, { t: 0.84 }],
+  boostAt: [{ t: 0.84 }], // (the old strip at 0.5 is now the mega ramp's)
   pickupAt: [0.09, 0.22, 0.33, 0.46, 0.63, 0.9],
   // cones, the wet floor sign and the bouncy balls are all light: knock them about
   obstaclesAt: [
     { t: 0.25, lat: 3, r: 1.0, kind: 'cone' }, { t: 0.705, lat: -3, r: 1.0, kind: 'cone' }, { t: 0.78, lat: 2.5, r: 1.1, kind: 'wetfloor' },
     { t: 0.4, lat: -2, r: 0.8, kind: 'ball' }, { t: 0.405, lat: 2.2, r: 0.7, kind: 'ball' },
   ],
-  rampAt: [{ t: 1 - 45 / 808, lat: -2 }, { t: 0.045, lat: 2 }],
+  rampAt: [
+    { t: 1 - 45 / 808, lat: -2 }, { t: 0.045, lat: 2 },
+    // the stunt ramp of the long back aisle: 1.2 s of air over the hump with the speed strip
+    { t: 0.5368, lat: -1.5, type: 'mega', colors: { top: [0xb6ff3a, 0x1b1f3b], side: 0x8a6bff, lip: 0xfff04a } },
+  ],
+  hoop: { color: 0x27f0ff },
   ramp: { top: [0xff3fd0, 0x27f0ff], side: 0x1b1f3b, lip: 0xfff04a },
+  surfacesAt: [
+    { t0: 0.21, t1: 0.235, lat0: 0.5, lat1: 6.5, kind: 'spill', name: 'Slime spill', tint: 0xb6ff3a },
+    { t0: 0.35, t1: 0.38, lat0: 0, lat1: 6.5, kind: 'carpet', name: 'Play mat', tint: 0x8a6bff },
+    { t0: 0.765, t1: 0.79, lat0: -6.5, lat1: 0, kind: 'spill', name: 'Wet floor', tint: 0x9cd8ff },
+  ],
+  hazardsAt: [
+    { kind: 'robot', name: 'Wind-up robot', mode: 'bump', path: 'cross', t: 0.86, radius: 1.4, speed: 7, wait: 4, bob: 0.22, bobRate: 7, glow: 0xff3fd0, stripe: '#ff3fd0', draw: drawRobot },
+  ],
+  features: ['Mega ramp', 'Wind-up robot', 'Wet floor'],
   decorate,
 };
+
+function drawRobot(b) {
+  for (const s of [-1, 1]) {
+    b.box('gloss', 0.6, 1.2, 0.8, s * 0.5, 0, 0, 0x8892a6);
+    b.box('gloss', 0.45, 1.3, 0.5, s * 1.15, 1.5, 0, 0x8892a6);
+    b.sphere('glow', 0.17, s * 0.32, 3.45, 0.62, 0xfff04a, 1, 1, 0.5, 8, 5);
+  }
+  b.box('gloss', 1.8, 1.7, 1.1, 0, 1.2, 0, 0x2bb8c9);
+  b.box('gloss', 1.2, 0.95, 1.0, 0, 3.0, 0, 0xc8d0de);
+  b.box('glow', 0.8, 0.14, 0.08, 0, 3.15, 0.52, 0xff3fd0);
+  b.cyl('gloss', 0.05, 0.05, 0.6, 0, 3.95, 0, 0x8892a6, 5);
+  b.sphere('glow', 0.16, 0, 4.6, 0, 0xff3f5a, 1, 1, 1, 8, 5);
+  for (let k = 0; k < 3; k++) b.box('glow', 0.3, 0.3, 0.08, -0.45 + k * 0.45, 2.2, 0.57, [0x27f0ff, 0xff3fd0, 0xb6ff3a][k]);
+  b.torus('gloss', 0.3, 0.08, 0, 2.2, -0.75, 0xe8c15a, 0, 0, 0, Math.PI * 2, 10, 5); // wind-up key
+}
 
 /** Long shelf unit full of boxes. Axis along X when ry = 0. */
 function shelf(ctx, cx, cz, len, depth, ry, height, neon, oneSided = 0) {

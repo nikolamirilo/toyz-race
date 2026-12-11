@@ -8,6 +8,8 @@ import { Weapons } from './weapons.js';
 import { PuppetTrack } from './puppet.js';
 import { Kickables } from './kickables.js';
 import { HostNet, ClientNet } from './net.js';
+import { Powers, powerFor } from './powers.js';
+import { Stunts, COMBO_WINDOW } from './stunts.js';
 
 export const DRIVER_NAMES = [
   'Zippy Zoe', 'Sprocket Sam', 'Captain Cog', 'Nitro Nell', 'Dizzy Dax', 'Pip Piston',
@@ -22,8 +24,29 @@ const CRASH_THRESHOLD = 4;
 const WRONG_WAY_TIME = 1.0;
 const MP_OVER_TIMEOUT = 20; // multiplayer: the race ends for everybody this long after the first human finished
 const ALT_COLORS = ['#ff5a3c', '#3c8dff', '#ffd23f', '#41d67a', '#c05cff', '#ff8ad1', '#3fe0d0', '#f2f2f2'];
+// the nine items of the original game: the only ones a network race hands out (their indices are a wire format)
+const ORIGINAL_ITEMS = ['rocket', 'turbo', 'glue', 'pulse', 'marble', 'shield', 'zaptow', 'shockcloud', 'pogo'].filter((id) => ITEM_BY_ID[id]);
+const AIR_ITEMS = ITEMS.map((it) => it.id).filter((id) => id !== 'pogo');
+const ORIGINAL_AIR_ITEMS = ORIGINAL_ITEMS.filter((id) => id !== 'pogo');
+
+// --- earned boosts (CONTRACT-FEEL 3.2)
+const DRAFT_MIN = 3, DRAFT_MAX = 15, DRAFT_SIDE = 1.6; // the wake of the car ahead, in the follower's own frame
+const DRAFT_SPEED = 0.55;         // both cars above this fraction of their top speed
+const DRAFT_BUILD = 1.2;          // s to a full charge (it decays twice as fast)
+const DRAFT_ON = 0.25;            // charge at which 'draft' (car, 'on') fires
+const SLING_BOOST = 0.6, SLING_CD = 1.5, SLING_NEAR = 22;
+const START_PERFECT = 0.30, START_GOOD = 0.65, START_BURNOUT = 1.6; // s the throttle was down before GO
+const START_BOOST = [0, 0.7, 1.3], BURNOUT_TIME = 0.6, BURNOUT_ACCEL = 0.4;
+const TIER_RGB = [[1, 1, 1], [0.3, 0.6, 1.0], [1.0, 0.55, 0.12], [1.0, 0.3, 0.8]]; // drift sparks: -, blue, orange, pink
+// --- hoops, hazards, rescue (3.4)
+const HOOP_BOOST = 1.0, HOOP_CD = 1.0;
+const HAZARD_CD = 0.6, HAZARD_SPIN = 0.9, NEAR_MISS = 1.6;
+const OFF_ROAD_TIME = 1.5, OFF_ROAD_MARGIN = 0.75, PICKUP_CD = 1.0;
+// --- elimination (3.5)
+const ELIM_PER_CAR = 20, ELIM_GRACE = 20, ELIM_WARN = [5, 3, 2, 1];
 
 const _v = new THREE.Vector3();
+const _aiOpts = { due: false, wants: false };
 
 function shuffle(a, rnd) {
   for (let i = a.length - 1; i > 0; i--) {
@@ -41,6 +64,8 @@ function inPath(p, fx, fz, reach, x, z, near) {
 }
 
 function byRank(a, b) {
+  if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1; // knocked-out cars keep their place at the back
+  if (a.eliminated) return a.elimPos - b.elimPos;
   if (a.finished !== b.finished) return a.finished ? -1 : 1;
   if (a.finished) return a.finishTime - b.finishTime || a.index - b.index;
   return b.progress - a.progress || a.index - b.index;
@@ -64,7 +89,10 @@ export class RaceCore {
     this.deps = deps;
     this.scene = scene;
     this.track = track;
-    this.mode = mode === 'timetrial' ? 'timetrial' : 'race';
+    // multiplayer role (a network race is always a plain 'race': no new modes, original items, no meter, no hazards)
+    const netCfg = opts.net && (opts.net.role === 'host' || opts.net.role === 'client') && mode !== 'timetrial' ? opts.net : null;
+    this.mode = mode === 'timetrial' ? 'timetrial' : netCfg ? 'race' : mode === 'elimination' || mode === 'stunt' ? mode : 'race';
+    this.stuntTime = Math.max(1, +opts.stuntTime || 120);
     this.laps = Math.max(1, laps | 0);
     this.difficulty = Math.min(2, Math.max(0, difficulty | 0));
     this.random = opts.random || Math.random;
@@ -84,6 +112,7 @@ export class RaceCore {
     this._finishedCount = 0;
     this._disposed = false;
     this._prevFire = false;
+    this._prevSpecial = false;
     this._goClock = -1;       // value of _clock when the race started
     this._nextId = 0;         // ids for projectiles / puddles (stable across the network)
     this._countdownAt = COUNTDOWN_AT;
@@ -91,8 +120,6 @@ export class RaceCore {
     this._crashThreshold = CRASH_THRESHOLD;
     this._pair = [null, null];
 
-    // --- multiplayer role
-    const netCfg = opts.net && (opts.net.role === 'host' || opts.net.role === 'client') && this.mode !== 'timetrial' ? opts.net : null;
     this.netRole = netCfg ? netCfg.role : null;
     this._replica = this.netRole === 'client';   // world state comes from the host
     this._net = null;
@@ -102,9 +129,29 @@ export class RaceCore {
     const grid = track.startGrid || [];
     const remotes = this.netRole === 'host' && Array.isArray(netCfg.remotes)
       ? netCfg.remotes.filter((r) => r && r.id != null && r.id !== netCfg.localId).slice(0, 7) : [];
-    const nOpp = this.mode === 'timetrial' ? 0
-      : Math.min(7, Math.max(0, opponents | 0, remotes.length), Math.max(0, grid.length - 1, remotes.length));
+    const solo = this.mode === 'timetrial' || this.mode === 'stunt';
+    // elimination wants a field: a full grid unless a size is asked for
+    const wantOpp = this.mode === 'elimination' ? (opts.opponents == null ? 7 : Math.max(1, opponents | 0)) : opponents | 0;
+    const nOpp = solo ? 0
+      : Math.min(7, Math.max(0, wantOpp, remotes.length), Math.max(0, grid.length - 1, remotes.length));
     const total = nOpp + 1;
+
+    // --- feature switches
+    this._lapsEnd = this.mode === 'race' || this.mode === 'timetrial';      // do laps finish the race?
+    this.meterOn = !this.netRole && this.mode !== 'timetrial';              // style meter + signature powers
+    this._levels = !this.netRole;                                            // a second crate upgrades the held item
+    this._hazardsOn = !this.netRole && this.mode !== 'timetrial';
+    this._pool = this.netRole ? ORIGINAL_ITEMS : null;                       // item roulette limits (null = everything)
+    this._poolAir = this.netRole ? ORIGINAL_AIR_ITEMS : AIR_ITEMS;
+    this._poolOpt = { pool: null };
+    this.stunts = new Stunts(this, this.meterOn);
+    this._lastUser = new Map();   // item / power id -> { st, at }: who used it last (credit for hits landed)
+    this._smp = null;             // scratch for track.sample(t, out)
+    this._prj = {};               // scratch for track.project(pos, hint, out)
+    this._warm = null;
+    if (typeof track.setHazardsEnabled === 'function') track.setHazardsEnabled(this._hazardsOn);
+    this._hazards = this._hazardsOn && Array.isArray(track.hazards) && track.hazards.length ? track.hazards : null;
+    this._hoops = Array.isArray(track.hoops) && track.hoops.length ? track.hoops : null;
 
     // --- visuals root + particles
     this.root = new THREE.Group();
@@ -122,7 +169,10 @@ export class RaceCore {
     } else {
     const pid = defs.some((c) => c.id === playerCarId) ? playerCarId : defs[0].id;
     const playerSlot = Math.min(total - 1, Math.max(0, opts.playerGridSlot != null ? opts.playerGridSlot | 0 : total - 1));
-    const player = new Car(pid, { name: playerName, isPlayer: true });
+    const popt = { name: playerName, isPlayer: true };
+    if (opts.playerColor != null) popt.color = opts.playerColor;
+    if (opts.playerAccent != null) popt.accent = opts.playerAccent;
+    const player = new Car(pid, popt);
     this.player = player;
     this._pst = this._addCar(player, null);
     this._pst.human = !opts.autopilot;
@@ -197,19 +247,36 @@ export class RaceCore {
       st.progress = t > 0.5 ? t - 1 : t; // grid sits just behind the line → slightly negative
       st.maxProgress = st.progress;
       st.px = car.pos.x; st.pz = car.pos.z;
+      st.ox = car.pos.x; st.oy = car.pos.y; st.oz = car.pos.z;
       scene.add(car.mesh);
       }
     }
     this._rank();
+    this._live = this.cars.slice();   // cars still on the road (elimination removes the knocked-out ones)
 
-    // --- pickups + weapons + the light props on the road
+    // --- elimination schedule: knock-out k happens at grace + k * every (session ≈ cars x 20 s)
+    const nCars = this.states.length;
+    this.elimGrace = this.mode === 'elimination' ? Math.max(0, opts.elimGrace != null ? +opts.elimGrace || 0 : ELIM_GRACE) : 0;
+    this.elimEvery = this.mode === 'elimination'
+      ? Math.max(1, +opts.elimEvery || (nCars * ELIM_PER_CAR - this.elimGrace) / Math.max(1, nCars - 1)) : 0;
+    this._elimAt = this.elimGrace + this.elimEvery;   // race time of the next knock-out
+    this._elimWarn = 0;                               // index into ELIM_WARN
+    this._alive = nCars;
+
+    // --- pickups + weapons + powers + the light props on the road
     this.weapons = new Weapons(this);
+    this.powers = new Powers(this);
     this.kickables = new Kickables(this);
     this.pickups =
-      this.mode !== 'timetrial' && opts.items !== false && track.pickupSpots && track.pickupSpots.length
+      !solo && opts.items !== false && track.pickupSpots && track.pickupSpots.length
         ? new PickupField(this, track.pickupSpots)
         : null;
+    // style points for knocking props about (the event comes from the kickables)
+    this.on('kick', (car) => { const st = this._byCar.get(car); if (st && !st.pup) this.stunts.kick(st); });
   }
+
+  /** seconds since the race object was created, countdown included (the hazard clock; on a client: the host's clock) */
+  get clock() { return this._clock; }
 
   _addCar(car, ai) {
     const st = {
@@ -226,9 +293,17 @@ export class RaceCore {
       shrinkTime: 0, scaleVis: 1, cloudMesh: null, cloudAcc: 0, // storm visual: small car + cloud
       towTarget: null, towTime: 0, towMesh: null,          // tow beam: this car is being reeled toward towTarget
       pogo: 0, pogoT: 0,                                   // 1 = hop requested, 2 = airborne (landing makes a ring)
+      // item level, status of the newer items (written by the items module), earned boosts, hazards, elimination
+      itemLevel: 1, pickCd: 0, jamTime: 0, squashTime: 0, jumboTime: 0, glideWings: false,
+      driftTier: 0, sparkAcc: 0, dustAcc: 0,
+      draft: 0, draftLead: null, draftOn: false, draftFull: false, draftAcc: 0, slingCd: 0,
+      thrDown: -1, startLevel: -1, burnout: 0, burnAcc: 0, creditAt: -9,
+      ox: 0, oy: 0, oz: 0, hoopCd: 0, hazCd: 0, nearIdx: -1, offTime: 0, jumpOk: false,
+      eliminated: false, elimPos: 0, elimTime: null,
       // multiplayer
       human: false, netId: null, pup: null, pupN: 0, tp: 0, wh: 0, px: 0, pz: 0, teleported: false, fireReq: 0, fireSeen: 0,
     };
+    this.stunts.init(st);
     this.states.push(st);
     this._order.push(st);
     this.cars.push(car);
@@ -331,7 +406,7 @@ export class RaceCore {
     if (!st) return null;
     const racing = this.state !== 'countdown';
     return {
-      lap: Math.min(st.lapsDone + 1, this.laps),
+      lap: this._lapsEnd ? Math.min(st.lapsDone + 1, this.laps) : st.lapsDone + 1,
       laps: this.laps,
       position: st.position,
       total: this.states.length,
@@ -349,7 +424,58 @@ export class RaceCore {
       slowed: st.slowTime > 0,
       shrunk: st.shrinkTime > 0,
       towing: !!st.towTarget,
+      // game-feel extras (CONTRACT-FEEL 3.1)
+      itemLevel: st.item && st.itemLevel > 1 ? 2 : 1,
+      meter: st.meter,
+      meterReady: st.meterReady,
+      special: this.meterOn ? powerFor(car.def && car.def.id) : null,   // null: no meter in this race (time trial, multiplayer)
+      draft: st.draft,
+      score: st.score,
+      combo: st.combo,
+      comboTime: st.comboTime > 0 ? Math.min(1, st.comboTime / COMBO_WINDOW) : 0,
+      timeLeft: this.mode === 'stunt' ? Math.max(0, this.stuntTime - this.time) : null,
+      elimIn: this.mode === 'elimination' && this._overTimer < 0 && !this._raceOverFired && this._alive > 1
+        ? Math.max(0, this._elimAt - this.time) : null,
+      alive: this._alive,
+      eliminated: st.eliminated,
+      jammed: st.jamTime > 0,
+      squashed: st.squashTime > 0,
+      giant: st.jumboTime > 0,
+      gliding: !!st.glideWings || car.glideTime > 0,
+      startLevel: st.startLevel,   // -1 none yet / normal, 0 burnout, 1 good, 2 perfect
     };
+  }
+
+  /** the car state in first place that is still racing (null when nobody is) */
+  leader() {
+    const o = this._order;
+    for (let i = 0; i < o.length; i++) if (!o[i].finished && !o[i].eliminated) return o[i];
+    return null;
+  }
+
+  /**
+   * One small instance of every material / texture the race may show later, in a group that is NOT attached to the
+   * scene: compile it up front (renderer.compile) so nothing builds a shader mid-race. Owned by the race.
+   */
+  prewarm() {
+    if (this._warm) return this._warm;
+    const g = new THREE.Group();
+    g.name = 'race-prewarm';
+    const add = (make) => { try { const o = make(); if (o && o.isObject3D) g.add(o); } catch (e) { /* a module without warm-up */ } };
+    add(() => (typeof this.weapons.warmGroup === 'function' ? this.weapons.warmGroup() : null));
+    add(() => (typeof this.powers.warmGroup === 'function' ? this.powers.warmGroup() : null));
+    add(() => (this.pickups && typeof this.pickups.warmGroup === 'function' ? this.pickups.warmGroup() : null));
+    // the two particle materials (boost flames, sparks, wind streaks / smoke, dust, puffs)
+    const pg = (this._warmGeo = new THREE.BufferGeometry());
+    pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+    pg.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(4), 4));
+    pg.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(1), 1));
+    for (const ps of [this.fx, this.smoke]) {
+      const pts = new THREE.Points(pg, ps.material);
+      pts.frustumCulled = false;
+      g.add(pts);
+    }
+    return (this._warm = g);
   }
 
   standings() {
@@ -359,6 +485,14 @@ export class RaceCore {
 
   _buildStandings(estimate) {
     const out = [];
+    if (estimate && this.mode === 'elimination') {
+      // final table: survivors by their place on the road, then the knocked-out cars in the order they went
+      for (let i = 0; i < this._order.length; i++) {
+        const st = this._order[i];
+        out.push(this._standingEntry(st, i + 1, true, st.finishTime != null ? st.finishTime : this.time, false, st.bestLap, st.lapsDone));
+      }
+      return out;
+    }
     let prev = 0;
     for (let i = 0; i < this._order.length; i++) {
       const st = this._order[i];
@@ -392,15 +526,18 @@ export class RaceCore {
       lapsDone,
       isHuman: !!st.human, // (multiplayer) any human driver, local or remote
       index: st.index,
+      eliminated: !!st.eliminated,                       // elimination mode: knocked out
+      score: this.mode === 'stunt' ? st.score : null,    // stunt mode: the style total
     };
   }
 
   /** Extra: give a car an item directly (tests / cheats). */
-  giveItem(car, itemId) {
+  giveItem(car, itemId, level = 1) {
     const st = this._byCar.get(car);
     const it = ITEM_BY_ID[itemId];
     if (!st || !it) return false;
     st.item = it;
+    st.itemLevel = level >= 2 && this._levels ? 2 : 1;
     st.itemHeld = 0;
     st.aiFireAt = 1 + this.random() * 3;
     return true;
@@ -410,6 +547,21 @@ export class RaceCore {
   useItem(car) {
     const st = this._byCar.get(car);
     return st ? this._fire(st) : null;
+  }
+
+  /** Extra: fill (part of) a car's style meter (tests / cheats). */
+  fillMeter(car, amount = 1) {
+    const st = this._byCar.get(car);
+    if (!st || !this.meterOn || st.meterReady) return false;
+    st.meter = Math.min(1, st.meter + amount);
+    if (st.meter >= 1) { st.meterReady = true; st.meterHeld = 0; this._emit('meterFull', car); }
+    return true;
+  }
+
+  /** Extra: spend a car's full meter on its signature power right now. Returns the power or null. */
+  useSpecial(car) {
+    const st = this._byCar.get(car);
+    return st ? this._special(st) : null;
   }
 
   // ------------------------------------------------------------- update
@@ -428,6 +580,7 @@ export class RaceCore {
       return;
     }
     this._clock += dt;
+    if (this._hazards && track.setHazardTime) track.setHazardTime(this._clock);
 
     if (this.state === 'countdown') {
       this._cd += dt;
@@ -435,6 +588,7 @@ export class RaceCore {
         this._emit('countdown', 3 - this._cdStep);
         this._cdStep++;
       }
+      this._startWatch(pc);
       if (this._cd < GO_AT) {
         for (let i = 0; i < cars.length; i++) {
           cars[i].frozen = true;
@@ -449,51 +603,75 @@ export class RaceCore {
       this._goClock = this._clock - dt;
       for (let i = 0; i < cars.length; i++) cars[i].frozen = false;
       this._emit('go');
+      this._startGo(GO_AT);
     }
 
     this.time += dt;
+    const pst = this._pst, live = this._live;
+    if (this.mode === 'stunt' && !pst.finished && this.time >= this.stuntTime) { // time is up: the score stands
+      pst.finished = true;
+      pst.finishTime = this.stuntTime;
+      this._finishedCount = 1;
+      this._onFinish(pst);
+    }
 
     // --- drivers
-    const pst = this._pst;
+    this._slipstream(dt);
     const ref = net ? this._humanProgress() : pst.progress;
     for (let i = 0; i < S.length; i++) {
       const st = S[i];
+      if (st.eliminated) continue;
       if (st.pup) {
         // remote human: dead-reckon from the owner's last state packet
         st.pup.advance(st.car, net.wall, dt);
         if (st.pup.snapped) { st.tp = (st.tp + 1) & 15; st.teleported = true; } else st.teleported = false;
       } else if (st.ai) {
         if ('playerProgressDelta' in st.ai) st.ai.playerProgressDelta = st.progress - ref; // laps, + = AI ahead of the player
-        st.ai.update(dt, track, cars);
+        st.ai.update(dt, track, live);
       } else if (pc && st === pst) {
         const c = st.car.controls;
         c.throttle = +pc.throttle || 0;
         c.steer = +pc.steer || 0;
         c.handbrake = !!pc.handbrake;
       }
+      if (st.burnout > 0 && !st.pup) this._burnout(st, dt);
     }
-    for (let i = 0; i < cars.length; i++) cars[i].update(dt, track);
+    for (let i = 0; i < cars.length; i++) if (!S[i].eliminated) cars[i].update(dt, track);
     for (let i = 0; i < S.length; i++) if (!S[i].pup && (S[i].towTarget || S[i].slowTime > 0)) this._statusPhysics(S[i], dt);
-    const impact = cars.length > 1 ? (net ? this._collideNet() : this.deps.resolveCarCollisions(cars) || 0) : 0;
+    if (this._hazards) this._hazardStep(dt);
+    const impact = live.length > 1 ? (net ? this._collideNet() : this.deps.resolveCarCollisions(live) || 0) : 0;
     if (net) for (let i = 0; i < S.length; i++) if (!S[i].pup) this._teleportCheck(S[i], dt);
 
-    // --- progress / laps / wrong way
-    for (let i = 0; i < S.length; i++) this._updateProgress(S[i], dt);
+    // --- car-local mechanics (hoops, shortcut landing / rescue, style) + progress / laps / wrong way
+    for (let i = 0; i < S.length; i++) {
+      const st = S[i];
+      if (st.eliminated) continue;
+      if (!st.pup) this._local(st, dt);
+      this._updateProgress(st, dt);
+    }
     this._rank();
+    if (this.mode === 'elimination') this._elimStep();
 
     // --- car feedback (boost, smoke, sparks, crashes)
-    for (let i = 0; i < S.length; i++) this._carFx(S[i], dt);
+    for (let i = 0; i < S.length; i++) if (!S[i].eliminated) this._carFx(S[i], dt);
     if (impact > CRASH_THRESHOLD) this._carImpact(impact);
 
-    // --- items
+    // --- items + signature powers
     const fire = !!(pc && pc.fire);
     if (fire && !this._prevFire && !pst.ai && !pst.finished) this._fire(pst);
     this._prevFire = fire;
+    const special = !!(pc && pc.special);
+    if (special && !this._prevSpecial && !pst.ai) this._special(pst);
+    this._prevSpecial = special;
     for (let i = 0; i < S.length; i++) {
       const st = S[i];
+      if (st.eliminated) continue;
       if (st.hitImmune > 0) st.hitImmune -= dt;
-      if (st.ai) this._aiItems(st, dt);
-      else if (st.fireReq) { // remote human asked to use the item: valid only if it holds one
+      if (st.pickCd > 0) st.pickCd -= dt;
+      if (st.ai) {
+        this._aiItems(st, dt);
+        if (this.meterOn) this._aiSpecial(st, dt);
+      } else if (st.fireReq) { // remote human asked to use the item: valid only if it holds one
         st.fireReq = 0;
         if (st.pup && !st.finished) this._fire(st);
       }
@@ -612,9 +790,10 @@ export class RaceCore {
   }
 
   _updateFx(dt) {
-    this.kickables.update(dt, this.cars);
+    this.kickables.update(dt, this._live);
     if (this.pickups) this.pickups.update(dt, this._clock);
     this.weapons.update(dt, this._clock);
+    this.powers.update(dt, this._clock);
     this.fx.update(dt);
     this.smoke.update(dt);
   }
@@ -634,13 +813,17 @@ export class RaceCore {
     // anti-teleport: a car can not physically cover this much track in one frame
     const maxStep = Math.max(0.01, (160 * dt) / (track.length || 500));
     let accept = true;
-    if (Math.abs(d) > maxStep) {
-      st.jumpTime += dt;
+    if (Math.abs(d) > maxStep && !st.jumpOk) { // (jumpOk: a landed shortcut / a rescue — accepted at once)
       // wait for the projection to come back; re-sync only if the jump persists
-      // (quickly for a loss, slowly for a gain)
-      if (st.jumpTime < (d < 0 ? 0.4 : 1.5)) accept = false;
+      // (quickly for a loss, slowly for a gain; never while the car is flying free over the infield)
+      if (car.freeFlight) accept = false;
+      else {
+        st.jumpTime += dt;
+        if (st.jumpTime < (d < 0 ? 0.4 : 1.5)) accept = false;
+      }
     }
     if (accept) {
+      st.jumpOk = false;
       st.jumpTime = 0;
       st.lastT = t;
       st.progress += d;
@@ -659,6 +842,7 @@ export class RaceCore {
         const isBest = st.bestLap == null || lapTime < st.bestLap;
         if (isBest) st.bestLap = lapTime;
         this._emit('lap', car, target, lapTime, isBest);
+        if (!this._lapsEnd) continue; // elimination / stunt: laps are counted but do not end the race
         if (target >= this.laps) {
           st.finished = true;
           st.finishTime = cross;
@@ -678,7 +862,7 @@ export class RaceCore {
     // wrong way: heading against the track direction while driving forward for > 1 s
     let wrong = false;
     if (!st.finished && car.speed > 2.5 && !(car.spinTime > 0)) {
-      const sp = track.sample(st.lastT);
+      const sp = this._sample(st.lastT);
       const tg = sp && sp.tangent;
       if (tg) wrong = Math.sin(car.heading) * tg.x + Math.cos(car.heading) * tg.z < -0.25;
     }
@@ -701,6 +885,11 @@ export class RaceCore {
       if (!this._net) this._overTimer = RACE_OVER_DELAY;
     }
     if (this._net) this._mpCheckOver();
+  }
+
+  /** track.sample into a scratch object (valid until the next call) */
+  _sample(t) {
+    return (this._smp = this.track.sample(t, this._smp || undefined));
   }
 
   _rank() {
@@ -744,6 +933,33 @@ export class RaceCore {
       }
     } else st.flameAcc = 0;
 
+    // drift charge: tier events, tier-coloured sparks at the rear wheels, a matching burst on release
+    const tier = st.pup ? st.pup.driftTier | 0 : car.driftTier | 0;
+    if (tier !== st.driftTier) {
+      if (tier > st.driftTier && !st.pup) this._emit('driftTier', car, tier);
+      st.driftTier = tier;
+    }
+    if (tier > 0) {
+      const c = TIER_RGB[tier > 3 ? 3 : tier];
+      st.sparkAcc += dt * (36 + 22 * tier);
+      while (st.sparkAcc >= 1) {
+        st.sparkAcc -= 1;
+        const side = rnd() < 0.5 ? -0.5 : 0.5;
+        fx.emit(
+          p.x - fx_ * 0.85 + px * side, p.y + 0.12, p.z - fz * 0.85 + pz * side,
+          -fx_ * (2 + rnd() * 4) + px * side * 3 + (rnd() - 0.5) * 2, 1.5 + rnd() * 3, -fz * (2 + rnd() * 4) + pz * side * 3 + (rnd() - 0.5) * 2,
+          0.2 + rnd() * 0.18, 0.2 + 0.05 * tier, 0.03, c[0], c[1], c[2], 1, 14, 0.5
+        );
+      }
+    } else st.sparkAcc = 0;
+    const released = st.pup ? 0 : car.driftBoost | 0;
+    if (released > 0) {
+      const c = TIER_RGB[released > 3 ? 3 : released];
+      fx.burst(p.x - fx_ * 0.9, p.y + 0.3, p.z - fz * 0.9, 10 + 8 * released, 7 + 2 * released, 0.4, 0.45, 0.05, c[0], c[1], c[2], 1, 6, 1.5, 0.4, rnd);
+      this._emit('driftBoost', car, released);
+      this.stunts.drift(st, released);
+    }
+
     // ramp launch + hard landings: a puff of dust (and an event for audio / camera)
     if (car.rampJump > 0) {
       fx.burst(p.x - fx_ * 0.9, p.y + 0.2, p.z - fz * 0.9, 14, 5, 0.35, 0.5, 0.08, 1.0, 0.9, 0.6, 1, 4, 1.2, 0.5, rnd);
@@ -758,8 +974,11 @@ export class RaceCore {
       this._emit('touchdown', car, car.landed);
     }
 
-    // tyre smoke
-    if (car.drifting && car.onGround !== false && Math.abs(car.speed) > 6) {
+    // tyre smoke — dust in the colour of the surface (sand, mud, snow…) while the car is on one
+    const sf = car.surface, sc = sf && typeof sf.color === 'number' ? sf.color : -1;
+    const sr = sc >= 0 ? ((sc >> 16) & 255) / 255 : 1, sg = sc >= 0 ? ((sc >> 8) & 255) / 255 : 1, sb = sc >= 0 ? (sc & 255) / 255 : 1;
+    const grounded = car.onGround !== false, spd = Math.abs(car.speed);
+    if (car.drifting && grounded && spd > 6) {
       st.smokeAcc += dt * 34;
       while (st.smokeAcc >= 1) {
         st.smokeAcc -= 1;
@@ -768,10 +987,23 @@ export class RaceCore {
         this.smoke.emit(
           p.x - fx_ * 0.8 + px * side, p.y + 0.15, p.z - fz * 0.8 + pz * side,
           (rnd() - 0.5) * 1.5, 0.8 + rnd() * 0.9, (rnd() - 0.5) * 1.5,
-          0.55 + rnd() * 0.35, 0.5, 2.1, g, g, g, 0.32, 0, 1.2
+          0.55 + rnd() * 0.35, 0.5, 2.1, g * sr, g * sg, g * sb, sc >= 0 ? 0.45 : 0.32, 0, 1.2
         );
       }
     } else st.smokeAcc = 0;
+    if (sc >= 0 && grounded && spd > 8 && !car.drifting) { // just driving over it kicks some up too
+      st.dustAcc += dt * (10 + spd * 0.4);
+      while (st.dustAcc >= 1) {
+        st.dustAcc -= 1;
+        const side = rnd() < 0.5 ? -0.5 : 0.5;
+        const g = 0.82 + rnd() * 0.18;
+        this.smoke.emit(
+          p.x - fx_ * 0.9 + px * side, p.y + 0.12, p.z - fz * 0.9 + pz * side,
+          -fx_ * (1 + rnd() * 2) + (rnd() - 0.5), 0.7 + rnd() * 0.8, -fz * (1 + rnd() * 2) + (rnd() - 0.5),
+          0.4 + rnd() * 0.3, 0.35, 1.5, g * sr, g * sg, g * sb, 0.38, 0, 1.4
+        );
+      }
+    } else st.dustAcc = 0;
 
     // wall / obstacle hits
     if (st.crashCd > 0) st.crashCd -= dt;
@@ -807,30 +1039,416 @@ export class RaceCore {
     }
   }
 
+  // ------------------------------------------------------------- earned boosts (CONTRACT-FEEL 3.2)
+  /** rocket start: remember when the player put the throttle down during the countdown */
+  _startWatch(pc) {
+    const st = this._pst;
+    if (st.ai || st.pup) return;
+    if (pc && +pc.throttle > 0.5) { if (st.thrDown < 0) st.thrDown = this._cd; } else st.thrDown = -1;
+  }
+
+  /** GO: hand out the start boosts (the player by timing, the AI by a skill roll) */
+  _startGo(goAt) {
+    const S = this.states, rnd = this.random;
+    for (let i = 0; i < S.length; i++) {
+      const st = S[i], car = st.car;
+      if (st.pup) continue; // a remote human's own machine judges its start
+      let level = -1;
+      if (st.ai) {
+        const k = st.skill || st.ai.skill || 0.5, r = rnd();
+        const pP = 0.5 * k * k, pG = 0.45 * k, pB = 0.22 * (1 - k);
+        level = r < pP ? 2 : r < pP + pG ? 1 : r < pP + pG + pB ? 0 : -1;
+      } else if (st.thrDown >= 0) {
+        const held = Math.max(0, goAt - st.thrDown);
+        level = held <= START_PERFECT ? 2 : held <= START_GOOD ? 1 : held > START_BURNOUT ? 0 : -1;
+      }
+      st.thrDown = -1;
+      st.startLevel = level;
+      if (level < 0) continue;
+      if (level === 0) st.burnout = BURNOUT_TIME;
+      else car.boostTime = Math.max(car.boostTime || 0, START_BOOST[level]);
+      this._emit('startBoost', car, level);
+      this.stunts.start(st, level);
+    }
+  }
+
+  /** burnout: the wheels spin, the car barely pulls (called after the driver wrote the controls) */
+  _burnout(st, dt) {
+    const car = st.car, c = car.controls, rnd = this.random;
+    st.burnout -= dt;
+    if (c.throttle > 0) c.throttle *= BURNOUT_ACCEL;
+    const h = car.heading, fx = Math.sin(h), fz = Math.cos(h), p = car.pos;
+    st.burnAcc += dt * 55;
+    while (st.burnAcc >= 1) {
+      st.burnAcc -= 1;
+      const side = rnd() < 0.5 ? -0.5 : 0.5, g = 0.85 + rnd() * 0.15;
+      this.smoke.emit(p.x - fx * 0.85 + fz * side, p.y + 0.15, p.z - fz * 0.85 - fx * side,
+        -fx * (1 + rnd() * 2.5) + (rnd() - 0.5), 0.8 + rnd(), -fz * (1 + rnd() * 2.5) + (rnd() - 0.5),
+        0.6 + rnd() * 0.4, 0.5, 2.3, g, g, g, 0.4, 0, 1.2);
+    }
+  }
+
+  /**
+   * Slipstream for every locally simulated car: sitting in the wake of a car ahead charges `car.draft`;
+   * a full charge that pulls out (or drives past) is a slingshot.
+   */
+  _slipstream(dt) {
+    const S = this.states, rnd = this.random, racing = this.state !== 'countdown';
+    for (let i = 0; i < S.length; i++) {
+      const st = S[i];
+      if (st.pup || st.eliminated) continue;
+      const car = st.car, p = car.pos;
+      if (st.slingCd > 0) st.slingCd -= dt;
+      const top = (car.def && car.def.topSpeed) || 35;
+      const fast = racing && car.speed > DRAFT_SPEED * top && !(car.spinTime > 0) && !(st.slowTime > 0); // (a dragged car gets no tow)
+      let lead = null;
+      if (fast && st.slingCd <= 0 && car.onGround !== false) {
+        const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+        let best = DRAFT_MAX;
+        for (let j = 0; j < S.length; j++) {
+          const o = S[j];
+          if (o === st || o.eliminated) continue;
+          const oc = o.car, dx = oc.pos.x - p.x, dz = oc.pos.z - p.z;
+          const along = dx * fx + dz * fz;
+          if (along < DRAFT_MIN || along > best) continue;
+          const side = dx * fz - dz * fx;
+          if (side > DRAFT_SIDE || side < -DRAFT_SIDE) continue;
+          const v = oc.vel;
+          if (v.x * fx + v.z * fz < DRAFT_SPEED * ((oc.def && oc.def.topSpeed) || 35)) continue; // going our way, fast
+          best = along;
+          lead = o;
+        }
+      }
+      if (lead) {
+        st.draftLead = lead;
+        st.draft += dt / DRAFT_BUILD;
+        if (st.draft >= 1) { st.draft = 1; st.draftFull = true; }
+        if (!st.draftOn && st.draft >= DRAFT_ON) { st.draftOn = true; this._emit('draft', car, 'on'); }
+        // wind streaks from the lead car back to the follower
+        st.draftAcc += dt * (12 + 40 * st.draft);
+        const q = lead.car.pos, v = car.vel;
+        while (st.draftAcc >= 1) {
+          st.draftAcc -= 1;
+          const u = rnd();
+          this.fx.emit(
+            p.x + (q.x - p.x) * u + (rnd() - 0.5) * 1.6, p.y + 0.35 + rnd() * 0.7 + (q.y - p.y) * u, p.z + (q.z - p.z) * u + (rnd() - 0.5) * 1.6,
+            v.x * 0.45, 0, v.z * 0.45, 0.14 + rnd() * 0.1, 0.16, 0.04, 0.75, 0.9, 1.0, 0.25 + 0.45 * st.draft, 0, 0
+          );
+        }
+      } else {
+        if (st.draftFull) {
+          st.draftFull = false;
+          const L = st.draftLead;
+          if (L && fast && st.slingCd <= 0 && !L.eliminated) {
+            const dx = L.car.pos.x - p.x, dz = L.car.pos.z - p.z;
+            if (dx * dx + dz * dz < SLING_NEAR * SLING_NEAR) this._sling(st);
+          }
+        }
+        if (st.draft > 0) {
+          st.draft -= (2 * dt) / DRAFT_BUILD;
+          if (st.draft <= 0) { st.draft = 0; st.draftOn = false; st.draftLead = null; st.draftAcc = 0; }
+        }
+      }
+      car.draft = st.draft;
+    }
+  }
+
+  _sling(st) {
+    const car = st.car, p = car.pos;
+    car.boostTime = Math.max(car.boostTime || 0, SLING_BOOST);
+    st.draft = 0; st.draftOn = false; st.draftLead = null; st.draftAcc = 0;
+    st.slingCd = SLING_CD;
+    this.fx.burst(p.x, p.y + 0.5, p.z, 16, 9, 0.35, 0.4, 0.06, 0.75, 0.92, 1.0, 1, 0, 2.5, 0.3, this.random);
+    this._emit('draft', car, 'sling');
+    this.stunts.sling(st);
+  }
+
+  // ------------------------------------------------------------- hoops, hazards, rescue (CONTRACT-FEEL 3.4)
+  /** car-local mechanics of a locally simulated car, right after its physics step */
+  _local(st, dt) {
+    const car = st.car;
+    if (this._hoops) this._hoopStep(st, dt);
+    st.ox = car.pos.x; st.oy = car.pos.y; st.oz = car.pos.z;
+    if (car.shortcutLanded) { // a boosted flight over the infield came down on the road: the progress jump is genuine
+      st.jumpOk = true;
+      this._emit('shortcut', car);
+      this.stunts.shortcut(st);
+    }
+    if (car.offTrack) this._rescue(st);
+    else {
+      const flying = car.onGround === false;
+      const hw = car.halfWidth > 0 ? car.halfWidth : 0;
+      if (hw > 0 && Math.abs(car.lateral) > hw + OFF_ROAD_MARGIN && !(flying && car.freeFlight)) {
+        st.offTime += dt;
+        if (st.offTime > OFF_ROAD_TIME) this._rescue(st);
+      } else if (flying && st.airT > 10) this._rescue(st); // never came down
+      else st.offTime = 0;
+    }
+    this.stunts.update(st, dt);
+  }
+
+  /** did the car's path of this step cross a hoop's plane inside the ring? */
+  _hoopStep(st, dt) {
+    if (st.hoopCd > 0) { st.hoopCd -= dt; return; }
+    const car = st.car, H = this._hoops, p = car.pos;
+    const x0 = st.ox, y0 = st.oy + 0.4, z0 = st.oz;
+    const mx = p.x - x0, my = p.y + 0.4 - y0, mz = p.z - z0;
+    if (mx * mx + mz * mz > 36) return; // teleported
+    for (let i = 0; i < H.length; i++) {
+      const h = H[i], R = (h.radius || 2.5) + 0.25;
+      const dx = p.x - h.x, dz = p.z - h.z, far = R + 6;
+      if (dx * dx + dz * dz > far * far) continue;
+      const nx = Math.sin(h.heading || 0), nz = Math.cos(h.heading || 0);
+      const d1 = dx * nx + dz * nz, d0 = (x0 - h.x) * nx + (z0 - h.z) * nz;
+      if (d0 === d1 || (d0 < 0) === (d1 < 0)) continue;
+      const u = d0 / (d0 - d1);
+      const cx = x0 + mx * u - h.x, cy = y0 + my * u - (h.y || 0), cz = z0 + mz * u - h.z;
+      if (cx * cx + cy * cy + cz * cz > R * R) continue;
+      st.hoopCd = HOOP_CD;
+      car.boostTime = Math.max(car.boostTime || 0, HOOP_BOOST);
+      if (typeof this.track.hoopHit === 'function') this.track.hoopHit(i);
+      this.fx.burst(h.x, h.y || 0, h.z, 34, 12, 0.5, 0.5, 0.06, 1.0, 0.9, 0.35, 1, 4, 1.5, 0.5, this.random);
+      this._emit('hoop', car, i);
+      this.stunts.hoop(st);
+      return;
+    }
+  }
+
+  /** moving track hazards against every locally simulated car: 'bump' shoves, 'spin' is a weapon-style hit */
+  _hazardStep(dt) {
+    const H = this._hazards, S = this.states;
+    for (let j = 0; j < S.length; j++) {
+      const st = S[j];
+      if (st.pup || st.eliminated) continue;
+      if (st.hazCd > 0) st.hazCd -= dt;
+      const car = st.car, p = car.pos, cr = (car.radius || 1) * 0.8;
+      for (let i = 0; i < H.length; i++) {
+        const h = H[i];
+        const dx = p.x - h.x, dz = p.z - h.z, rr = (h.radius || 1) + cr;
+        const d2 = dx * dx + dz * dz, on = h.active !== false;
+        if (st.nearIdx === i) { // it brushed past: style points once it is clear
+          const clear = rr + NEAR_MISS + 1.2;
+          if (!on || d2 > clear * clear) { st.nearIdx = -1; if (st.hazCd <= 0) this.stunts.nearMiss(st); }
+        }
+        if (!on || d2 >= (rr + NEAR_MISS) * (rr + NEAR_MISS)) continue;
+        if (p.y - (h.y || 0) > (h.height || 1.8)) continue; // flying over it
+        if (d2 >= rr * rr) {
+          if (st.hazCd <= 0 && Math.abs(car.speed) > 0.4 * ((car.def && car.def.topSpeed) || 35)) st.nearIdx = i;
+          continue;
+        }
+        // --- contact: never inside it
+        st.nearIdx = -1;
+        let d = Math.sqrt(d2), nx, nz;
+        if (d < 1e-4) { nx = -Math.sin(car.heading); nz = -Math.cos(car.heading); d = 0; } else { nx = dx / d; nz = dz / d; }
+        p.x += nx * (rr - d); p.z += nz * (rr - d);
+        const hvx = h.vx || 0, hvz = h.vz || 0;
+        const vn = (car.vel.x - hvx) * nx + (car.vel.z - hvz) * nz; // < 0: closing
+        const kind = h.kind || 'hazard';
+        let res = -1;
+        if (h.mode === 'spin' && st.hazCd <= 0) {
+          st.hazCd = HAZARD_CD;
+          const k = (vn < 0 ? -vn * 0.6 : 0) + 3;
+          res = this._hit(st, kind, HAZARD_SPIN, 3, nx * k + hvx * 0.5, nz * k + hvz * 0.5);
+          if (res === 1) this._emit('hazard', car, kind);
+          else if (res === 2) st.hazCd = 1.5; // the shield took it: time to get clear before it can hit again
+        }
+        if (res !== 1 && vn < 0) {
+          // a wall-like hit: bounce off it and get carried along by whatever it is
+          const jn = -vn * 1.4 + 1;
+          car.applyImpulse(_v.set(nx * jn, 0, nz * jn));
+          if (-vn > (car.wallHit || 0)) car.wallHit = -vn;
+          if (h.mode !== 'spin' && st.hazCd <= 0 && -vn > 1.5) {
+            st.hazCd = HAZARD_CD;
+            this.stunts.reset(st);
+            this._emit('hazard', car, kind);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Put a car back on the centreline, facing forward, standing still. The spot is the nearest point of the road
+   * around the car's last accepted progress, so a missed shortcut can not gain ground.
+   */
+  _rescue(st) {
+    const car = st.car, track = this.track, len = track.length || 500;
+    if (st.pup || st.eliminated) return false;
+    let t = st.lastT;
+    const pr = track.project(car.pos, st.lastT, this._prj);
+    if (pr && Number.isFinite(pr.t)) {
+      let d = pr.t - st.lastT;
+      if (d > 0.5) d -= 1; else if (d < -0.5) d += 1;
+      if (Math.abs(d) * len < 60) t = pr.t;
+    }
+    if (!Number.isFinite(t)) t = 0;
+    const ox = car.pos.x, oy = car.pos.y, oz = car.pos.z;
+    let s = this._sample(t);
+    for (let k = 0; k < 6 && track.rampContact; k++) { // not on top of a ramp
+      const rc = track.rampContact(s.pos.x, s.pos.z, 1.5);
+      if (!rc || !rc.inside) break;
+      t = (t + 8 / len) % 1;
+      s = this._sample(t);
+    }
+    car.placeAt(s.pos, Math.atan2(s.tangent.x, s.tangent.z), track);
+    car.boostTime = 0; car.spinTime = 0; car.draft = 0;
+    st.offTime = 0; st.airT = 0; st.jumpTime = 0; st.jumpOk = true;
+    st.draft = 0; st.draftOn = false; st.draftFull = false; st.draftLead = null;
+    st.ox = car.pos.x; st.oy = car.pos.y; st.oz = car.pos.z;
+    if (st.hitImmune < 1) st.hitImmune = 1;
+    this.stunts.reset(st);
+    const p = car.pos, rnd = this.random;
+    this.smoke.burst(ox, oy + 0.4, oz, 10, 4, 0.6, 0.6, 1.8, 0.9, 0.9, 0.9, 0.4, 0, 1.5, 0.4, rnd);
+    this.fx.burst(p.x, p.y + 0.6, p.z, 22, 7, 0.5, 0.45, 0.06, 0.6, 0.95, 1.0, 1, 0, 2, 0.6, rnd);
+    this._emit('rescue', car);
+    return true;
+  }
+
+  // ------------------------------------------------------------- elimination (CONTRACT-FEEL 3.5)
+  _elimStep() {
+    if (this.state !== 'racing' || this._overTimer >= 0 || this._raceOverFired || this._alive <= 1) return;
+    const left = this._elimAt - this.time;
+    while (this._elimWarn < ELIM_WARN.length && left <= ELIM_WARN[this._elimWarn]) {
+      const next = this._elimWarn + 1 < ELIM_WARN.length ? ELIM_WARN[this._elimWarn + 1] : 0;
+      if (left > next) this._emit('elimWarn', ELIM_WARN[this._elimWarn]);
+      this._elimWarn++;
+    }
+    if (left > 0) return;
+    this._elimAt += this.elimEvery;
+    this._elimWarn = 0;
+    this._eliminate(this._order[this._alive - 1]); // last place among the cars still racing
+  }
+
+  /** knock a car out: a puff, gone from the road, it keeps the place it held */
+  _eliminate(st) {
+    if (!st || st.eliminated) return;
+    const car = st.car, place = this._alive, p = car.pos, rnd = this.random;
+    st.eliminated = true;
+    st.elimPos = place;
+    st.elimTime = this.time;
+    st.finished = true;           // (the weapons leave finished cars alone)
+    st.finishTime = this.time;
+    st.item = null; st.itemLevel = 1; st.wrongWay = false;
+    st.shieldTime = 0; st.shrinkTime = 0; st.slowTime = 0;
+    st.draft = 0; st.driftTier = 0; st.burnout = 0;
+    st.hitImmune = 1e9;
+    this._alive--;
+    car.noCollide = true;
+    car.frozen = true;
+    car.boostTime = 0; car.spinTime = 0; car.draft = 0; car.speed = 0; car.drifting = false;
+    car.vel.set(0, 0, 0);
+    if (car.mesh) car.mesh.visible = false;
+    const li = this._live.indexOf(car);
+    if (li >= 0) this._live.splice(li, 1);
+    this.smoke.burst(p.x, p.y + 0.6, p.z, 26, 6, 0.9, 0.9, 2.8, 0.95, 0.95, 0.95, 0.5, 0, 1.6, 0.5, rnd);
+    this.fx.burst(p.x, p.y + 0.6, p.z, 40, 13, 0.6, 0.5, 0.06, 1.0, 0.8, 0.3, 1, 8, 1.2, 0.6, rnd);
+    this._rank();
+    this._emit('eliminated', car, place);
+    if (st === this._pst) { // the player is out: that is the end of the race
+      this.state = 'finished';
+      this._emit('finish', car, place);
+      this._overTimer = RACE_OVER_DELAY;
+    } else if (this._alive === 1 && this._order[0] === this._pst) { // last car standing
+      const w = this._pst;
+      w.finished = true;
+      w.finishTime = this.time;
+      this._finishedCount = 1;
+      this._onFinish(w);
+    }
+  }
+
   // ------------------------------------------------------------- items
-  _givePickup(st) {
-    st.item = pickItemFor(st.position, this.states.length, this.random);
+  /** can this car take a crate right now? (nothing held, or a level 1 item that the crate would upgrade) */
+  _canPickup(st) {
+    if (st.finished || st.eliminated) return false;
+    return !st.item || (this._levels && st.itemLevel < 2 && st.pickCd <= 0);
+  }
+
+  /** a car reached a crate (`spot.air`: one hanging over a ramp — never a pogo) */
+  _givePickup(st, spot) {
+    st.pickCd = PICKUP_CD;
+    if (st.item) { // a second crate: the held item goes up a level
+      st.itemLevel = 2;
+      this._emit('pickup', st.car, st.item, 2);
+      return;
+    }
+    const pool = spot && spot.air ? this._poolAir : this._pool;
+    const total = Math.max(this._alive, st.position), rnd = this.random;
+    this._poolOpt.pool = pool;
+    let item = pickItemFor(st.position, total, rnd, pool ? this._poolOpt : undefined);
+    for (let k = 0; pool && k < 12 && pool.indexOf(item.id) < 0; k++) item = pickItemFor(st.position, total, rnd, this._poolOpt);
+    if (pool && pool.indexOf(item.id) < 0) item = ITEM_BY_ID[pool[(rnd() * pool.length) | 0]] || item;
+    st.item = item;
+    st.itemLevel = 1;
     st.itemHeld = 0;
-    st.aiFireAt = 1 + this.random() * 3;
-    this._emit('pickup', st.car, st.item);
+    st.aiFireAt = 1 + rnd() * 3;
+    this._emit('pickup', st.car, item, 1);
   }
 
   _fire(st) {
     const item = st.item;
-    if (!item || this.state === 'countdown') return null;
+    if (!item || this.state === 'countdown' || st.eliminated) return null;
+    const level = st.itemLevel > 1 && this._levels ? 2 : 1;
     st.item = null;
+    st.itemLevel = 1;
     st.itemHeld = 0;
-    this.weapons.use(st, item.id);
-    this._emit('fire', st.car, item);
+    this._used(st, item.id);
+    this.weapons.use(st, item.id, level);
+    this._emit('fire', st.car, item, level);
     return item;
+  }
+
+  /** remember who used an item / power last: the style engine credits them for the hits it lands */
+  _used(st, id) {
+    let u = this._lastUser.get(id);
+    if (!u) this._lastUser.set(id, (u = { st: null, at: 0 }));
+    u.st = st;
+    u.at = this.time;
+  }
+
+  _credit(victim, itemId, by) {
+    if (!by) {
+      const u = this._lastUser.get(itemId);
+      if (u && this.time - u.at < 25) by = u.st;
+    }
+    if (!by || by === victim || by.pup || this.time - by.creditAt < 0.4) return;
+    by.creditAt = this.time;
+    this.stunts.hit(by);
+  }
+
+  /** spend the full style meter on the car's signature power */
+  _special(st) {
+    if (!this.meterOn || !st.meterReady || this.state === 'countdown' || st.finished || st.eliminated) return null;
+    const power = powerFor(st.car.def && st.car.def.id);
+    if (power && power.id) this._used(st, power.id);
+    if (!this.powers.use(st)) return null;
+    st.meter = 0;
+    st.meterReady = false;
+    st.meterHeld = 0;
+    this._emit('special', st.car, power);
+    return power;
+  }
+
+  _aiSpecial(st, dt) {
+    const ai = st.ai;
+    const wants = !!ai.wantsSpecial;
+    if (wants) ai.wantsSpecial = false;
+    if (!st.meterReady || st.finished || st.car.spinTime > 0) return;
+    st.meterHeld += dt;
+    if (st.meterHeld < 0.8) return;
+    const P = this.powers;
+    let go = typeof P.aiWants === 'function' && !!P.aiWants(st);
+    // the power sees no use for itself: after a while any straight bit of racing will do
+    if (!go && st.meterHeld > 5) go = wants || (st.meterHeld > 10 && this._straightAhead(st));
+    if (go && !this._special(st)) st.meterHeld = 0.3; // refused: ask again in a moment
   }
 
   /**
    * Apply a weapon hit. Returns 0 = ignored (recently hit), 1 = hit, 2 = blocked by a shield.
    * Loss of control is capped at 1.2 s.
    */
-  _hit(st, itemId, spin, launchVy, ix, iz, slow) {
-    if (st.hitImmune > 0) return 0;
+  _hit(st, itemId, spin, launchVy, ix, iz, slow, by) {
+    if (st.hitImmune > 0 || st.eliminated) return 0;
     const car = st.car;
     if (st.shieldTime > 0) {
       st.shieldTime = 0;
@@ -851,6 +1469,7 @@ export class RaceCore {
     }
     this._hitFx(st, itemId);
     this._emit('hit', car, itemId);
+    this._credit(st, itemId, by);
     return 1;
   }
 
@@ -859,8 +1478,8 @@ export class RaceCore {
    * `factor` x the car's own for `time` s (≤ 2.5 s), optionally with the shrink visual.
    * Returns 0 = ignored (recently hit / slowed), 1 = applied, 2 = blocked by a shield.
    */
-  _slowHit(st, itemId, time, factor, shrink) {
-    if (st.hitImmune > 0 || st.slowImmune > 0) return 0;
+  _slowHit(st, itemId, time, factor, shrink, by) {
+    if (st.hitImmune > 0 || st.slowImmune > 0 || st.eliminated) return 0;
     const car = st.car;
     if (st.shieldTime > 0) {
       st.shieldTime = 0;
@@ -879,6 +1498,7 @@ export class RaceCore {
     if (st.pup && this._net) this._net.effect(st, itemId, 0, 0, 0, 0, 0, 0, time, st.slowFactor, 0);
     this._hitFx(st, itemId);
     this._emit('hit', car, itemId);
+    this._credit(st, itemId, by);
     return 1;
   }
 
@@ -909,7 +1529,8 @@ export class RaceCore {
       const cap = top * st.slowFactor;
       const sp = Math.hypot(v.x, v.z);
       if (sp > cap) {
-        const k = Math.max(cap, sp - 70 * dt) / sp; // ease down, never a dead stop
+        // ease down, never a dead stop (harder while a boost — drift, slingshot, pad — pushes against the cap)
+        const k = Math.max(cap, sp - (car.boostTime > 0 ? 160 : 70) * dt) / sp;
         v.x *= k; v.z *= k;
         car.speed *= k;
       }
@@ -936,7 +1557,7 @@ export class RaceCore {
     let best = null, bd = maxFrac;
     for (let i = 0; i < this.states.length; i++) {
       const o = this.states[i];
-      if (o === st) continue;
+      if (o === st || o.eliminated) continue;
       let d = (o.progress - st.progress) % 1;
       if (d < 0) d += 1;
       if (d < bd) { bd = d; best = o; }
@@ -949,7 +1570,7 @@ export class RaceCore {
     const p = st.car.pos;
     for (let i = 0; i < this.states.length; i++) {
       const o = this.states[i];
-      if (o === st) continue;
+      if (o === st || o.eliminated) continue;
       const dx = o.car.pos.x - p.x, dz = o.car.pos.z - p.z;
       const d = dx * dx + dz * dz;
       if (d < bd) bd = d;
@@ -976,7 +1597,7 @@ export class RaceCore {
       let behind = false;
       for (let i = 0; i < this.states.length && !behind; i++) {
         const o = this.states[i];
-        if (o === st) continue;
+        if (o === st || o.eliminated) continue;
         let d = (st.progress - o.progress) % 1;
         if (d < 0) d += 1;
         behind = d < 30 / len;
@@ -1004,6 +1625,14 @@ export class RaceCore {
     } else if (id === 'pogo') {
       go = this._aiPogo(st, due && wants) || st.itemHeld > 10;
       if (go && !this._straightAhead(st)) go = st.itemHeld > 14; // never hop into a bend
+    } else {
+      // an item of the items module: it knows best when it is worth using
+      const W = this.weapons;
+      if (typeof W.aiWants === 'function') {
+        _aiOpts.due = due; _aiOpts.wants = wants;
+        go = !!W.aiWants(st, id, _aiOpts);
+      } else go = due || wants;
+      if (st.itemHeld > 14) go = true;
     }
     if (go) this._fire(st);
   }
@@ -1013,7 +1642,7 @@ export class RaceCore {
     const car = st.car, track = this.track, len = track.length || 500;
     if (car.onGround === false || Math.abs(car.controls.steer || 0) > 0.3) return false;
     const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
-    const sp = track.sample((st.lastT + Math.max(26, Math.abs(car.speed || 0) * 1.1) / len) % 1);
+    const sp = this._sample((st.lastT + Math.max(26, Math.abs(car.speed || 0) * 1.1) / len) % 1);
     const tg = sp && sp.tangent;
     return !tg || fx * tg.x + fz * tg.z > 0.9;
   }
@@ -1027,7 +1656,7 @@ export class RaceCore {
     const S = this.states, W = this.weapons;
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
-      if (o !== st && inPath(p, fx, fz, reach, o.car.pos.x, o.car.pos.z, 2.5) && (o.car.speed || 0) < car.speed - 1) return true;
+      if (o !== st && !o.eliminated && inPath(p, fx, fz, reach, o.car.pos.x, o.car.pos.z, 2.5) && (o.car.speed || 0) < car.speed - 1) return true;
     }
     for (let i = 0; i < W.puddles.length; i++) if (!W.puddles[i].dying && inPath(p, fx, fz, reach, W.puddles[i].x, W.puddles[i].z, 2.5)) return true;
     for (let i = 0; i < W.marbles.length; i++) if (inPath(p, fx, fz, reach, W.marbles[i].pos.x, W.marbles[i].pos.z, 1.5)) return true;
@@ -1040,6 +1669,14 @@ export class RaceCore {
     this._disposed = true;
     if (this.pickups) this.pickups.dispose();
     this.weapons.dispose();
+    this.powers.dispose();
+    if (this._warm) {
+      if (this._warm.parent) this._warm.parent.remove(this._warm);
+      this._warm.clear();
+      this._warmGeo.dispose();
+      this._warm = null;
+    }
+    this._lastUser.clear();
     this.kickables.reset(); // the track (and its props) may outlive the race
     this.fx.dispose();
     this.smoke.dispose();
@@ -1054,6 +1691,7 @@ export class RaceCore {
     this.scene.remove(this.root);
     for (const car of this.cars) {
       if (car.mesh) {
+        car.mesh.visible = true;
         if (car.mesh.parent) car.mesh.parent.remove(car.mesh);
         else this.scene.remove(car.mesh);
       }

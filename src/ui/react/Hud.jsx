@@ -4,6 +4,11 @@
 import { memo } from 'react';
 
 const ARC = 'M16.7 85 A50 50 0 1 1 103.3 85';
+// drift charge: three segments just outside the speed arc (tier 1 / 2 / 3)
+const DRIFT_ARCS = ['M6.7 90.8 A61.5 61.5 0 0 1 17.3 15.8', 'M22.1 11.5 A61.5 61.5 0 0 1 97.9 11.5', 'M102.7 15.8 A61.5 61.5 0 0 1 113.3 90.8'];
+export const TOAST_POOL = 5;
+export const MUD_BLOBS = 8;
+const times = (n, fn) => Array.from({ length: n }, (_, i) => fn(i));
 
 export const Hud = memo(function Hud({ nodeRef, fxRef }) {
   return (
@@ -14,9 +19,28 @@ export const Hud = memo(function Hud({ nodeRef, fxRef }) {
           <span className="tr-h-post tr-st" data-r="post">/ 8</span>
         </div>
         <div className="tr-h-lap"><small>LAP</small><b data-r="lap">1 / 3</b></div>
-        <div className="tr-h-item">
-          <span className="tr-h-itemic" data-r="itemic" />
-          <span className="tr-h-itemt"><b data-r="itemn">NO ITEM</b><small className="tr-if-keys"><span className="tr-key">SPACE</span>to use</small></span>
+        {/* stunt mode (timeLeft != null): the score takes the place of position + lap */}
+        <div className="tr-h-score"><small>SCORE</small><b data-r="score">0</b></div>
+        <div className="tr-h-top">
+          <div className="tr-h-toprow">
+            <div className="tr-h-item">
+              <span className="tr-h-itemic"><span data-r="itemic" /><em className="tr-h-lvl">x2</em></span>
+              <span className="tr-h-itemt"><b data-r="itemn">NO ITEM</b><small className="tr-if-keys"><span className="tr-key">SPACE</span>to use</small></span>
+            </div>
+            <div className="tr-h-power">
+              <span className="tr-h-pwic" data-r="pwic">★</span>
+              <span className="tr-h-pwt">
+                <b data-r="pwn">POWER</b>
+                <span className="tr-h-pwbar"><i /></span>
+                <small className="tr-h-pwrdy"><span className="tr-key tr-if-keys">E</span><span className="tr-if-keys">ready!</span><span className="tr-if-touch">Ready!</span></small>
+              </span>
+            </div>
+          </div>
+          <div className="tr-h-timer"><small>TIME</small><b data-r="tleft">0:00.0</b></div>
+          <div className="tr-h-elim">
+            <small data-r="elimt">KNOCKOUT IN</small><b data-r="elims">0</b><em data-r="elima">8 LEFT</em>
+          </div>
+          <div className="tr-h-ghost"><small>GHOST</small><b data-r="ghost">+0.00</b></div>
         </div>
         <div className="tr-h-times">
           <small>TIME</small><b className="big" data-r="time">0:00.00</b>
@@ -35,14 +59,40 @@ export const Hud = memo(function Hud({ nodeRef, fxRef }) {
             <path className="tr-h-arcbg" d={ARC} />
             <path className="tr-h-arcbg2" d={ARC} />
             <path className="tr-h-arc" pathLength="100" d={ARC} />
+            <g className="tr-h-darcs">
+              {DRIFT_ARCS.map((d, i) => [
+                <path className="tr-h-darcbg" d={d} key={'b' + i} />,
+                <path className={'tr-h-darc s' + (i + 1)} pathLength="100" d={d} key={'f' + i} />,
+              ])}
+            </g>
           </svg>
+          <div className="tr-h-draft"><small>SLIPSTREAM</small><span><i /></span></div>
+          <div className="tr-h-pips">{times(3, (i) => <span className={'s' + (i + 1)} key={i}><i /></span>)}</div>
           <div className="tr-h-kmh"><b data-r="kmh">0</b><small>KM/H</small></div>
           <div className="tr-h-boost">BOOST</div>
         </div>
-        <div className="tr-h-wrong">↺ WRONG WAY</div>
+        <div className="tr-h-alerts">
+          <div className="tr-h-wrong">↺ WRONG WAY</div>
+          <div className="tr-h-jam">⚡ STEERING JAMMED</div>
+        </div>
+        {/* stunt feed: running combo + stacking toasts (ui.popup) */}
+        <div className="tr-h-feed">
+          <div className="tr-h-combo">
+            <b data-r="combo">x2</b>
+            <span className="tr-h-combot"><small>COMBO</small><span className="tr-h-combobar"><i /></span></span>
+            <em data-r="cscore">0</em>
+          </div>
+          <div className="tr-h-toasts">
+            {times(TOAST_POOL, (i) => <div className="tr-h-toast" key={i}><span /><em /></div>)}
+          </div>
+        </div>
       </div>
-      {/* countdown + banner live on their own always-on layer so they work even while the HUD is hidden */}
+      {/* countdown + banner + full-screen effects live on their own always-on layer so they work even while the HUD is hidden */}
       <div className="tr-layer tr-hud tr-fx on" ref={fxRef}>
+        <div className="tr-sfx tr-sfx-mud">{times(MUD_BLOBS, (i) => <i key={i} />)}</div>
+        <div className="tr-sfx tr-sfx-jam"><i /><i /><i /></div>
+        <div className="tr-sfx tr-sfx-squash"><i /><i /></div>
+        <div className="tr-sfx tr-sfx-flash" />
         <div className="tr-h-count" />
         <div className="tr-h-flash" />
       </div>

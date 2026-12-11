@@ -2,11 +2,11 @@
 // created by createOverlays(); the components render it.
 
 import { useLayoutEffect } from 'react';
-import { fmtTime, ordinal } from '../util.js';
+import { fmtTime, ordinal, CHAMPIONSHIP_POINTS } from '../util.js';
 import { Nav } from './store.js';
-import { Item, Hints } from './items.jsx';
+import { Item, Hints, Lock, Medal, CarSvg } from './items.jsx';
 
-export const CHAMPIONSHIP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
+export { CHAMPIONSHIP_POINTS };
 const cx = (...a) => a.filter(Boolean).join(' ');
 
 /** Models for both overlays. `kit` builds button descriptors. */
@@ -120,6 +120,20 @@ function recordLabel(newRecord, mode) {
 }
 
 const delay = (s) => ({ animationDelay: s.toFixed(2) + 's' });
+const fmtScore = (n) => (n == null || !isFinite(n) ? '—' : Math.round(n).toLocaleString('en-US'));
+const MEDAL_NAME = { gold: 'Gold medal', silver: 'Silver medal', bronze: 'Bronze medal' };
+const MODE_CHIP = { race: ['o', 'Single Race'], timetrial: ['', 'Time Trial'], elimination: ['p', 'Elimination'], stunt: ['y', 'Stunt Park'] };
+
+/** Icon of a reward row: { kind: 'car' | 'paint' | 'medal', title, text, color?, medal? } */
+function RewardIcon({ r, medal }) {
+  if (r.kind === 'car') return <span className="tr-rw-ic car"><CarSvg color={r.color || '#ffd02e'} /></span>;
+  if (r.kind === 'paint') return <span className="tr-rw-ic paint"><i style={{ background: r.color || 'conic-gradient(#ff3d77,#ffd02e,#19d3c5,#7c5cff,#ff3d77)' }} /></span>;
+  if (r.kind === 'medal') {
+    const k = r.medal || (/gold/i.test(r.title) ? 'gold' : /silver/i.test(r.title) ? 'silver' : /bronze/i.test(r.title) ? 'bronze' : medal);
+    return <span className="tr-rw-ic"><Medal kind={k} /></span>;
+  }
+  return <span className="tr-rw-ic"><Lock /></span>;
+}
 
 export function Results({ results, kit }) {
   const d = results.data || {};
@@ -128,7 +142,15 @@ export function Results({ results, kit }) {
   const champ = d.championship || null;
   const multi = d.multiplayer || null; // { isHost }
   const tt = mode === 'timetrial' && !multi;
+  const stunt = mode === 'stunt' && !multi;
+  const elim = mode === 'elimination' && !multi;
   const me = standings.find((s) => s.isPlayer);
+  const medal = MEDAL_NAME[d.medal] ? d.medal : null;
+  const rewards = Array.isArray(d.rewards) ? d.rewards.filter((r) => r && (r.title || r.text)) : [];
+  const score = stunt ? (d.score != null ? d.score : me && me.score != null ? me.score : 0) : null;
+  const prevBest = stunt && d.stuntBest != null && isFinite(d.stuntBest) ? d.stuntBest : null;
+  const newBest = stunt && score > 0 && (prevBest == null || score >= prevBest);
+  const alive = elim ? standings.filter((s) => !s.eliminated).length : 0;
   const tbl = champ && champ.table ? champ.table.slice().sort((a, b) => b.points - a.points) : null;
 
   // ---- buttons
@@ -139,7 +161,7 @@ export function Results({ results, kit }) {
     items.push(kit.button('lobby', 'Back to lobby', null, call('onMpLobby'), 'tr-go'));
   } else {
     if (champ && !champ.final) items.push(kit.button('next', 'Next race', null, call('onNextRace'), 'tr-go'));
-    if (!champ) items.push(kit.button('again', tt ? 'Try again' : 'Race again', null, call('onRestart'), 'tr-go'));
+    if (!champ) items.push(kit.button('again', tt ? 'Try again' : stunt ? 'Go again' : 'Race again', null, call('onRestart'), 'tr-go'));
     items.push(kit.button('menu', champ && champ.final ? 'Back to menu' : 'Menu', null, call('onQuit'), champ && champ.final ? 'tr-go' : ''));
   }
   useLayoutEffect(() => {
@@ -153,6 +175,10 @@ export function Results({ results, kit }) {
     title = rank === 1 ? <em>Champion!</em> : rank > 0 ? <>Championship: <em>{ordinal(rank)}</em></> : 'Championship over';
   } else if (tt) {
     title = <>Time trial <em>done</em></>;
+  } else if (stunt) {
+    title = newBest ? <>New <em>best score!</em></> : <>Stunt run <em>done</em></>;
+  } else if (elim && me) {
+    title = me.position === 1 ? <em>Last toy rolling!</em> : <>Knocked out <em>{ordinal(me.position)}</em></>;
   } else if (me) {
     title = me.position === 1 ? <em>You win!</em> : <>You finished <em>{ordinal(me.position)}</em></>;
   } else {
@@ -180,7 +206,7 @@ export function Results({ results, kit }) {
               <span className="t">{d.trackName || ''}</span>
               {multi ? <span className="tr-chip p">Multiplayer</span>
                 : champ ? <span className="tr-chip y">Round {champ.round} / {champ.rounds}</span>
-                  : <span className={'tr-chip ' + (tt ? '' : 'o')}>{tt ? 'Time Trial' : 'Single Race'}</span>}
+                  : <span className={'tr-chip ' + (MODE_CHIP[mode] || MODE_CHIP.race)[0]}>{(MODE_CHIP[mode] || MODE_CHIP.race)[1]}</span>}
             </div>
           </div>
           <div>{champ && champ.final && tbl ? <div className="tr-podium">{pod(1)}{pod(0)}{pod(2)}</div> : null}</div>
@@ -188,23 +214,26 @@ export function Results({ results, kit }) {
             <div className="tr-card tr-res-main">
               <table className="tr-table">
                 <thead><tr>
-                  <th>Pos</th><th>Driver</th><th className="c">Car</th><th className="r">{tt ? 'Total' : 'Time / gap'}</th><th className="r">Best lap</th>
+                  <th>Pos</th><th>Driver</th><th className="c">Car</th><th className="r">{stunt ? 'Score' : tt ? 'Total' : elim ? 'Result' : 'Time / gap'}</th>{stunt ? null : <th className="r">Best lap</th>}
                   {champ ? <th className="r">Pts</th> : null}
                 </tr></thead>
                 <tbody>
                   {standings.map((s, i) => {
                     const pos = s.position || i + 1;
                     let time;
-                    if (!s.finished || s.finishTime == null) time = 'DNF';
+                    if (stunt) time = fmtScore(s.score != null ? s.score : s.isPlayer ? score : null);
+                    else if (s.eliminated) time = 'OUT';
+                    else if (elim) time = alive === 1 ? 'Winner' : 'Still in';
+                    else if (!s.finished || s.finishTime == null) time = 'DNF';
                     else if (pos === 1 || leadT == null || s === leader) time = fmtTime(s.finishTime);
                     else time = '+' + fmtTime(Math.max(0, s.finishTime - leadT));
                     return (
-                      <tr className={s.isPlayer ? 'me' : ''} style={delay(i * 0.05)} key={(s.id != null ? s.id : '') + ':' + i}>
+                      <tr className={cx(s.isPlayer && 'me', s.eliminated && 'out')} style={delay(i * 0.05)} key={(s.id != null ? s.id : '') + ':' + i}>
                         <td>{ordinal(pos)}</td>
                         <td className="n">{s.name}{multi && (s.isHuman || s.isPlayer) ? <i className="tr-hum" title="Human driver">{s.isPlayer ? 'You' : 'Human'}</i> : null}</td>
                         <td className="c">{s.carName || (s.car && s.car.def && s.car.def.name) || ''}</td>
-                        <td className="r">{time}</td>
-                        <td className="r">{fmtTime(s.bestLap)}</td>
+                        <td className={cx('r', (s.eliminated || elim) && 'st')}>{time}</td>
+                        {stunt ? null : <td className="r">{fmtTime(s.bestLap)}</td>}
                         {champ ? <td className="r pts">+{CHAMPIONSHIP_POINTS[pos - 1] || 0}</td> : null}
                       </tr>
                     );
@@ -212,6 +241,34 @@ export function Results({ results, kit }) {
                 </tbody>
               </table>
             </div>
+            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length ? undefined : { display: 'none' }}>
+            {stunt || medal || rewards.length ? (
+              <div className="tr-card tr-res-rew">
+                {stunt ? (
+                  <div className={cx('tr-rw-score', newBest && 'best')}>
+                    <small>Stunt score</small>
+                    <b>{fmtScore(score)}</b>
+                    <span>{newBest ? (prevBest != null && prevBest < score ? 'Previous best ' + fmtScore(prevBest) : 'Your first score on this track') : 'Best ' + fmtScore(prevBest)}</span>
+                  </div>
+                ) : null}
+                {medal && !rewards.some((r) => r.kind === 'medal') ? (
+                  <div className={'tr-rw-medal ' + medal}>
+                    <Medal kind={medal} />
+                    <span><b>{MEDAL_NAME[medal]}</b><small>{stunt ? 'for your stunt score' : 'for your best lap'}</small></span>
+                  </div>
+                ) : null}
+                {rewards.length ? (
+                  <div className="tr-rw-list">
+                    {rewards.map((r, i) => (
+                      <div className={'tr-rw ' + (r.kind || '')} style={delay(0.35 + i * 0.18)} key={i + (r.title || '')}>
+                        <RewardIcon r={r} medal={medal} />
+                        <span><b>{r.title || ''}</b>{r.text ? <small>{r.text}</small> : null}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="tr-card tr-res-champ" style={tbl ? undefined : { display: 'none' }}>
               {tbl ? (
                 <>
@@ -225,6 +282,7 @@ export function Results({ results, kit }) {
                   </tbody></table>
                 </>
               ) : null}
+            </div>
             </div>
           </div>
           <div className="tr-res-btns">{items.map((it, i) => <Item key={it.id} it={it} i={i} nav={results.nav} />)}</div>
