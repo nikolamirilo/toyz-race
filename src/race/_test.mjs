@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RaceCore } from './race-core.js';
 import { ITEMS, ITEM_TUNING, pickItemFor } from './items.js';
+import { METER_POINTS, STUNT_POINTS } from './stunts.js';
 import * as mocks from './_mocks.mjs';
 
 const DT = 1 / 60;
@@ -795,9 +796,9 @@ section('feel: slipstream charge, decay, slingshot');
   sim(d.race, 0.9);
   ok(d.player.draft === 1 && st.draftFull, 'fully charged after ~1.2 s');
   ok(d.race.fx.count > 0, 'wind streaks');
-  d.player.script.lat = 5; // pull out
-  d.race.update(DT, null);
-  ok(log.length === 2 && log[1][1] === 'sling' && d.player.boostTime >= 0.6 - DT - 1e-9 && d.player.boostTime <= 0.6, "pulling out at full charge: 'draft' (car, 'sling') + 0.6 s boost");
+  d.player.script.lat = 5; // pull out (the wake is judged on the positions of the previous step)
+  d.race.update(DT, null); d.race.update(DT, null);
+  ok(log.length === 2 && log[1][1] === 'sling' && d.player.boostTime >= 0.6 - 2 * DT - 1e-9 && d.player.boostTime <= 0.6, "pulling out at full charge: 'draft' (car, 'sling') + 0.6 s boost");
   ok(d.player.draft === 0 && stunts.some(([c, s]) => c === d.player && s.name === 'SLINGSHOT'), 'charge spent, style points for the slingshot');
   d.player.script.lat = 0;
   sim(d.race, 0.5);
@@ -810,8 +811,9 @@ section('feel: slipstream charge, decay, slingshot');
   const e = duel(8); const lg = []; e.race.on('draft', (car, what) => lg.push(what));
   e.player.script = { speed: 25 }; e.target.script = { speed: 25 };
   sim(e.race, 0.6);
-  const c0 = e.player.draft;
   e.target.trackT = (e.target.trackT + 0.3) % 1;
+  e.race.update(DT, null);
+  const c0 = e.player.draft;
   sim(e.race, 0.15);
   ok(near(e.player.draft, c0 - 0.25, 0.04), `decays at twice the rate (${c0.toFixed(2)} -> ${e.player.draft.toFixed(2)} in 0.15 s)`);
   sim(e.race, 0.2);
@@ -821,7 +823,7 @@ section('feel: slipstream charge, decay, slingshot');
   ok(e.player.draft === 1, 'full again');
   e.target.trackT = (e.target.trackT + 0.3) % 1; // the lead vanishes (far away): nothing to sling past
   sim(e.race, 0.1);
-  ok(!lg.includes('sling') && e.player.boostTime === 0, 'full charge but the lead is far away: no slingshot');
+  ok(!lg.includes('sling') && e.player.boostTime === 0 && e.player.draft < 1, 'full charge but the lead is far away: no slingshot');
   e.race.dispose();
 
   // too slow / too far to the side / too far back: no charge
@@ -920,7 +922,9 @@ section('feel: stunts, combo, meter fill and spend');
   while (!f.car.onGround && g++ < 200) { f.car.next = { trickLanded: 2 }; f.race.update(DT, null); }
   const land = S()[2];
   ok(land && land.name === '2 TRICKS LANDED' && land.combo === 3 && land.kind === 'land' && land.points === (80 + 200) * 3, 'landing: air time + tricks landed, x3 (' + JSON.stringify(land) + ')');
-  ok(near(f.st.meter, 250 / 2000 + 0.34 + 0.34, 1e-9) && near(f.race.info(f.car).meter, f.st.meter), 'points fill the meter (one award never more than 34 %): ' + f.st.meter.toFixed(3));
+  const gain = (pts) => Math.min(0.34, pts / METER_POINTS);
+  ok(near(f.st.meter, gain(250) + gain(750) + gain(840), 1e-9) && near(f.race.info(f.car).meter, f.st.meter), 'points fill the meter (one award never more than 34 %): ' + f.st.meter.toFixed(3));
+  f.st.meter = 1 - 300 / METER_POINTS; // 300 points short of full
   f.car.spinTime = 0.3; f.race.update(DT, null);
   ok(f.st.combo === 1 && f.st.comboTime === 0, 'spin-out resets the combo');
   sim(f.race, 0.4);
@@ -1018,7 +1022,7 @@ section('feel: stunt mode (score attack)');
   ok(f.ev('lap').length >= 1 && f.ev('finalLap').length === 0, 'laps are counted (' + f.ev('lap').length + ') but do not end the session');
   ok(f.race.state === 'finished' && f.st.ai && f.race.info(f.car).timeLeft === 0, 'state finished, autopilot, timeLeft 0');
   const score = f.st.score;
-  ok(score === 60 + 260, 'score ' + score);
+  ok(score === 60 + 260 * 2, 'score ' + score + ' (60 + 260 x2 combo)');
   f.car.next = { driftBoost: 3 }; f.race.update(DT, null);
   ok(f.st.score === score, 'nothing scores after the buzzer');
   ok(f.ev('raceOver').length === 0, 'raceOver follows after a beat');
@@ -1047,7 +1051,7 @@ section('feel: hoops');
   f.car.script = { speed: 40, y: 3 };
   sim(f.race, f.track.length / 40);
   ok(f.ev('hoop').length === 1 && f.ev('hoop')[0][1] === f.car && f.ev('hoop')[0][2] === 0 && hits.join() === '0', "flying through: 'hoop' (car, index) + track.hoopHit(index), once");
-  ok(f.ev('stunt').some((e) => e[2].name === 'HOOP' && e[2].points === 300), 'style points for the hoop');
+  ok(f.ev('stunt').some((e) => e[2].name === 'HOOP' && e[2].points === STUNT_POINTS.hoop), 'style points for the hoop');
   ok(f.ev('boost').length === 1, 'hoop boost');
   sim(f.race, f.track.length / 40);
   ok(f.ev('hoop').length === 2, 'usable again next lap');
@@ -1084,11 +1088,12 @@ section('feel: air crates, item levels');
   const got = {};
   f.car.trackT = 0.2; f.car.script = { speed: 0, y: 4 };
   for (let i = 0; i < 400; i++) {
-    f.st.item = null; f.st.pickCd = 0; f.race.pickups.spots[0].timer = 0;
+    f.st.item = null; f.st.pickCd = 0; f.st.airT = 0; f.race.pickups.spots[0].timer = 0;
     f.race.update(DT, null);
     if (f.st.item) got[f.st.item.id] = (got[f.st.item.id] || 0) + 1;
   }
-  ok(!got.pogo && Object.keys(got).length >= 5 && Object.values(got).reduce((a, b) => a + b, 0) === 400, 'air crates never give a pogo (' + Object.keys(got).join(' ') + ')');
+  const nGot = Object.values(got).reduce((a, b) => a + b, 0);
+  ok(!got.pogo && Object.keys(got).length >= 5 && nGot === 400, 'air crates never give a pogo (' + nGot + ': ' + Object.keys(got).join(' ') + ')');
   f.race.dispose();
 
   // ---- levels: a second crate upgrades the held item
@@ -1194,7 +1199,10 @@ section('feel: hazards (bump / spin / shield / disabled)');
     f.race.weapons._shield(f.st);
     ok(f.race.info(f.car).shield, 'shield up');
     let maxSpin = 0, minD = 99;
-    for (let i = 0; i < 100; i++) { f.race.update(DT, { throttle: 1, steer: 0 }); maxSpin = Math.max(maxSpin, f.car.spinTime); minD = Math.min(minD, Math.hypot(f.car.pos.x - f.haz.x, f.car.pos.z - f.haz.z)); }
+    for (let i = 0; i < 100; i++) { // (lift once the shield has popped: driving on into it would be the next hit)
+      f.race.update(DT, { throttle: f.ev('block').length ? 0 : 1, steer: 0 });
+      maxSpin = Math.max(maxSpin, f.car.spinTime); minD = Math.min(minD, Math.hypot(f.car.pos.x - f.haz.x, f.car.pos.z - f.haz.z));
+    }
     ok(f.ev('block').length === 1 && f.ev('block')[0][1] === f.car && f.ev('hazard').length === 0 && f.ev('hit').length === 0 && maxSpin === 0, 'spin: a shield blocks it (block event, no spin)');
     ok(!f.race.info(f.car).shield && minD >= rr - 1e-6, 'shield popped, the car still does not drive through');
     f.race.dispose();
@@ -1299,8 +1307,9 @@ section('feel: rescue, shortcut progress');
     f.race.update(DT, null);
     ok(f.st.progress > prog + 0.15, '… and is accepted when the car lands on the road');
     // a shortcut over the start line counts the lap
-    const laps0 = f.ev('lap').length, need = Math.ceil(f.st.progress) - f.st.progress;
-    f.car.trackT = (f.car.trackT + need + 0.02) % 1; f.car.next = { shortcutLanded: true };
+    let gg = 0; while (f.st.progress - Math.floor(f.st.progress) < 0.9 && gg++ < 3000) f.race.update(DT, null);
+    const laps0 = f.ev('lap').length;
+    f.car.trackT = (f.car.trackT + 0.15) % 1; f.car.next = { shortcutLanded: true };
     f.race.update(DT, null);
     ok(f.ev('lap').length === laps0 + 1, 'a shortcut across the line still counts the lap');
     f.race.dispose();
@@ -1417,6 +1426,64 @@ section('feel: a network race is original-only');
   const tt = feel({ mode: 'stunt', net: { role: 'client', localId: 'x', roster: [] } });
   ok(tt.race.mode === 'race' && tt.race.netRole === 'client' && tt.race.meterOn === false, 'client: same');
   tt.race.dispose();
+}
+
+// ------------------------------------------------------------------ F13. the new modes end to end (real cars, tracks, items, powers)
+section('feel: new modes on the real modules');
+{
+  const cars = await import('../cars/index.js');
+  const tracks = await import('../tracks/index.js');
+  const rdeps = { Car: cars.Car, AIDriver: cars.AIDriver, CARS: cars.CARS, resolveCarCollisions: cars.resolveCarCollisions };
+  const rng = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const session = (id, opts, maxSeconds) => {
+    const scene = new THREE.Scene();
+    const track = tracks.buildTrack(id);
+    scene.add(track.group);
+    const race = new RaceCore({ scene, track, playerCarId: 'mudmuffin', laps: 3, autopilot: true, random: rng(77), ...opts }, rdeps);
+    const n = {}, order = [];
+    for (const e of FEEL_EVENTS) race.on(e, () => { n[e] = (n[e] || 0) + 1; });
+    race.on('eliminated', (car, pos) => order.push(pos));
+    let over = false, okF = true, f = 0, lvlOk = true;
+    race.on('raceOver', () => { over = true; });
+    race.on('pickup', (car, item, level) => { if (!item || !item.id || (level !== 1 && level !== 2)) lvlOk = false; });
+    while (!over && f++ < 60 * maxSeconds) {
+      race.update(DT, { throttle: 1, steer: 0, handbrake: false, fire: f % 45 === 0, special: f % 45 === 20 });
+      if (track.update) track.update(DT, f * DT);
+      if (okF && f % 6 === 0) okF = checkFinite(race, id) && race.states.every((st) => fin(st.meter) && fin(st.score) && fin(st.draft));
+    }
+    return { race, track, scene, n, order, over, okF, lvlOk };
+  };
+  {
+    const r = session('garden', { mode: 'elimination', opponents: 4, elimGrace: 8, elimEvery: 5 }, 90);
+    const table = r.race.standings();
+    ok(r.over && r.okF && r.lvlOk, 'elimination: runs to the end, no NaN, item levels 1 | 2');
+    ok(r.order.length >= 1 && r.order.every((p, i) => p === 5 - i), 'cars go out last place first (' + r.order.join(' ') + ')');
+    ok((r.n.elimWarn || 0) >= 4 && r.n.finish === 1 && table.length === 5 && table.every((e) => e.finished && fin(e.finishTime)) && !r.n.finalLap,
+      'warnings, one finish, a complete final table, no final lap');
+    ok(table.filter((e) => e.eliminated).length === r.order.length && r.race.info(r.race.player).elimIn === null, 'the table marks the knocked-out cars');
+    console.log('  elimination (garden, 5 cars): out ' + r.order.join(' ') + ', ' + r.race.time.toFixed(1) + ' s; ' + JSON.stringify(r.n));
+    r.race.dispose();
+    ok(r.scene.children.length === 1, 'dispose leaves only the track (' + r.scene.children.map((c) => c.type + ':' + c.name + ':' + (c.children ? c.children.length : 0)).join(', ') + ')');
+    r.track.dispose();
+  }
+  {
+    const r = session('kitchen', { mode: 'stunt', stuntTime: 40, opponents: 7 }, 60);
+    const i = r.race.info(r.race.player), table = r.race.standings();
+    ok(r.over && r.okF && r.race.cars.length === 1, 'stunt: a solo session that ends on the clock, no NaN');
+    ok(near(r.race.time, 40 + 1.6, 0.05) && i.timeLeft === 0 && i.finished && table.length === 1 && table[0].score === i.score && i.score > 0,
+      'time up after 40 s, the score is in the table (' + i.score + ')');
+    ok((r.n.stunt || 0) > 0 && (r.n.hoop || 0) > 0 && !r.n.pickup, 'tricks and hoops score, no crates (' + JSON.stringify(r.n) + ')');
+    r.race.dispose(); r.track.dispose();
+  }
+  {
+    const r = session('toyshop', { mode: 'race', opponents: 7, laps: 2 }, 200);
+    ok(r.over && r.okF && r.lvlOk, 'race: a full real race with every feature on, no NaN');
+    ok((r.n.hoop || 0) > 0 && (r.n.pickup || 0) > 0 && (r.n.fire || 0) > 0 && (r.n.stunt || 0) > 0 && (r.n.draft || 0) > 0 && (r.n.startBoost || 0) > 0,
+      'hoops, crates, items, style, slipstream and start boosts all happen (' + JSON.stringify(r.n) + ')');
+    const g = r.race.prewarm();
+    ok(g && g.isObject3D && g.parent === null && r.race.prewarm() === g, 'prewarm(): one detached group');
+    r.race.dispose(); r.track.dispose();
+  }
 }
 
 console.log(`\n${failures ? 'FAILED' : 'ALL PASSED'} — ${checks - failures}/${checks} checks`);

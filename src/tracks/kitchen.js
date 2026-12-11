@@ -45,7 +45,7 @@ export const kitchen = {
   surfacesAt: [
     { t0: 0.145, t1: 0.172, lat0: -7.5, lat1: -2, kind: 'spill', name: 'Orange juice', tint: 0xffb648 },
     { t0: 0.215, t1: 0.245, lat0: -7.5, lat1: -1.5, kind: 'carpet', name: 'Tea towel', tint: 0xd9463a },
-    { t0: 0.285, t1: 0.315, lat0: 0, lat1: 7.5, kind: 'spill', name: 'Spilled milk' },
+    { t0: 0.335, t1: 0.365, lat0: 0, lat1: 7.5, kind: 'spill', name: 'Spilled milk' },
   ],
   hazardsAt: [
     { kind: 'vacuum', name: 'Robot vacuum', mode: 'bump', path: 'sweep', t: 0.575, radius: 1.6, speed: 4.5, wait: 2.5, glow: 0x35e0ff, draw: drawVacuum },

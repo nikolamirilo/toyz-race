@@ -5,7 +5,7 @@
 
 export const COMBO_WINDOW = 3;     // s an award keeps the combo alive
 export const COMBO_MAX = 5;
-export const METER_POINTS = 2000;  // awarded points (combo included) for a full meter
+export const METER_POINTS = 3000;  // awarded points (combo included) for a full meter
 const METER_MAX_GAIN = 0.34;       // one award never fills more than this much of the meter
 const CRASH_WALL = 6;              // a wall / obstacle hit this hard breaks the combo
 const CRASH_CAR = 9;               // … or a car hit this hard
@@ -20,9 +20,9 @@ export const STUNT_POINTS = {
   drift: [60, 140, 260],
   sling: 150,
   kick: 40,
-  hoop: 300,
+  hoop: 200,
   nearMiss: 120,
-  hit: 200,
+  hit: 150,
   shortcut: 400,
   start: [0, 80, 200],  // burnout, good, perfect
 };

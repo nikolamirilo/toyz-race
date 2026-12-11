@@ -1181,7 +1181,7 @@ export class RaceCore {
       if (hw > 0 && Math.abs(car.lateral) > hw + OFF_ROAD_MARGIN && !(flying && car.freeFlight)) {
         st.offTime += dt;
         if (st.offTime > OFF_ROAD_TIME) this._rescue(st);
-      } else if (flying && st.airT > 6) this._rescue(st); // never came down
+      } else if (flying && st.airT > 10) this._rescue(st); // never came down
       else st.offTime = 0;
     }
     this.stunts.update(st, dt);
@@ -1250,6 +1250,7 @@ export class RaceCore {
           const k = (vn < 0 ? -vn * 0.6 : 0) + 3;
           res = this._hit(st, kind, HAZARD_SPIN, 3, nx * k + hvx * 0.5, nz * k + hvz * 0.5);
           if (res === 1) this._emit('hazard', car, kind);
+          else if (res === 2) st.hazCd = 1.5; // the shield took it: time to get clear before it can hit again
         }
         if (res !== 1 && vn < 0) {
           // a wall-like hit: bounce off it and get carried along by whatever it is

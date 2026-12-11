@@ -81,7 +81,8 @@ class Session {
       const e = this.ev[id];
       (e[name] || (e[name] = [])).push(a);
     });
-    for (const n of ['countdown', 'go', 'lap', 'finalLap', 'finish', 'raceOver', 'pickup', 'fire', 'hit', 'boost', 'crash', 'block', 'explode', 'tow', 'land']) count(n);
+    for (const n of ['countdown', 'go', 'lap', 'finalLap', 'finish', 'raceOver', 'pickup', 'fire', 'hit', 'boost', 'crash', 'block', 'explode', 'tow', 'land',
+      'stunt', 'driftTier', 'driftBoost', 'draft', 'startBoost', 'hoop', 'special', 'meterFull', 'hazard', 'rescue', 'eliminated', 'elimWarn']) count(n);
     race.on('go', () => { sim.goAt = this.T; });
     race.on('raceOver', (st) => { sim.over = st; });
     race.on('lap', (car) => { if (car === race.player) sim.lapEvt = true; });
@@ -390,6 +391,22 @@ section(`A. full 2-lap race on ${TRACK_A}: 3 humans + 4 bots, latency ${LAT_MIN 
       ok((e[n] || []).length === (h[n] || []).length, `${id}: same number of '${n}' events as the host (${(e[n] || []).length} vs ${(h[n] || []).length})`);
     }
     ok(e.raceOver.length === 1, id + ": 'raceOver' exactly once");
+  }
+  // --- a network race keeps the ORIGINAL feature set (CONTRACT-FEEL section 0); car-local mechanics stay local
+  const ORIGINAL = ['rocket', 'turbo', 'glue', 'pulse', 'marble', 'shield', 'zaptow', 'shockcloud', 'pogo'];
+  for (const [n, R] of [['H', H], ['A', A], ['B', B]]) {
+    const e = S.ev[n];
+    ok(R.mode === 'race' && R.meterOn === false && R.info(R.player).special === null && R.states.every((s) => s.meter === 0 && s.itemLevel === 1 && !s.eliminated),
+      n + ': plain race, no style meter, every item at level 1');
+    ok((e.pickup || []).length > 0 && (e.pickup || []).every((a) => ORIGINAL.includes(a[1].id) && a[2] === 1) && (e.fire || []).every((a) => ORIGINAL.includes(a[1].id) && a[2] === 1),
+      n + ': only the nine original items, at level 1 (' + [...new Set((e.pickup || []).map((a) => a[1].id))].join(' ') + ')');
+    ok(!(e.special || []).length && !(e.meterFull || []).length && !(e.hazard || []).length && !(e.eliminated || []).length && !(e.elimWarn || []).length && R._hazards === null,
+      n + ': no special / meterFull / hazard / elimination events, hazards off');
+    const local = (car) => { const st = R.states[R.cars.indexOf(car)]; return !!st && !st.pup; };
+    const mine = ['stunt', 'driftTier', 'driftBoost', 'draft', 'startBoost', 'hoop', 'rescue'];
+    ok(mine.every((k) => (e[k] || []).every((a) => local(a[0]))),
+      n + ': car-local events only for locally simulated cars (' + mine.map((k) => k + '=' + (e[k] || []).length).join(' ') + ')');
+    ok(Math.abs(R.clock - H.clock) < 0.25, n + ': race.clock follows the host clock (' + (R.clock - H.clock).toFixed(3) + ' s)');
   }
   ok(S.nan === 0, 'no NaN anywhere');
   const secs = S.T;

@@ -1,12 +1,28 @@
 // Toyz Race audio: everything is synthesised with WebAudio, no files.
 // All methods are safe no-ops before unlock() and in environments without AudioContext (node).
 
-import { SOUNDS } from './sfx.js';
+import { SOUNDS, setSynthRate } from './sfx.js';
 import { createMusic } from './music.js';
 
 export const SOUND_NAMES = Object.keys(SOUNDS);
 
 const clamp01 = (v, d) => (typeof v === 'number' && isFinite(v) ? Math.min(1, Math.max(0, v)) : d);
+
+// Rolling noise per surface: [filter type, frequency, Q, gain at full speed]. Unknown kinds get a light rumble.
+const SURFACES = {
+  sand: ['bandpass', 3100, 0.6, 0.12],
+  salt: ['bandpass', 3600, 0.7, 0.11],
+  sugar: ['bandpass', 3900, 0.7, 0.1],
+  snow: ['bandpass', 2300, 0.5, 0.09],
+  ice: ['bandpass', 5600, 2.2, 0.05],
+  wetfloor: ['highpass', 4200, 0.6, 0.05],
+  mud: ['lowpass', 420, 1.4, 0.2],
+  spill: ['lowpass', 620, 1.2, 0.15],
+  carpet: ['lowpass', 900, 0.5, 0.1],
+  grass: ['bandpass', 1500, 0.5, 0.1],
+  pebble: ['bandpass', 1200, 0.9, 0.14],
+  default: ['bandpass', 700, 0.5, 0.04],
+};
 
 export function createAudio() {
   let ctx = null;
@@ -14,6 +30,13 @@ export function createAudio() {
   let music = null;
   let engine = null;
   let skid = null;
+  let wind = null;
+  let surf = null;
+  let slowLp = null;
+  let windAmt = 0;
+  let surfKind = null, surfAmt = 0;
+  let timeScale = 1;
+  let intensity = 1;
 
   const vol = { master: 0.8, music: 0.6, sfx: 0.9 };
   let muted = false;
@@ -42,9 +65,15 @@ export function createAudio() {
     muteGain = ctx.createGain();
     muteGain.gain.value = muted ? 0 : 1;
     muteGain.connect(comp);
+    // slow motion low-pass (wide open at normal speed)
+    slowLp = ctx.createBiquadFilter();
+    slowLp.type = 'lowpass';
+    slowLp.Q.value = 0.4;
+    slowLp.frequency.value = 20000;
+    slowLp.connect(muteGain);
     master = ctx.createGain();
     master.gain.value = vol.master;
-    master.connect(muteGain);
+    master.connect(slowLp);
     musicBus = ctx.createGain();
     musicBus.gain.value = vol.music;
     musicBus.connect(master);
@@ -60,7 +89,13 @@ export function createAudio() {
 
     buildEngine();
     buildSkid();
+    buildWind();
+    buildSurface();
     music = createMusic(ctx, musicBus, noiseBuf);
+    music.setIntensity(intensity);
+    applyWind();
+    applySurface();
+    applyTimeScale(true);
   }
 
   // ---- electric RC motor: two detuned saws (motor hum), a high triangle (gear whine) and band-passed
@@ -114,7 +149,7 @@ export function createAudio() {
     lfoG.connect(b.o.frequency);
     lfo.start();
 
-    engine = { out, lp, a, b, whine, sub, nf, ng };
+    engine = { out, lp, a, b, whine, sub, nf, ng, ns };
     applyEngine();
   }
 
@@ -154,8 +189,100 @@ export function createAudio() {
     bp2.connect(g);
     g.connect(sfxBus);
     src.start();
-    skid = { bp, g };
+    skid = { bp, g, src };
     applySkid();
+  }
+
+  // ---- air rush: band-passed noise whose centre climbs with the amount, with a slow gust wobble
+  function buildWind() {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    src.loop = true;
+    src.loopStart = 0.37; // not in step with the other noise loops
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 500;
+    bp.Q.value = 0.9;
+    const hs = ctx.createBiquadFilter();
+    hs.type = 'highshelf';
+    hs.frequency.value = 3500;
+    hs.gain.value = -9;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.43;
+    const lfoG = ctx.createGain();
+    lfoG.gain.value = 0;
+    lfo.connect(lfoG);
+    lfoG.connect(bp.frequency);
+    src.connect(bp);
+    bp.connect(hs);
+    hs.connect(g);
+    g.connect(sfxBus);
+    src.start();
+    lfo.start();
+    wind = { src, bp, g, lfoG };
+  }
+
+  function applyWind() {
+    if (!wind) return;
+    const a = windAmt;
+    ramp(wind.g.gain, a * a * 0.32, 0.12);
+    ramp(wind.bp.frequency, 420 + a * 1500, 0.15);
+    ramp(wind.lfoG.gain, 60 + a * 260, 0.2);
+  }
+
+  // ---- rolling noise coloured by the surface under the wheels
+  function buildSurface() {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    src.loop = true;
+    src.loopStart = 0.91;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 700;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    src.connect(f);
+    f.connect(g);
+    g.connect(sfxBus);
+    src.start();
+    surf = { src, f, g, kind: null };
+  }
+
+  function applySurface() {
+    if (!surf) return;
+    if (!surfKind || surfAmt <= 0) { ramp(surf.g.gain, 0, 0.09); return; }
+    const def = SURFACES[surfKind] || SURFACES.default;
+    if (surf.kind !== surfKind) {
+      surf.kind = surfKind;
+      surf.f.type = def[0];
+      surf.f.Q.value = def[2];
+      ramp(surf.f.frequency, def[1], 0.03);
+    }
+    ramp(surf.g.gain, def[3] * (0.25 + 0.75 * surfAmt) * surfAmt, 0.09);
+  }
+
+  // ---- slow motion: everything sinks in pitch and gets duller, then comes back
+  function applyTimeScale(now) {
+    if (!ctx) return;
+    const s = timeScale;
+    const k = (s - 0.2) / 0.8; // 0 at the slowest, 1 at normal speed
+    const cents = 1200 * Math.log2(s) * 0.55;
+    const tc = now ? 0.01 : 0.09;
+    ramp(slowLp.frequency, s >= 0.995 ? 20000 : 650 + 13000 * Math.pow(k, 2.2), tc);
+    setSynthRate(ctx, s >= 0.995 ? 0 : cents, s >= 0.995 ? 1 : 1 + (1 - s) * 0.9);
+    const e = engine;
+    ramp(e.a.o.detune, cents, tc);
+    ramp(e.b.o.detune, cents, tc);
+    ramp(e.sub.o.detune, cents, tc);
+    ramp(e.whine.o.detune, cents, tc);
+    const pr = 0.45 + 0.55 * s;
+    ramp(e.ns.playbackRate, pr, tc);
+    ramp(skid.src.playbackRate, pr, tc);
+    ramp(wind.src.playbackRate, pr, tc);
+    ramp(surf.src.playbackRate, pr, tc);
+    music.setTimeScale(s);
   }
 
   function applySkid() {
@@ -208,7 +335,9 @@ export function createAudio() {
       if (ctx) applySkid();
     },
 
-    play(name, { volume = 1 } = {}) {
+    /** opts: { volume 0..1, tier } — tier picks the variant of the sounds that have one (see sfx.js) */
+    play(name, opts) {
+      const volume = opts && opts.volume != null ? opts.volume : 1;
       if (!ctx || ctx.state === 'closed') return; // a suspended context simply plays on resume
       const s = SOUNDS[name];
       if (!s) return;
@@ -218,7 +347,7 @@ export function createAudio() {
       const v = clamp01(volume, 1);
       if (v <= 0) return;
       try {
-        s.fn(ctx, sfxBus, noiseBuf, now + 0.005, v);
+        s.fn(ctx, sfxBus, noiseBuf, now + 0.005, v, opts);
       } catch (e) { /* never let a sound break the game loop */ }
     },
 
@@ -229,7 +358,42 @@ export function createAudio() {
 
     stopMusic() {
       wantMusic = null;
-      if (ctx && music) music.stop();
+      intensity = 1; // every race starts at the normal level
+      if (ctx && music) { music.stop(); music.setIntensity(1); }
+    },
+
+    /** 0 = held back, 1 = normal race, 2 = final lap (faster + an extra layer). Race loop only; stopMusic() resets to 1. */
+    setMusicIntensity(level) {
+      const l = level >= 2 ? 2 : level <= 0 ? 0 : 1;
+      if (l === intensity) return;
+      intensity = l;
+      if (ctx && music) music.setIntensity(l);
+    },
+
+    /** air rush, 0..1 (cheap to call every frame) */
+    setWind(amount) {
+      const a = clamp01(amount, 0);
+      if (a === windAmt || (Math.abs(a - windAmt) < 0.015 && a > 0 && a < 1)) return;
+      windAmt = a;
+      if (ctx) applyWind();
+    },
+
+    /** rolling noise of the surface under the wheels: kind null | 'sand' | 'ice' | 'mud' | ..., amount 0..1 (speed) */
+    setSurface(kind, amount) {
+      const k = kind || null;
+      const a = k ? clamp01(amount, 0) : 0;
+      if (k === surfKind && (a === surfAmt || (Math.abs(a - surfAmt) < 0.02 && a > 0 && a < 1))) return;
+      surfKind = k;
+      surfAmt = a;
+      if (ctx) applySurface();
+    },
+
+    /** slow motion, 0.2..1 (1 = normal): pitch, filter and music tempo follow smoothly */
+    setTimeScale(s) {
+      const v = typeof s === 'number' && isFinite(s) ? Math.min(1, Math.max(0.2, s)) : 1;
+      if (v === timeScale || (Math.abs(v - timeScale) < 0.01 && v < 1)) return;
+      timeScale = v;
+      applyTimeScale(false);
     },
 
     setMuted(m) {

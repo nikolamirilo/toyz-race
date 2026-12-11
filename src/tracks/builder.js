@@ -1154,7 +1154,7 @@ function buildHazards(ctx) {
         // warning lamp on a post, just up the road from the crossing
         const la = side * (hw + ctx.edgeTotal + 0.55), back = radius + 1.4;
         const lx = s.pos.x + s.right.x * la - s.tangent.x * back, lz = s.pos.z + s.right.z * la - s.tangent.z * back;
-        ctx.batch.cyl('matte', 0.16, 0.2, 3.3, lx, 0, lz, 0x30343f, 8);
+        ctx.batch.cyl('matte', 0.16, 0.2, 3.3 + Math.max(0, s.pos.y), lx, 0, lz, 0x30343f, 8);
         ctx.batch.box('matte', 0.9, 0.9, 0.5, lx, s.pos.y + 2.9, lz, 0x1b1b22, Math.atan2(s.tangent.x, s.tangent.z));
         ctx.reserve('hazard-lamp', lx, lz, 0.4, false);
         const lamp = new THREE.Mesh(lampGeo, lampMat);
@@ -1211,7 +1211,7 @@ function buildHazards(ctx) {
     const h = v.h, d = v.d;
     let tau = (time + v.offset) % h.period;
     if (tau < 0) tau += h.period;
-    let lat = 0, along = 0, dLat = 0, dAlong = 0, warn = false, active = true, lift = 0;
+    let lat = 0, along = 0, dLat = 0, dAlong = 0, warn = false, tele = false, active = true, lift = 0, climb = 1;
     if (h.path === 'orbit') {
       const a = (tau / h.period) * TAU, w = TAU / h.period;
       lat = v.lat + v.R * Math.cos(a); along = v.R * Math.sin(a);
@@ -1226,7 +1226,10 @@ function buildHazards(ctx) {
         const reach = v.edge + h.radius;                       // overlaps the cars' part of the road inside this
         active = dLat !== 0 && Math.abs(lat) < reach;
         const tIn = v.wait + (A - reach) / v.speed;            // moment it enters the road
-        warn = !active && u < tIn && u > tIn - HAZARD_WARN;
+        warn = tele = -dir * lat >= reach && u > tIn - HAZARD_WARN;   // still on the side it starts from, about to come in
+        // an elevated road is a slab: it scrambles up the side on the way in and back down on the way out
+        const far = Math.abs(lat) - (v.hw + ctx.edgeTotal);
+        if (far > 0) { const k = Math.min(1, far / (A - v.hw - ctx.edgeTotal)); climb = 1 - k * k * (3 - 2 * k); }
         // climbs over the barrier
         const over = Math.abs(lat) - v.hw;
         if (over > -0.4 && over < ctx.edgeTotal + h.radius + 0.4) {
@@ -1234,14 +1237,14 @@ function buildHazards(ctx) {
           lift = (d.climb ?? 1) * wallH * Math.sin(Math.PI * k) ** 0.6;
         }
       } else {
-        warn = u < v.wait && u > v.wait - HAZARD_WARN;
+        tele = u < v.wait && u > v.wait - HAZARD_WARN;         // lives on the road (always `active`): the ring just blinks before it sets off
       }
     }
     ctx.sample(h.t + along / line.L, s);
     h.lateral = lat;
     h.x = s.pos.x + s.right.x * lat; h.z = s.pos.z + s.right.z * lat;
     const outside = Math.abs(lat) > v.hw + ctx.edgeTotal;
-    h.y = (outside ? 0 : s.pos.y) + lift;
+    h.y = s.pos.y * climb + lift;
     const tl = Math.hypot(s.tangent.x, s.tangent.z) || 1;
     h.vx = s.right.x * dLat + (s.tangent.x / tl) * dAlong; h.vz = s.right.z * dLat + (s.tangent.z / tl) * dAlong;
     h.active = enabled && active; h.warn = enabled && warn;
@@ -1267,9 +1270,10 @@ function buildHazards(ctx) {
     if (d.animate) d.animate(body, tau, h);
     v.ring.visible = !outside;
     const blink = Math.sin(time * 14) > 0;
-    v.ringMat.opacity = h.warn ? (blink ? 0.85 : 0.2) : h.active ? 0.45 + 0.2 * Math.sin(time * 7) : 0.18;
-    if (v.stripMat) v.stripMat.opacity = h.warn || (h.active && h.path === 'cross') ? (blink ? 0.95 : 0.35) : 0.3;
-    return h.warn || (h.active && h.path === 'cross');
+    tele = enabled && tele;
+    v.ringMat.opacity = tele ? (blink ? 0.85 : 0.2) : h.active ? 0.45 + 0.2 * Math.sin(time * 7) : 0.18;
+    if (v.stripMat) v.stripMat.opacity = tele || (h.active && h.path === 'cross') ? (blink ? 0.95 : 0.35) : 0.3;
+    return tele || (h.active && h.path === 'cross');
   };
   const setTime = (time) => {
     clock = +time || 0;

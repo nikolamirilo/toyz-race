@@ -227,7 +227,7 @@ for (const meta of TRACKS) {
     let prevH = 0, contactErr = 0, jump = 0, slopeErr = 0;
     const co = {};
     for (let k = 0; k <= 200; k++) {
-      const u = (k / 200) * r.len, q = rampPt(r, u, (k % 5 - 2) * 0.4 * r.hw);
+      const u = 1e-4 + (k / 200) * (r.len - 2e-4), q = rampPt(r, u, (k % 5 - 2) * 0.4 * r.hw);   // just inside the footprint
       const c = tr.rampContact(q.x, q.z, 0, co);
       if (!c || !c.inside || c.ramp !== r) { fail(id, tag + ': rampContact misses the ramp at u=' + u.toFixed(2)); break; }
       contactErr = Math.max(contactErr, Math.abs(c.h - profAt(r, u)));
@@ -244,7 +244,9 @@ for (const meta of TRACKS) {
     const t0 = pr.t;
     ok(r.flight > r.len && r.flight < 110, id, tag + ': flight estimate');
     const roadH = Math.atan2(tr.sample(t0).tangent.x, tr.sample(t0).tangent.z);
-    for (let d = -4; d <= Math.max(50, r.flight + 4); d += 2) {
+    // (kickers and megas also keep the old 50-unit rule; a table sets a car down on its own slope)
+    const roomEnd = r.type === 'table' ? r.flight + 4 : Math.max(50, r.flight + 4);
+    for (let d = -4; d <= roomEnd; d += 2) {
       const a = tr.sample(t0 + d / L);
       const dh = angDiff(Math.atan2(a.tangent.x, a.tangent.z), roadH);
       ok(Math.abs(dh) < (d <= r.flight + 4 ? 0.215 : 0.32), id, `road bends ${dh.toFixed(2)} rad ${d} units from a ${r.type} ramp (flight ${r.flight.toFixed(0)})`);
@@ -256,7 +258,9 @@ for (const meta of TRACKS) {
     for (const o of tr.obstacles) {
       const po = tr.project(new THREE.Vector3(o.x, 0, o.z));
       const dd = wrapT(po.t - t0) * L * Math.sign(((po.t - t0 + 1.5) % 1) - 0.5);
-      ok(!(dd > -20 && dd < Math.max(50, r.flight)), id, 'static obstacle in a ramp run-up / landing');
+      // (a table needs no run-up: an obstacle in another lane may stand closer behind it)
+      const runUp = r.type === 'table' && Math.abs(po.lateral - r.lat) > r.hw + (o.radius || 1.5) + 2.5 ? 8 : 20;
+      ok(!(dd > -runUp && dd < roomEnd), id, 'static obstacle in a ramp run-up / landing');
     }
     // the speed strip in its lane, 10-20 units before the low edge (a table may do without one)
     const strip = tr.boostPads.some((b) => {
@@ -416,7 +420,7 @@ for (const meta of TRACKS) {
     // one period in small steps
     const dt = 0.02, n = Math.round(h.period / dt);
     let activeT = 0, warnT = 0, minGap = Infinity, maxStep = 0, velErr = 0, warnRun = 0, minWarn = Infinity, entries = 0, sneaky = 0, offRoadActive = 0, longest = 0, runA = 0;
-    let px = null, pz = null, wasActive = null;
+    let px = null, pz = null, pvx = 0, pvz = 0, wasActive = null;
     for (let k = 0; k <= n + 5; k++) {
       tr.setHazardTime(k * dt);
       ok(Number.isFinite(h.x + h.y + h.z + h.vx + h.vz), id, ht + ': NaN');
@@ -425,19 +429,20 @@ for (const meta of TRACKS) {
       if (h.active) {
         activeT += dt; runA += dt; longest = Math.max(longest, runA);
         if (!onRoad) offRoadActive++;
-        ok(Math.abs(h.y - p.y) < 1.6, id, ht + ': floats while active');
+        if (Math.abs(p.lateral) < hw + 1.5) ok(Math.abs(h.y - p.y) < 1.6, id, ht + ': floats over the road');
         // room to drive around it: the wider side, less a car's width of margin
         minGap = Math.min(minGap, Math.max(hw - (p.lateral + h.radius), hw + (p.lateral - h.radius)));
       } else { runA = 0; if (onRoad && Math.hypot(h.vx, h.vz) > 0.01) sneaky++; }
       if (h.warn) { warnT += dt; warnRun += dt; ok(!h.active, id, ht + ': warn and active together'); }
+      if (h.path === 'cross' && h.vx === 0 && h.vz === 0) ok(!h.active && Math.abs(h.y) < 1e-6 && Math.abs(p.lateral) > hw + 1.5 + h.radius, id, ht + ': must wait on the ground, outside the barrier');
       if (wasActive === false && h.active) { entries++; minWarn = Math.min(minWarn, warnRun); }
       if (!h.warn) warnRun = 0;
       if (px !== null) {
         const step = Math.hypot(h.x - px, h.z - pz);
         maxStep = Math.max(maxStep, step);
-        velErr = Math.max(velErr, Math.abs(step / dt - Math.hypot(h.vx, h.vz)));
+        if (pvx === h.vx && pvz === h.vz) velErr = Math.max(velErr, Math.abs(step / dt - Math.hypot(h.vx, h.vz)));   // (not across a start / stop)
       }
-      px = h.x; pz = h.z; wasActive = h.active;
+      px = h.x; pz = h.z; pvx = h.vx; pvz = h.vz; wasActive = h.active;
     }
     ok(maxStep < 16 * dt + 1e-6, id, `${ht}: jumps ${maxStep.toFixed(2)} in one step`);
     ok(velErr < 1.2, id, `${ht}: vx / vz do not match its motion (${velErr.toFixed(2)})`);
