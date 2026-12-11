@@ -1,7 +1,7 @@
 // Menu screens. State and actions live in the menu model (menuModel.js); each screen builds its focus-list
 // descriptors on render and hands them to the shared Nav from a layout effect.
 
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fmtTime, isTouch } from '../util.js';
 import { STEER_MODES } from '../storage.js';
 import { tiltSupported } from '../touch.js';
@@ -89,7 +89,14 @@ function Main({ m, kit }) {
 // ================================================================ car select
 function CarSelect({ m, kit }) {
   const { cars, sel, mp } = m;
-  const COLS = 4;
+  // 4 columns on a desktop, 8 in the compact phone layout: read what the grid really shows
+  const gridEl = useRef(null);
+  const cols = () => {
+    try {
+      const n = gridEl.current ? getComputedStyle(gridEl.current).gridTemplateColumns.split(' ').filter(Boolean).length : 0;
+      return n > 0 ? n : 4;
+    } catch (e) { return 4; }
+  };
   const ci = m.carIndex();
   const car = cars[ci];
   const p = mp.purpose;
@@ -99,12 +106,19 @@ function CarSelect({ m, kit }) {
   const paintId = m.paintId();
   const pi = m.paintIndex();
   const hi = paints[pi] || null; // highlighted swatch (may be a locked one)
-  const worn = (c) => {
-    if (p) return c.color;
+  const wornPaint = (c) => {
+    if (p) return { color: c.color, accent: c.accent };
     const list = m.paintsOf(c);
     const id = m.paintId(c.id);
     const x = list.find((y) => y.id === id);
-    return (x && x.color) || c.color;
+    return x && x.color ? x : { color: c.color, accent: c.accent };
+  };
+  const worn = (c) => wornPaint(c).color;
+  const tileArt = (c) => {
+    const wp = wornPaint(c);
+    let url = null;
+    try { url = typeof c.thumb === 'function' ? c.thumb(wp.color, wp.accent) : null; } catch (e) { url = null; }
+    return url ? <img className="tr-carimg" src={url} alt="" draggable={false} /> : <CarSvg color={wp.color} />;
   };
   // stat bars sweep in from empty when the screen opens, then follow the highlight
   const [barsOn, setBarsOn] = useState(false);
@@ -117,8 +131,8 @@ function CarSelect({ m, kit }) {
     id: 'grid',
     left: () => { m.setCar(ci - 1); return true; },
     right: () => { m.setCar(ci + 1); return true; },
-    up: () => { if (ci - COLS < 0) return false; m.setCar(ci - COLS); return true; },
-    down: () => { if (ci + COLS >= cars.length) return false; m.setCar(ci + COLS); return true; },
+    up: () => { const n = cols(); if (ci - n < 0) return false; m.setCar(ci - n); return true; },
+    down: () => { const n = cols(); if (ci + n >= cars.length) return false; m.setCar(ci + n); return true; },
     enter: m.confirmCar,
     click: () => {},
   };
@@ -152,7 +166,7 @@ function CarSelect({ m, kit }) {
           <h2>Choose your car</h2>
           <span className="tr-chip o">{p ? 'Multiplayer' : MODE_LABEL[sel.mode]}</span>
         </div>
-        <div className={cx('tr-cargrid', gb.focused && 'tr-focus')} onMouseEnter={gb.onMouseEnter} onClick={gb.onClick}>
+        <div ref={gridEl} className={cx('tr-cargrid', gb.focused && 'tr-focus')} onMouseEnter={gb.onMouseEnter} onClick={gb.onClick}>
           {cars.map((c, i) => (
             <div
               key={c.id}
@@ -163,7 +177,7 @@ function CarSelect({ m, kit }) {
                 if (i === m.carIndex()) { m.sound('ui-select'); m.confirmCar(); } else m.setCar(i);
               }}
             >
-              <CarSvg color={worn(c)} />
+              {tileArt(c)}
               <span>{c.name}</span>
               {m.carLocked(c.id) ? <em className="tr-tilelock"><Lock /></em> : null}
             </div>
@@ -378,7 +392,7 @@ function Options({ m, kit, bump }) {
     touchOnly(kit.slider('tilt', 'Tilt sensitivity', { get: () => store.getSettings().tiltSensitivity, set: set('tiltSensitivity'), cls: 'tr-if-touch', hidden: steerMode() !== 'tilt' })),
     touchOnly(kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' })),
     kit.text('name', 'Driver name', { get: () => settings.playerName, set: m.setPlayerName }),
-    pg && 'unlockAll' in pg ? kit.selector('unlock', 'Unlock everything', { options: onOff, get: () => !!pg.unlockAll, set: (v) => { try { pg.unlockAll = !!v; } catch (e) { /* read-only */ } }, cls: 'tr-unlockall' }) : null,
+    pg && 'unlockAll' in pg ? kit.selector('unlock', 'Unlock all paints', { options: onOff, get: () => !!pg.unlockAll, set: (v) => { try { pg.unlockAll = !!v; } catch (e) { /* read-only */ } }, cls: 'tr-unlockall' }) : null,
   ].filter(Boolean);
   const back = kit.button('back', 'Back', null, () => m.backs.options(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.options(); };
@@ -392,7 +406,7 @@ function Options({ m, kit, bump }) {
         <div className="tr-card"><div className="tr-rows" style={{ gridTemplateRows: 'repeat(' + Math.ceil(shown / 2) + ', auto)' }}>
           {items.map((it, i) => <Item key={it.id} it={it} i={i} nav={m.nav} sound={m.sound} bump={bump} />)}
         </div></div>
-        {tiltMsg ? <div className="tr-note warn">{tiltMsg}</div> : pg && pg.unlockAll ? <div className="tr-note">Everything is unlocked for this device. Medals and records are still earned the normal way.</div> : null}
+        {tiltMsg ? <div className="tr-note warn">{tiltMsg}</div> : pg && pg.unlockAll ? <div className="tr-note">Every paint job is unlocked for this device. Medals and records are still earned the normal way.</div> : null}
         <div className="tr-foot-row"><Item it={back} i={items.length} nav={m.nav} /></div>
       </div>
       <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Adjust'], [['ESC'], 'Back']]} />

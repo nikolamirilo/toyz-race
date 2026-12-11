@@ -70,7 +70,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   // ---- progression (all optional: without `progress` nothing is locked and there are no medals)
   const pg = progress || null;
   const carLocked = (id) => !!(pg && pg.isCarUnlocked && safe(() => !pg.isCarUnlocked(id), false));
-  // never come back to a car that is locked (e.g. "Unlock everything" was switched off again)
+  // never come back to a car that is locked (a progress source with car unlock rules)
   if (carLocked(sel.carId)) {
     const free = cars.find((c) => !carLocked(c.id));
     if (free) sel.carId = free.id;

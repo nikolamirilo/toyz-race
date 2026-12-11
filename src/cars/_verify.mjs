@@ -16,7 +16,7 @@ console.log(`mock track: length ${fmt(track.length)}  min centreline radius ${fm
 // ---------------------------------------------------------------------------------------------- (a) meshes
 console.log('\n(a) import + meshes');
 ok(typeof document === 'undefined', 'expected to run without a DOM');
-ok(CARS.length === 8, '8 cars');
+ok(CARS.length === 16, '16 cars');
 for (const def of CARS) {
   for (const k of ['id', 'name', 'tagline', 'class', 'color', 'stats', 'topSpeed', 'acceleration', 'gripFactor', 'mass', 'turnRate']) {
     ok(def[k] !== undefined, `${def.id} missing ${k}`);
@@ -117,9 +117,9 @@ for (const def of CARS) {
 }
 
 // --------------------------------------------------------------------------------------- (c) 8 cars together
-console.log('\n(c) 8 cars racing together, 120 s, mixed skill');
-{
-  const cars = CARS.map((d, i) => new Car(d.id, { name: d.name, isPlayer: i === 0 }));
+console.log('\n(c) 8 cars racing together, 120 s, mixed skill (the roster in packs of 8)');
+for (let k = 0; k < CARS.length; k += 8) {
+  const cars = CARS.slice(k, k + 8).map((d, i) => new Car(d.id, { name: d.name, isPlayer: i === 0 }));
   cars.forEach((c, i) => c.placeAt(track.startGrid[i].pos, track.startGrid[i].heading, track));
   const ais = cars.map((c, i) => new AIDriver(c, { skill: 0.35 + 0.65 * (i / 7) }));
   const progs = cars.map((c) => { const p = makeProgress(c); p.laps = -(1 - c.trackT); return p; });
@@ -763,7 +763,7 @@ console.log('\n(m) paints, accent override, ghost mesh');
     const car = new Car(def.id, { name: 'P', color: P[2].color, accent: P[2].accent });
     ok(car.color === P[2].color && car.accent === P[2].accent && car.mesh.userData.accent === P[2].accent && new Car(def.id).accent === def.accent, `${def.id}: new Car(id, { color, accent })`);
   }
-  ok(names.size === n && n === 32, `paint names are unique (${names.size} / ${n})`);
+  ok(names.size === n && n === CARS.length * 4, `paint names are unique (${names.size} / ${n})`);
   ok(createCarMesh('ionwisp', null, null, { ghost: true, opacity: 0.2 }).userData.materials.every((m) => m.opacity === 0.2), 'ghost opacity option');
   console.log(`  ${n} paints (${CARS.map((d) => d.paints.map((p) => p.name).join(' / ')).slice(0, 2).join(' | ')} | ...), ghost meshes for all 8 cars`);
 }

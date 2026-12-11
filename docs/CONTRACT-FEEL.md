@@ -344,7 +344,7 @@ progress.unlockAll -> bool (get / set);     progress.onChange(cb);     // repain
 - Track select: medal + target times (or stunt score + targets in stunt mode), `tracks[i].features` chips.
 - Results: `ui.showResults({ ..., mode, medal, rewards: [{ kind: 'car' | 'paint' | 'medal', title, text }], score,
   stuntBest, standings (entries may carry `eliminated`, `score`) })`.
-- Options: the settings of 5.2 and an "Unlock everything" toggle (`progress.unlockAll`).
+- Options: the settings of 5.2 and an "Unlock all paints" toggle (`progress.unlockAll`; all cars are open from the start).
 - Controls help: add `E` / `F` signature power, "hold Drift in the air for tricks", "drift to charge a boost".
 
 ### 5.4 Audio
@@ -379,3 +379,15 @@ All ten upgrades are in. Where the result differs from the text above:
 - **Medals:** gold lap = hard-AI solo lap of the Amateur cars (`src/core/progress.js` `LAP_GOLD`); Stunt Park targets are
   per track (autopilot scores differ 4x between tracks).
 - **Multiplayer:** original feature set as specified (9 items, level 1, no meter, no hazards, mode `race`).
+- **Garage (v1.4):** 16 cars, all open from the start (`UNLOCKS` is empty; paints are still earned, and the Options
+  toggle is now "Unlock all paints"). The eight added cars are original supercar-style designs (no real makes, names or
+  badges): Picnic Rocket (roadster), Neon Noodle (drift coupe), Silver Sonnet (GT), Iron Lunchbox (armoured wedge
+  truck), Dusk Runner (endurance prototype), Scarlet Fang (mid-engine wedge), Hornet Edge (angular wedge), Velvet
+  Vortex (hypercar). Their powers either run the code of one of the original eight with their own tuning (`kind` in
+  `POWERS`: Hyperdrive, Vanishing Act, Smoke Show, Night Stint, Sky Picnic, Battering Ram) or one of two new kinds:
+  `redline` (Red Mist, a boost in which no hit lands) and `pulse` (Sonic Boom, an instant shockwave then a boost).
+  Car meshes have two more finishes besides the glossy paint: polished `metal` (every CHROME part) and satin
+  `trim` (every DARK / CARBON / RUBBER part). Car-select tiles show 3D portraits (`src/core/carthumbs.js`, a short-lived
+  renderer of its own); the compact phone layout shows them as an 8 x 2 strip.
+- **Snow track (v1.4):** lighting lowered and cooled, road an icy blue-grey, walls and ground off-white, so the road
+  reads against the snow instead of washing out.

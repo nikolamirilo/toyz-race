@@ -143,6 +143,8 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-cargrid{display:grid; grid-template-columns:repeat(4,1fr); gap:.55em}
 .tr-cartile{position:relative; display:flex; flex-direction:column; align-items:center; gap:.1em; padding:.45em .3em .4em; border-radius:.8em; background:rgba(22,29,62,.88); border:.16em solid var(--ink); box-shadow:0 .22em 0 var(--ink); cursor:pointer; pointer-events:auto; transition:transform .13s cubic-bezier(.2,.9,.3,1.4),background .1s}
 .tr-carsvg{width:4.6em; height:2.45em; display:block; overflow:visible}
+.tr-carimg{width:5.6em; height:3.17em; display:block; object-fit:contain; margin:-.4em 0 -.3em; pointer-events:none}
+.tr-cartile.sel .tr-carimg{filter:drop-shadow(0 .08em 0 rgba(11,15,34,.25))}
 .tr-cartile span{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.72em; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%}
 .tr-cartile.sel{background:var(--cream); color:var(--ink); transform:translateY(-.2em) rotate(-1.5deg); box-shadow:0 .4em 0 var(--ink)}
 .tr-cartile.sel::after{content:""; position:absolute; inset:-.42em; border-radius:1.05em; border:.17em solid var(--cream); opacity:.35}
@@ -529,7 +531,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-sum .tr-medal{font-size:.7em}
 .tr-main .tr-list{gap:.42em}
 /* car select: locked tiles, lock hint, signature power, paint row */
-.tr-cartile.locked .tr-carsvg{filter:grayscale(1) brightness(.5); opacity:.75}
+.tr-cartile.locked .tr-carsvg, .tr-cartile.locked .tr-carimg{filter:grayscale(1) brightness(.5); opacity:.75}
 .tr-cartile.locked span{opacity:.6}
 .tr-tilelock{position:absolute; right:.3em; top:.25em; display:grid; place-items:center; width:1.5em; height:1.5em; border-radius:50%; background:var(--ink); color:var(--yellow); font-size:.8em; box-shadow:0 0 0 .1em rgba(255,255,255,.25)}
 .tr-cartile.sel .tr-tilelock{background:var(--ink)}
@@ -795,9 +797,12 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-hello{margin-top:-.2em}
 
   /* car select */
-  .tr-cargrid{gap:.45em}
-  .tr-cartile{padding:.25em .3em .2em}
-  .tr-carsvg{width:4em; height:2.1em}
+  /* sixteen cars: one picture strip of 8 x 2, the name is in the card below */
+  .tr-cargrid{grid-template-columns:repeat(8,1fr); gap:.35em}
+  .tr-cartile{padding:.15em .1em}
+  .tr-cartile span{display:none}
+  .tr-carsvg{width:3.2em; height:1.7em}
+  .tr-carimg{width:100%; max-width:4.4em; height:2.5em; margin:0}
   .tr-cartile span{font-size:.68em}
   .tr-cardetail{gap:.3em}
   .tr-cd-name{font-size:1.4em}

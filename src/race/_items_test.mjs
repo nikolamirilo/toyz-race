@@ -466,9 +466,11 @@ let realCarIds = null;
 try { realCarIds = (await import('../cars/defs.js')).CARS.map((c) => c.id); } catch (e) { console.log('(car defs unavailable: ' + e.message.split('\n')[0] + ')'); }
 {
   const ids = realCarIds || ['pipsqueak', 'hopscotch', 'biscuitbus', 'mudmuffin', 'gruffstomper', 'brassknuckle', 'needlenine', 'ionwisp'];
-  ok(ids.length === 8 && ids.every((id) => POWERS[id] && powerFor(id) === POWERS[id]), 'a power for each of the eight cars');
+  const n = Object.keys(POWERS).length;
+  ok(ids.length >= 8 && ids.length === n && ids.every((id) => POWERS[id] && powerFor(id) === POWERS[id]), 'a power for each of the ' + ids.length + ' cars');
   const list = ids.map((id) => POWERS[id]).filter(Boolean);
-  ok(new Set(list.map((p) => p.id)).size === 8 && new Set(list.map((p) => p.name)).size === 8 && new Set(list.map((p) => p.icon)).size === 8, 'eight distinct ids, names and icons');
+  ok(new Set(list.map((p) => p.id)).size === n && new Set(list.map((p) => p.name)).size === n && new Set(list.map((p) => p.icon)).size === n, n + ' distinct ids, names and icons');
+  ok(list.every((p) => !p.kind || ['zoomies', 'needledart', 'crumbplough', 'mudfling', 'grumpystomp', 'sparkblink', 'redline', 'pulse'].includes(p.kind)), 'every kind is one the code runs');
   ok(list.every((p) => p.id && p.name && p.icon && p.description.length > 15 && !p.description.includes('\n') && PT[p.id]), 'each has id, name, icon, one-line description, tuning');
   ok(powerFor('no-such-car').id === 'surge' && powerFor(undefined).name, 'an unknown car still gets a power');
   ok(list.every((p) => { const t = PT[p.id]; return (t.time || t.max || t.total || 1) <= 5 && (t.total || 0) <= 5; }), 'nothing lasts longer than 5 s');
@@ -539,6 +541,68 @@ section('powers: Crumb Plough');
   ok(me.powerTime === 0 && me.powMass === 1 && car.massMul === 1 && car.boostMul === 1, 'off at 4 s: mass back');
   sim(a.race, 2.5);
   neutral(a, 'crumb plough');
+  a.race.dispose();
+}
+
+section('powers: the supercar powers (Red Mist, Sonic Boom, Smoke Show, Hyperdrive, Night Stint, Battering Ram, Vanishing Act, Sky Picnic)');
+{
+  // Red Mist: a boost in which no hit lands
+  let a = arena([[40, 0]]);
+  let me = a.me, P = a.P, car = me.car;
+  ok(P.use(me, 'redline') === true && car.boostMul === 1.35 && near(me.powerTime, 3) && me.hitImmune >= 2.9, 'red mist: boostMul 1.35 for 3 s, hit immune');
+  sim(a.race, 1, { throttle: 1, steer: 0 });
+  ok(a.race._hit(me, 'rocket', 1, 5, 0, 0) === 0 && car.spinTime === 0, 'a rocket does nothing during red mist');
+  sim(a.race, 2.2, { throttle: 1, steer: 0 });
+  ok(me.powerTime === 0 && car.boostMul === 1 && extras(a).length === 0, 'red mist over at 3 s');
+  sim(a.race, 1);
+  neutral(a, 'red mist');
+  a.race.dispose();
+  // Sonic Boom: one shockwave right away, then a short boost
+  a = arena([[3, 1.5], [-3, -1], [30, 0]]);
+  me = a.me; P = a.P; car = me.car;
+  const N1 = a.at(0), N2 = a.at(1), far = a.at(2);
+  ok(P.use(me, 'sonicboom') === true && car.boostMul === 1.3, 'sonic boom: starts with a boost');
+  ok(a.ev('hit', N1.car, 'sonicboom').length === 1 && a.ev('hit', N2.car, 'sonicboom').length === 1 && N1.car.spinTime > 0, 'both cars close by are hit and spun at once');
+  ok(a.ev('hit', far.car).length === 0 && a.ev('land', car, 'sonicboom').length === 1, 'the far car is not; a land event for the shockwave');
+  sim(a.race, 1.4, { throttle: 1, steer: 0 });
+  ok(me.powerTime === 0 && car.boostMul === 1 && me.powerId === null, 'sonic boom over after 1.2 s');
+  sim(a.race, 2);
+  neutral(a, 'sonic boom');
+  a.race.dispose();
+  // Smoke Show: slows the car behind like mud, but no screen splat
+  a = arena([[-12, 1], [12, 0]]);
+  me = a.me; P = a.P;
+  const B = a.at(0), F = a.at(1);
+  ok(P.use(me, 'smokeshow') === true && near(me.powerTime, 3), 'smoke show: 3 s');
+  sim(a.race, 0.3);
+  ok(a.ev('hit', B.car, 'smokeshow').length === 1 && near(B.slowFactor, 0.75) && a.ev('mud').length === 0, 'the car behind is slowed to 75 %, no mud splat');
+  ok(!(F.slowTime > 0), 'the car ahead is not');
+  sim(a.race, 3);
+  ok(me.powerId === null, 'smoke show over');
+  neutral(a, 'smoke show');
+  a.race.dispose();
+  // the variants of the original eight: same code, their own tuning
+  a = arena([[40, 0]]);
+  me = a.me; P = a.P; car = me.car;
+  ok(P.use(me, 'hyperdrive') === true && car.boostMul === 1.75 && near(me.powerTime, 2.6), 'hyperdrive: boostMul 1.75 for 2.6 s');
+  sim(a.race, 2.8, { throttle: 1, steer: 0 });
+  ok(me.powerId === null && car.boostMul === 1 && car.gripMul === 1, 'hyperdrive over');
+  ok(P.use(me, 'nightstint') === true && car.boostMul === 1.2 && car.gripMul === 1.45 && near(me.powerTime, 4), 'night stint: boostMul 1.2, grip 1.45, 4 s');
+  sim(a.race, 4.2, { throttle: 1, steer: 0 });
+  ok(me.powerId === null && car.boostMul === 1 && car.gripMul === 1, 'night stint over');
+  ok(P.use(me, 'batteringram') === true && me.powMass === 6 && near(me.powerTime, 3), 'battering ram: mass 6 for 3 s');
+  sim(a.race, 3.2, { throttle: 1, steer: 0 });
+  ok(me.powerId === null && me.powMass === 1, 'battering ram over');
+  const t0 = car.trackT;
+  ok(P.use(me, 'vanishingact') === true, 'vanishing act starts');
+  const moved = ((car.trackT - t0 + 1) % 1) * a.track.length;
+  ok(moved > 34 && moved < 60, 'vanishing act: ' + moved.toFixed(1) + ' units up the road');
+  sim(a.race, 1.5);
+  ok(P.use(me, 'skypicnic') === true && me.powerId === 'skypicnic', 'sky picnic starts');
+  let air = 0; sim(a.race, 4, null, () => { if (car.onGround === false) air += DT; });
+  ok(air > 0.8 && me.powerId === null && a.ev('land', car, 'skypicnic').length === 1, 'sky picnic: ' + air.toFixed(2) + ' s up, one landing');
+  sim(a.race, 2);
+  neutral(a, 'supercar variants');
   a.race.dispose();
 }
 
@@ -710,7 +774,7 @@ section('real cars: every power and every item');
     const pc = { throttle: 0, steer: 0, handbrake: false };
     const step = (secs, each) => { const n = Math.round(secs * 60); for (let i = 0; i < n; i++) { pilot.update(DT, track); const k = race.player.controls; pc.throttle = k.throttle; pc.steer = k.steer; pc.handbrake = !!k.handbrake; race.update(DT, pc); if (each) each(); } };
     step(5);
-    ok(new Set(S.map((st) => st.car.def.id)).size === 8 && S.every((st) => POWERS[st.car.def.id]), 'eight real cars, each with its own power');
+    ok(new Set(S.map((st) => st.car.def.id)).size === 8 && S.every((st) => POWERS[st.car.def.id]), 'eight different real cars, each with its own power');
     // powers through the race: meter full → _special → 'special' (car, power)
     let allStarted = true, maxDur = 0;
     const started = [];
