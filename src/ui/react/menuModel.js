@@ -189,7 +189,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
 
   m.emitPreview = () => {
     const lobbyTrack = m.current === 'lobby' && mp.lobby.settings.trackId;
-    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || sel.trackId, paintId: m.paintId() });
+    // paintId is null on the multiplayer screens (cars race in their stock colours there)
+    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || sel.trackId, paintId: mp.purpose || m.current === 'lobby' || m.current === 'mp' ? null : m.paintId() });
   };
   m.emitSettings = () => {
     store.saveSettings();

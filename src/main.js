@@ -617,7 +617,8 @@ function onRaceOver(standings) {
     } catch (e) { console.warn(e); }
   }
   if (prog && prog.rewards.length) {
-    setTimeout(() => play(prog.rewards.some((r) => r.kind !== 'medal') ? 'unlock' : 'medal'), 700);
+    const tier = { gold: 3, silver: 2, bronze: 1 }[prog.medal] || 3;
+    setTimeout(() => play(prog.rewards.some((r) => r.kind !== 'medal') ? 'unlock' : 'medal', { tier }), 700);
   }
 
   closeOverlay();
@@ -1079,7 +1080,9 @@ function frame(now) {
     track.update(dt, time);
     if (isCarScreen()) {
       const pc = game.preview.carId || CARS[0].id;
-      ensurePreviewCar(pc, game.preview.paintId || progress.getPaint(pc));
+      // multiplayer screens race in stock colours (the network only carries the car id)
+      const mpScreen = /mp|lobby/i.test(String(game.preview.screen || ''));
+      ensurePreviewCar(pc, mpScreen ? null : game.preview.paintId || progress.getPaint(pc));
       const p = game.previewCar.position;
       focusSun(p);
       gameCam.orbit(p, dt, { radius: 5.6, height: 1.7, speed: 0.6, lookY: 0.45 });

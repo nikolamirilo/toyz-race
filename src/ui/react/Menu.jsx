@@ -100,6 +100,7 @@ function CarSelect({ m, kit }) {
   const pi = m.paintIndex();
   const hi = paints[pi] || null; // highlighted swatch (may be a locked one)
   const worn = (c) => {
+    if (p) return c.color;
     const list = m.paintsOf(c);
     const id = m.paintId(c.id);
     const x = list.find((y) => y.id === id);
@@ -133,7 +134,8 @@ function CarSelect({ m, kit }) {
     right: () => { m.setPaint(pi + 1); return true; },
     enter: m.confirmCar,
     click: () => {},
-    skip: () => { const c = cars[m.carIndex()]; return !c || m.carLocked(c.id) || m.paintsOf(c).length < 2; },
+    // paints are a single-player thing for now: the network protocol only carries the car id
+    skip: () => { const c = cars[m.carIndex()]; return !!mp.purpose || !c || m.carLocked(c.id) || m.paintsOf(c).length < 2; },
   };
   const goLabel = locked ? 'Locked' : p === 'host' ? 'Host game' : p === 'join' ? 'Join room ' + mp.code : p === 'lobby' ? 'Confirm car' : champ ? 'Start championship' : 'Next: choose track';
   const go = kit.button('go', goLabel, null, m.confirmCar, cx('tr-go', locked && 'tr-locked'));
@@ -196,7 +198,7 @@ function CarSelect({ m, kit }) {
                 </span>
               </div>
             ) : null}
-            {paints.length > 1 && !locked ? (
+            {paints.length > 1 && !locked && !p ? (
               <div className={cx('tr-paints', pb.focused && 'tr-focus')} onMouseEnter={pb.onMouseEnter} onClick={pb.onClick}>
                 <label>Paint</label>
                 <div className="tr-pswatches">

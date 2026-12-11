@@ -7,7 +7,6 @@ import { Vector3 } from 'three';
 import { maxYawRate, maxLateralAccel, brakeDecel, wrapAngle, GRAVITY, TRICK_TIME } from './car.js';
 
 const _hz = new Vector3();
-const DBG = globalThis.__aiDbg || {};
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -65,6 +64,16 @@ function analyseTrack(track) {
   // slow / slippery surface zones worth steering round
   const zones = (track.surfaces || []).filter((z) => z && (z.drag > 0.08 || z.grip < 0.65))
     .map((z) => ({ t0: z.t0 - Math.floor(z.t0), t1: z.t1 - Math.floor(z.t1), lat0: Math.min(z.lat0, z.lat1), lat1: Math.max(z.lat0, z.lat1), grip: z.grip > 0 ? z.grip : 1, drag: z.drag || 0 }));
+  // crests: where a fast car leaves the ground (no braking in the air, so no drift boost into one)
+  const crest = new Uint8Array(n);
+  {
+    const w = Math.max(1, Math.round(5 / ds));
+    const yAt = (i) => track.sample((((i % n) + n) % n) / n).pos.y;
+    for (let i = 0; i < n; i++) {
+      const y2 = (yAt(i + w) - 2 * yAt(i) + yAt(i - w)) / (w * ds * w * ds);
+      if (y2 < -0.012) crest[i] = 1;
+    }
+  }
   // corners long enough for a drift: runs of one-signed curvature (radius < 45)
   const corners = [];
   const cornerAt = new Int16Array(n).fill(-1);
@@ -87,11 +96,12 @@ function analyseTrack(track) {
         }
         const len = (last - i + 1) * ds;
         if (len >= 15 && angle >= 0.5 && kMax < 0.14) {
-          const c = { i0: (start + i) % n, len, angle, sign, clear: true };
+          const c = { i0: (start + i) % n, len, angle, sign, kMax, clear: true };
           const t0 = c.i0 / n;
           for (const o of obstacles) { const d = along(t0, o.t, length); if (d > -8 && d < len + 8) c.clear = false; }
-          for (const r of ramps) { const d = along(t0, r.t, length); if (d > -r.len - 10 && d < len + 20) c.clear = false; }
+          for (const r of ramps) { const d = along(t0, r.t, length); if (d > -r.len - 10 && d < len + 42) c.clear = false; }
           for (const z of zones) { if (z.grip < 0.65 && (along(t0, z.t0, length) < len && along(t0, z.t1, length) > 0)) c.clear = false; }
+          for (let q = 0, e = Math.round((len + 45) / ds); q <= e; q++) if (crest[(c.i0 + q) % n]) c.clear = false;
           if (c.clear) { for (let q = i; q <= last; q++) cornerAt[(start + q) % n] = corners.length; corners.push(c); }
         }
         i = last + 1;
@@ -135,7 +145,7 @@ export class AIDriver {
     this._specialCooldown = 2 + (seed % 4) * 0.7;
     this._seed = seed;
     /** drift in progress: corner index (-1: none), cool-down before the next one, corners seen (for variety) */
-    this._drift = -1; this._driftCool = 0; this._driftSeen = -1; this._driftCount = 0;
+    this._drift = -1; this._driftExit = 0; this._driftCool = 0; this._driftSeen = -1; this._driftCount = 0;
     this._trickCount = seed; this._trickHold = false;
     this._hzT = 0; this._hzN = 0; this._hz = [];   // predicted hazard spots { t, lateral, radius } (refreshed every 0.1 s)
     this._laneInit = false;
@@ -177,7 +187,7 @@ export class AIDriver {
       const d0 = along(car.trackT, z.t0, L);
       if (d0 < 8 + aspeed * 0.9 && along(car.trackT, z.t1, L) > 0) gripAhead = z.grip;
     }
-    const aLat = maxLateralAccel(def) * (0.55 + 0.33 * skill) * rb * (DBG.noGrip ? 1 : 0.15 + 0.85 * gripAhead);
+    const aLat = maxLateralAccel(def) * (0.55 + 0.33 * skill) * rb * (0.55 + 0.45 * gripAhead);
     const aBrake = brakeDecel(def) * (0.5 + 0.35 * skill);
 
     // ---- corner speed: scan the curvature profile ahead ---------------------------------------------------
@@ -187,9 +197,18 @@ export class AIDriver {
     const margin = 3 + aspeed * (0.2 - 0.1 * skill);
     const horizon = (aspeed * aspeed) / (2 * aBrake) + margin + 12;
     const steps = Math.min(n, Math.ceil(horizon / ds));
+    // the corner being drifted (or the one a drift could start in): what comes after it decides when to let go
+    const dCorner = this._drift >= 0 ? this._drift : info.cornerAt[(i0 + Math.round((aspeed * 0.12) / ds)) % n];
+    let dLeft = -1, steps2 = steps;
+    if (dCorner >= 0) {
+      const c = info.corners[dCorner];
+      dLeft = along(car.trackT, c.i0 / n, L) + c.len;
+      if (dLeft > 0) steps2 = Math.min(n, Math.max(steps, Math.ceil((dLeft + 40) / ds)));
+    }
+    let vAfter = 1e9, vExit = 1e9;      // speed limit now / at the corner exit from everything behind that corner
     let vTarget = top;
     let cornerSign = 0, cornerDist = 1e9;
-    for (let k = 0; k <= steps; k++) {
+    for (let k = 0; k <= steps2; k++) {
       const idx = (i0 + k) % n;
       const kap = info.curv[idx];
       const ak = Math.abs(kap);
@@ -200,8 +219,15 @@ export class AIDriver {
         for (let it = 0; it < 6 && ak * v > 0.85 * maxYawRate(def, v); it++) v *= 0.93;
         const d = Math.max(0, k * ds - margin);
         const vNow = Math.sqrt(v * v + 2 * aBrake * d);
+        if (dLeft > 0 && k * ds > dLeft + 1) {
+          if (vNow < vAfter) vAfter = vNow;
+          const vE = Math.sqrt(v * v + 2 * aBrake * Math.max(0, k * ds - dLeft - margin));
+          if (vE < vExit) vExit = vE;
+        }
+        if (k > steps) continue;
         if (vNow < vTarget) vTarget = vNow;
       }
+      if (k > steps) continue;
       if (ak > 0.03 && cornerDist > 1e8 && k * ds < 45) { cornerDist = k * ds; cornerSign = kap > 0 ? 1 : -1; }
     }
 
@@ -218,7 +244,7 @@ export class AIDriver {
     // slow surfaces: take the clean side when that is a small detour
     for (let i = 0; i < info.zones.length; i++) {
       const z = info.zones[i];
-      if (DBG.noSurf || (z.drag <= 0.08 && z.grip >= 0.65)) continue;
+      if (z.drag <= 0.08 && z.grip >= 0.65) continue;
       const d0 = along(car.trackT, z.t0, L);
       if (d0 > 12 + aspeed * 0.9 || along(car.trackT, z.t1, L) < -1) continue;
       if (laneT < z.lat0 - 0.9 || laneT > z.lat1 + 0.9) continue;
@@ -286,7 +312,7 @@ export class AIDriver {
     // moving hazards: steer round where the hazard will be when the car gets there, brake if it fills the lane
     let hazardBrake = -1;
     const hazards = track.hazards;
-    if (hazards && hazards.length && !DBG.noHaz) {
+    if (hazards && hazards.length) {
       this._hzT -= dt;
       if (this._hzT <= 0) {
         this._hzT = 0.1; this._hzN = 0;
@@ -327,10 +353,11 @@ export class AIDriver {
     // the jump when they can line up in time, everyone else steers clear of the wedge. Keeping the decision
     // stops a car swerving back and forth across the wedge's side; it only changes when a car is knocked off
     // its line at the last moment (steer clear on the side it is on) or is lined up anyway (go over).
-    let rampNear = false;
+    let rampNear = false, rampSoon = false;
     for (let i = 0; i < info.ramps.length; i++) {
       const r = info.ramps[i];
       const d = along(car.trackT, r.t, L);
+      if (d > -r.len - 1 && d < 8 + aspeed * 0.7) rampSoon = true;
       if (d < -r.len - 1 || d > 14 + aspeed * 1.1) {
         if (this._rampPlan && this._rampPlan.i === i) this._rampPlan = null; // passed (or not reached yet)
         continue;
@@ -379,17 +406,27 @@ export class AIDriver {
     // ---- drift: hold the handbrake through a long corner, let go at the exit (the boost is the car's) ----
     this._driftCool -= dt;
     const grounded = car.onGround !== false;
+    const latRate = dt > 0 && this._latPrev !== undefined ? clamp((car.lateral - this._latPrev) / dt, -30, 30) : 0;
+    this._latPrev = car.lateral;
     if (this._drift >= 0) {
       const c = info.corners[this._drift];
       const left = c ? along(car.trackT, c.i0 / n, L) + c.len : -1;      // corner still ahead of the car
       const sp = Math.hypot(car.speed, car.sideSpeed || 0);
       const outside = -c.sign * info.rightSign * car.lateral;            // + = toward the outside wall
-      const done = left < aspeed * 0.1 + 1 || (car.driftTier >= 3 && left < aspeed * 0.5);
+      // (let go in time to brake in a straight line for whatever follows the corner)
+      const atWall = Math.abs(car.lateral + latRate * 0.35) > usable;       // sliding toward a wall
+      const done = left < aspeed * 0.1 + 1 || (car.driftTier >= 3 && left < aspeed * 0.5) || sp > vAfter - 2 || atWall;
       const abort = !grounded || car.spinTime > 0 || this._reverseTime > 0 || aerr > 1.1 || sp < def.topSpeed * 0.5 ||
-        outside > usable - 0.2 || blockSpeed >= 0 || hazardBrake >= 0 || rampNear || (car.surface && car.surface.grip < 0.65);
-      if (done || abort) { this._drift = -1; this._driftCool = abort ? 1.2 : 0.4; }
-    } else if (skill > 0.5 && this._driftCool <= 0 && grounded && this._reverseTime <= 0 && !(car.spinTime > 0) &&
-               blockSpeed < 0 && hazardBrake < 0 && !rampNear && aspeed > def.topSpeed * 0.6 && aerr < 0.5) {
+        outside > usable - 0.2 || blockSpeed >= 0 || hazardBrake >= 0 || rampSoon || (car.surface && car.surface.grip < 0.65);
+      if (abort) { this._drift = -1; this._driftExit = 0; this._driftCool = 1.2; }
+      else if (this._driftExit > 0) {
+        // straightening up: the handbrake stays on until the nose points down the road again, so the car does
+        // not shoot off along its nose (which looks into the corner) when the tyres bite
+        this._driftExit -= dt;
+        if (this._driftExit <= 0 || aerr < 0.12) { this._drift = -1; this._driftExit = 0; this._driftCool = 0.4; }
+      } else if (done) this._driftExit = 0.35;
+    } else if (skill > 0.5 && this._driftCool <= 0 && grounded && this._reverseTime <= 0 && !(car.spinTime > 0) && !(car.boostTime > 0.15) &&
+               blockSpeed < 0 && hazardBrake < 0 && !rampSoon && aspeed > def.topSpeed * 0.6 && aerr < 0.5) {
       const ci = info.cornerAt[(i0 + Math.round((aspeed * 0.12) / ds)) % n];
       if (ci >= 0) {
         const c = info.corners[ci];
@@ -397,15 +434,14 @@ export class AIDriver {
         if (ci !== this._driftSeen) { this._driftSeen = ci; this._driftCount++; }
         // not every corner at medium skill (repeatable per driver / corner / visit)
         const roll = ((this._seed * 7 + ci * 13 + this._driftCount * 5) % 10) / 10;
-        if (roll < (skill - 0.5) / 0.3 && left > aspeed * 0.85 && speed < vTarget + 3 && Math.abs(car.lateral) < usable - 0.8) this._drift = ci;
+        if (roll < (skill - 0.5) / 0.3 && left > aspeed * 0.85 && speed < vTarget + 3 && vExit > Math.min(aspeed, def.topSpeed * 0.85) + 5 && Math.abs(car.lateral) < usable - 0.8) this._drift = ci;
       }
     }
-    if (DBG.noDrift) this._drift = -1;
     const drifting = this._drift >= 0;
 
     let steer;
     if (aerr > 1.35) steer = err > 0 ? 1 : -1;
-    else if (drifting) {
+    else if (drifting && !(this._driftExit > 0)) {
       // in a slide the nose points into the corner: chase the target with the direction of travel instead
       const vv = Math.max(aspeed, 4);
       const errC = wrapAngle(Math.atan2(dx, dz) - Math.atan2(car.vel.x, car.vel.z));
@@ -428,10 +464,17 @@ export class AIDriver {
     let throttle = clamp(0.45 + dv * 0.5, -1, 1);
     if (throttle < 0 && speed < 5) throttle = 0;
     let handbrake = false;
-    if (drifting) { handbrake = true; if (throttle < 0.4) throttle = 0.4; }   // the slide itself scrubs the speed
+    if (drifting) {
+      // the slide itself scrubs speed and turns tighter than the tyres would; too fast for even that (a boost
+      // pad in the corner): brake against the handbrake
+      handbrake = true;
+      const sp = Math.hypot(speed, car.sideSpeed || 0);
+      if (sp > vTarget * 1.2 + 3) throttle = -0.3;
+      else if (throttle < 0.4) throttle = 0.4;
+    }
 
     // ---- air tricks: hold the handbrake only while a whole rotation still fits into the flight ----
-    if (!DBG.noTrick && !grounded && skill > 0.4 && car.airTime > 0.1 && !(car.spinTime > 0) && !(car.glideTime > 0) && !car.freeFlight) {
+    if (!grounded && skill > 0.4 && car.airTime > 0.1 && !(car.spinTime > 0) && !(car.glideTime > 0) && !car.freeFlight) {
       const vy = car.vel.y;
       let h = car.height;
       // (ground where the car will come down, if the road climbs or falls away ahead)

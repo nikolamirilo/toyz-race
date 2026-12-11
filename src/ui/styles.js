@@ -732,7 +732,7 @@ html.tr-touch .tr-h-item > *,html.tr-touch .tr-h-power > *{pointer-events:none}
 html.tr-touch .tr-h-power{pointer-events:auto; touch-action:none; cursor:pointer; min-height:44px}
 html.tr-touch .tr-h-power.on.ready.on{filter:brightness(1.3)}
 /* the stunt feed sits left of the centre: the right side belongs to the buttons */
-html.tr-touch .tr-h-feed{left:auto; right:61.5%; align-items:flex-end}
+html.tr-touch .tr-h-feed{left:auto; right:63.5%; align-items:flex-end}
 html.tr-touch .tr-h-toasts{align-items:flex-end}
 html.tr-touch .tr-h-combo,html.tr-touch .tr-h-toast{transform-origin:right center}
 html.tr-touch .tr-h-darcs{display:none}
@@ -967,6 +967,13 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-rw-score b{font-size:2.2em}
   .tr-rw, .tr-rw-medal{padding:.3em .5em; gap:.5em}
   .tr-rw-ic{width:2.1em; height:1.8em}
+}
+
+/* the very smallest phones (568x320): drop the nice-to-have lines so nothing is cut off */
+@container stage (max-height:345px){
+  .tr-carsel .tr-cd-tag{display:none}
+  .tr-td-note{display:none}
+  .tr-h-feed{font-size:.8em}
 }
 
 @media (prefers-reduced-motion:reduce){
