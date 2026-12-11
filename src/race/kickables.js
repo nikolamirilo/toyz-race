@@ -288,7 +288,7 @@ export class Kickables {
     const lim = Math.max(0.3, pr.halfWidth - k.radius * 0.9);
     if (pr.lateral > lim || pr.lateral < -lim) {
       const side = pr.lateral > 0 ? 1 : -1;
-      const sp = track.sample(pr.t);
+      const sp = track.sample(pr.t, undefined, pr.branch);   // (the road it is on: a branch has its own frame)
       const nx = sp.right.x * side, nz = sp.right.z * side;   // outward
       const over = Math.abs(pr.lateral) - lim;
       p.x -= nx * over; p.z -= nz * over;

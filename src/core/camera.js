@@ -137,7 +137,7 @@ export class GameCamera {
     let lead = 0;
     if (motion && track && sp > 8 && car.speed > 0 && !spinning && Number.isFinite(car.trackT)) {
       const L = track.length || 600;
-      const s = track.sample(car.trackT + (9 + sp * 0.55) / L, this._sample);
+      const s = track.sample(car.trackT + (9 + sp * 0.55) / L, this._sample, car.branch);
       const roadYaw = Math.atan2(s.tangent.x, s.tangent.z);
       const d = wrap(roadYaw - targetYaw);
       if (Math.abs(d) < 1.3) lead = Math.max(-0.5, Math.min(0.5, d)) * 0.34 * Math.min(1, sp / 22);

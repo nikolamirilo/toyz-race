@@ -14,8 +14,8 @@ export const toyshop = {
   difficulty: 3,
   defaultLaps: 3,
   seed: 3303,
-  halfWidth: 6.5,
-  cornerRadius: 12,
+  halfWidth: 8.5,
+  cornerRadius: 14,
   startFrac: 0.45,
   waypoints: [[-100, -70], [100, -70], [100, -30], [10, -30], [10, 10], [100, 10], [100, 70], [-50, 70], [-50, 20], [-100, 20]],
   humps: [{ at: 0.59, h: 2.2, len: 30 }, { at: 0.375, h: 1.2, len: 22 }],
@@ -40,12 +40,21 @@ export const toyshop = {
   hoop: { color: 0x27f0ff },
   ramp: { top: [0xff3fd0, 0x27f0ff], side: 0x1b1f3b, lip: 0xfff04a },
   surfacesAt: [
-    { t0: 0.21, t1: 0.235, lat0: 0.5, lat1: 6.5, kind: 'spill', name: 'Slime spill', tint: 0xb6ff3a },
-    { t0: 0.35, t1: 0.38, lat0: 0, lat1: 6.5, kind: 'carpet', name: 'Play mat', tint: 0x8a6bff },
-    { t0: 0.765, t1: 0.79, lat0: -6.5, lat1: 0, kind: 'spill', name: 'Wet floor', tint: 0x9cd8ff },
+    { t0: 0.21, t1: 0.235, lat0: 0.5, kind: 'spill', name: 'Slime spill', tint: 0xb6ff3a },
+    { t0: 0.35, t1: 0.38, lat0: 0, kind: 'carpet', name: 'Play mat', tint: 0x8a6bff },
+    { t0: 0.765, t1: 0.79, lat1: 0, kind: 'spill', name: 'Wet floor', tint: 0x9cd8ff },
   ],
   hazardsAt: [
-    { kind: 'robot', name: 'Wind-up robot', mode: 'bump', path: 'cross', t: 0.86, radius: 1.4, speed: 7, wait: 4, bob: 0.22, bobRate: 7, glow: 0xff3fd0, stripe: '#ff3fd0', draw: drawRobot },
+    { kind: 'robot', name: 'Wind-up robot', mode: 'bump', path: 'cross', t: 0.86, radius: 1.4, speed: 8.2, wait: 4, bob: 0.22, bobRate: 7, glow: 0xff3fd0, stripe: '#ff3fd0', draw: drawRobot },
+  ],
+  // alternate route: the long way round the stockroom corner on the play-mat, with conveyor boosts, past the jog and the wet floor
+  branches: [
+    {
+      name: 'Stockroom Run', from: 0.65, to: 0.835, waypoints: [[-106, 72]], lead: 18,
+      road: { style: 'felt', fallback: 0x2f7a4a, roughness: 0.95 },
+      boostAt: [{ u: 0.3, lat: -2 }, { u: 0.62, lat: 2 }],
+      pickupAt: [0.45],
+    },
   ],
   features: ['Mega ramp', 'Wind-up robot', 'Wet floor'],
   decorate,

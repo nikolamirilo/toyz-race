@@ -1,7 +1,7 @@
 // node src/tracks/_verify.mjs — structural checks for every track (no browser needed).
 import * as THREE from 'three';
 import { TRACKS, buildTrack, SURFACES } from './index.js';
-import { FLIGHT, rampFlight } from './builder.js';
+import { FLIGHT, rampFlight, branchT } from './builder.js';
 
 // the real car (src/cars) for flight checks; its owner may be mid-edit, so it is optional here
 let Car = null, CARS = [];
@@ -62,7 +62,7 @@ for (const meta of TRACKS) {
     const ds = Math.hypot(n.pos.x - p.pos.x, n.pos.z - p.pos.z);
     if (Math.abs(dh) > 1e-6) minR = Math.min(minR, ds / Math.abs(dh));
     maxY = Math.max(maxY, s.pos.y); minY = Math.min(minY, s.pos.y);
-    ok(s.halfWidth >= 6 && s.halfWidth <= 9.001, id, 'halfWidth out of range: ' + s.halfWidth);
+    ok(s.halfWidth >= 6 && s.halfWidth <= 12.001, id, 'halfWidth out of range: ' + s.halfWidth);
   }
   const slopeDeg = (maxSlope * 180) / Math.PI;
   ok(slopeDeg < 25, id, 'slope ' + slopeDeg.toFixed(1));
@@ -108,6 +108,8 @@ for (const meta of TRACKS) {
       v.copy(s.pos).addScaledVector(s.right, lat);
       for (const hint of [undefined, t]) {
         const p = tr.project(v, hint);
+        // (beside a fork the point can lie deeper inside the branch road: then it is that road's)
+        if (p.branch >= 0) { ok(Math.abs(p.lateral) <= p.halfWidth + 1e-6, id, `offset point at t=${t.toFixed(3)} lat=${lat.toFixed(1)} handed to a branch it is not on`); continue; }
         maxLatErr = Math.max(maxLatErr, Math.abs(p.lateral - lat));
         ok(wrapT(p.t - t) * L < 1.0, id, `offset projection moved t by ${(wrapT(p.t - t) * L).toFixed(2)} at t=${t.toFixed(3)} lat=${lat.toFixed(1)}`);
       }
@@ -124,12 +126,122 @@ for (const meta of TRACKS) {
     const s = tr.sample(t);
     v.copy(s.pos).addScaledVector(s.right, (k % 2 ? 1 : -1) * s.halfWidth);
     const p = tr.project(v, hint);
+    if (p.branch >= 0) { if (Math.abs(p.lateral) > p.halfWidth + 1e-6) bad++; continue; } // the wall line crosses a fork opening
     if (wrapT(p.t - t) * L > 1.5) bad++;
     hint = p.t;
   }
   ok(bad === 0, id, 'hinted lap lost track ' + bad + ' times');
   // stale hint far away must still find the right place (teleport / respawn)
   { const s = tr.sample(0.5); const p = tr.project(s.pos, 0.02); ok(wrapT(p.t - 0.5) * L < 0.5, id, 'stale hint not recovered'); }
+
+  // --- branches: alternate routes that leave the main road and rejoin it further on
+  const BR = tr.branches || [];
+  ok(Array.isArray(BR) && BR.length >= 1 && BR.length <= 3, id, 'every track has 1-3 branches, not ' + BR.length);
+  ok(Array.isArray(tr.minimap.branches) && tr.minimap.branches.length === BR.length, id, 'minimap.branches');
+  let forkSigns = 0;
+  tr.group.traverse((o) => { if (o.name === 'forksign') forkSigns++; });
+  ok(forkSigns === BR.filter((b) => tr.debug.branches[b.index].def.sign !== false).length, id, 'one fork sign per branch');
+  const brStats = [];
+  BR.forEach((B, bi) => {
+    const bt = `branch '${B.name}'`, Ln = tr.debug.branches[bi];
+    ok(B.index === bi && typeof B.name === 'string' && B.name.length > 0 && B.name.length < 22, id, bt + ': meta');
+    ok(B.t0 > 0.03 && B.t1 < 0.97 && B.t1 > B.t0 && B.t0 * L > 50 && (1 - B.t1) * L > 50, id, bt + ': too close to the start / finish');
+    if (bi > 0) ok(B.t0 - BR[bi - 1].t1 > 30 / L, id, bt + ': starts before the previous branch has rejoined');
+    ok(B.halfWidth >= 6 && B.halfWidth <= 12.001 && B.halfWidth <= maxHW + 1e-6, id, bt + ': halfWidth ' + B.halfWidth);
+    const ratio = B.length / B.span;
+    ok(ratio > 0.65 && ratio < 1.4, id, `${bt}: length ${B.length.toFixed(0)} vs ${B.span.toFixed(0)} of main road it replaces`);
+    ok(Math.abs(Ln.L - B.length) < 1e-6 && Ln.closed === false, id, bt + ': line');
+    // sampled along its length: continuous, unit frame, a radius the cars can take
+    // (evenly along its length: t is not linear in distance on a branch)
+    const KB = 400, BS = [], BT = [];
+    for (let k = 0; k <= KB; k++) { BT.push(branchT(Ln, (k / KB) * (Ln.N - 1))); BS.push(tr.sample(BT[k], undefined, bi)); }
+    for (let k = 1; k <= KB; k++) ok(BT[k] > BT[k - 1], id, bt + ': t does not increase along it');
+    let bMinR = Infinity, maxStep = 0, bMaxSlope = 0;
+    for (let k = 0; k <= KB; k++) {
+      const q = BS[k];
+      ok(Math.abs(q.tangent.length() - 1) < 1e-6 && Math.abs(q.right.length() - 1) < 1e-6 && Math.abs(q.right.y) < 1e-9, id, bt + ': non-unit vectors');
+      ok(q.branch === bi, id, bt + ': sample(t, out, branch) does not follow it');
+      if (k > 0) {
+        const a = BS[k - 1];
+        const ds = Math.hypot(q.pos.x - a.pos.x, q.pos.z - a.pos.z);
+        maxStep = Math.max(maxStep, ds);
+        bMaxSlope = Math.max(bMaxSlope, Math.atan2(Math.abs(q.pos.y - a.pos.y), ds));
+        let dh = Math.atan2(q.tangent.x, q.tangent.z) - Math.atan2(a.tangent.x, a.tangent.z);
+        while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
+        if (k > 1 && k < KB && Math.abs(dh) > 1e-6) bMinR = Math.min(bMinR, ds / Math.abs(dh));
+      }
+    }
+    ok(maxStep < (B.length / KB) * 1.5, id, bt + ': jumps along its length');
+    ok(bMinR > B.halfWidth + tr.wallOffset + 1, id, `${bt}: corner radius ${bMinR.toFixed(1)} too tight`);
+    ok((bMaxSlope * 180) / Math.PI < 25, id, bt + ': too steep');
+    // its ends sit on the main road, heading the same way
+    for (const [k, t] of [[0, B.t0], [KB, B.t1]]) {
+      const m = tr.sample(t);
+      ok(m.pos.distanceTo(BS[k].pos) < 1e-6 && m.tangent.angleTo(BS[k].tangent) < 1e-3, id, bt + ': does not meet the main road at its end');
+    }
+    // where it is clear of the main road the point belongs to it: project round trip (hinted and global)
+    let clearN = 0;
+    for (let k = 0; k <= KB; k++) {
+      const sArc = (k / KB) * B.length;
+      if (sArc < Ln.sA + 2 || sArc > Ln.sB - 2) continue;
+      clearN++;
+      const t = BT[k];
+      for (const hint of [t, undefined]) {
+        const p = tr.project(BS[k].pos, hint);
+        ok(p.branch === bi && Math.abs(p.lateral) < 0.05 && Math.abs(p.t - t) * L < 0.6 && Math.abs(p.y - BS[k].pos.y) < 0.02 && Math.abs(p.halfWidth - B.halfWidth) < 1e-6, id,
+          `${bt}: round trip at ${sArc.toFixed(1)} (${hint === undefined ? 'global' : 'hinted'}) -> branch ${p.branch} t ${p.t.toFixed(4)} vs ${t.toFixed(4)} lat ${p.lateral.toFixed(2)}`);
+        for (const f of [-0.9, 0.9]) {
+          const lat = f * B.halfWidth;
+          v.copy(BS[k].pos).addScaledVector(BS[k].right, lat);
+          const q = tr.project(v, hint);
+          ok(q.branch === bi && Math.abs(q.lateral - lat) < 0.15, id, `${bt}: offset point at ${sArc.toFixed(1)} lat ${lat.toFixed(1)} -> branch ${q.branch} lat ${q.lateral.toFixed(2)}`);
+        }
+      }
+      // ... and far enough from every other piece of road (the bypassed main road, other branches)
+      let gapMain = Infinity;
+      for (let i = 0; i < K; i += 2) gapMain = Math.min(gapMain, Math.hypot(S[i].pos.x - BS[k].pos.x, S[i].pos.z - BS[k].pos.z) - S[i].halfWidth - B.halfWidth);
+      ok(gapMain > 2 * tr.wallOffset - 0.05, id, `${bt}: ${gapMain.toFixed(2)} from the main road at ${sArc.toFixed(1)}`);
+      if (sArc > Ln.sA + 25 && sArc < Ln.sB - 25) ok(gapMain > 2 + 2 * tr.wallOffset, id, `${bt}: squeezes the main road (gap ${gapMain.toFixed(2)} at ${sArc.toFixed(1)})`);
+      for (const O of BR) {
+        if (O === B) continue;
+        for (let j = 0; j <= 200; j++) {
+          const o = tr.sample(O.t0 + ((O.t1 - O.t0) * j) / 200, undefined, O.index);
+          ok(Math.hypot(o.pos.x - BS[k].pos.x, o.pos.z - BS[k].pos.z) - O.halfWidth - B.halfWidth > 2 + 2 * tr.wallOffset, id, `${bt}: overlaps branch '${O.name}'`);
+        }
+      }
+    }
+    ok(clearN > KB * 0.3, id, `${bt}: clear of the main road along only ${((100 * clearN) / KB).toFixed(0)}% of it`);
+    // the main road stays the main road through the fork and the merge
+    for (let t = B.t0 - 0.03; t <= B.t1 + 0.03; t += 1 / L) {
+      const m = tr.sample(t), p = tr.project(m.pos, t);
+      ok(p.branch === -1 && wrapT(p.t - t) * L < 0.05, id, `${bt}: main centre line at t=${t.toFixed(3)} handed to branch ${p.branch}`);
+    }
+    // drive it: main road -> fork -> branch -> merge -> main road, on three lines, with the hint a car keeps
+    let maxBack = 0, maxJump = 0, lost = 0, endOn = 0;
+    for (const f of [-0.75, 0, 0.75]) {
+      const pts = [];
+      // (one continuous line: the same offset from the centre of whichever road it is on)
+      for (let d = -30; d < 0; d += 0.5) { const m = tr.sample(B.t0 + d / L); pts.push(m.pos.clone().addScaledVector(m.right, f * B.halfWidth)); }
+      for (let k = 0; k <= KB; k++) pts.push(BS[k].pos.clone().addScaledVector(BS[k].right, f * B.halfWidth));
+      for (let d = 0.5; d <= 30; d += 0.5) { const m = tr.sample(B.t1 + d / L); pts.push(m.pos.clone().addScaledVector(m.right, f * B.halfWidth)); }
+      let hint = B.t0 - 30 / L, prevT = hint;
+      for (const q of pts) {
+        const p = tr.project(q, hint);
+        if (Math.abs(p.lateral) > p.halfWidth + 1e-6) lost++;
+        const dt = wrapT(p.t - prevT) * L * (p.t >= prevT ? 1 : -1);
+        maxBack = Math.max(maxBack, -dt); maxJump = Math.max(maxJump, dt);
+        prevT = p.t; hint = p.t;
+      }
+      const last = tr.project(pts[pts.length - 1], hint);
+      if (last.branch === -1 && Math.abs(last.t - (B.t1 + 30 / L)) * L < 0.6) endOn++;
+    }
+    ok(lost === 0, id, `${bt}: a car driving through it leaves the road ${lost} times`);
+    // (where two roads part at an angle a car's t on one is not quite its t on the other: the switch may skip a
+    // few units, well inside the step race-core takes at once - 1% of the lap)
+    ok(maxBack < 0.009 * L && maxJump < 0.009 * L, id, `${bt}: progress through it is not smooth (back ${maxBack.toFixed(2)}, jump ${maxJump.toFixed(2)})`);
+    ok(endOn === 3, id, bt + ': a car driving through it does not come back to the main road');
+    brStats.push(`${B.name} ${B.length.toFixed(0)}/${B.span.toFixed(0)}u hw ${B.halfWidth} R${bMinR.toFixed(0)}`);
+  });
   const pr0 = performance.now();
   for (let k = 0; k < 20000; k++) tr.project(S[(k * 7) % K].pos, ((k * 7) % K) / K);
   const hintedUs = ((performance.now() - pr0) / 20000) * 1000;
@@ -160,7 +272,7 @@ for (const meta of TRACKS) {
   }
 
   // --- pickups, boost pads, obstacles
-  ok(tr.pickupSpots.length >= 12 && tr.pickupSpots.length <= 24, id, 'pickup count ' + tr.pickupSpots.length);
+  ok(tr.pickupSpots.length >= 12 && tr.pickupSpots.length <= 33, id, 'pickup count ' + tr.pickupSpots.length);
   for (const s of tr.pickupSpots) {
     const p = tr.project(s);
     ok(Math.abs(p.lateral) < p.halfWidth - 1.5, id, 'pickup off road');
@@ -174,15 +286,16 @@ for (const meta of TRACKS) {
     for (const g of tr.startGrid) ok(g.pos.distanceTo(s) > 8, id, 'pickup on grid');
   }
   ok(tr.pickupSpots.filter((s) => !s.air).length >= 12, id, 'ground pickups');
-  ok(tr.boostPads.length >= 2 && tr.boostPads.length <= 6, id, 'boost pad count');
+  ok(tr.boostPads.length >= 2 && tr.boostPads.length <= 8, id, 'boost pad count');
   for (const b of tr.boostPads) {
     const p = tr.project(b);
     ok(Math.abs(p.lateral) + b.radius < p.halfWidth, id, 'boost pad off road');
-    const s = tr.sample(p.t);
+    ok((b.branch ?? -1) === p.branch, id, 'boost pad on the wrong road');
+    const s = tr.sample(p.t, undefined, p.branch);
     let dh = b.heading - Math.atan2(s.tangent.x, s.tangent.z); while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
     ok(Math.abs(dh) < 0.05, id, 'boost heading');
   }
-  ok(tr.obstacles.length <= 4, id, 'too many obstacles');
+  ok(tr.obstacles.length <= 6, id, 'too many obstacles');
   for (const o of tr.obstacles) {
     const p = tr.project(o);
     ok(Math.abs(p.lateral) + o.radius < p.halfWidth, id, 'obstacle not inside road');
@@ -362,26 +475,30 @@ for (const meta of TRACKS) {
 
   // --- surfaces: 2-4 themed zones, surfaceAt agrees with them, and there is always a clean line past one
   ok(SURFACES && ['sand', 'ice', 'mud', 'carpet', 'spill'].every((k) => SURFACES[k] && SURFACES[k].grip > 0 && SURFACES[k].drag >= 0 && SURFACES[k].bump >= 0 && Number.isInteger(SURFACES[k].color)), 'index', 'SURFACES table');
-  ok(tr.surfaces.length >= 2 && tr.surfaces.length <= 4, id, 'surface zone count ' + tr.surfaces.length);
-  const hwAt = (t) => tr.sample(t).halfWidth;
+  ok(tr.surfaces.length >= 2 && tr.surfaces.length <= 6, id, 'surface zone count ' + tr.surfaces.length);
+  const hwAt = (t, b) => tr.sample(t, undefined, b).halfWidth;
   for (const z of tr.surfaces) {
-    const zt = `surface '${z.name}'`;
+    const zt = `surface '${z.name}'`, zb = z.branch;
+    // (on a branch road every lookup goes through that branch)
+    const surfaceAt = (t, lat) => tr.surfaceAt(t, lat, zb);
+    const hwAt0 = hwAt;
+    { const hwAt = (t) => hwAt0(t, zb);
     ok(SURFACES[z.kind] && z.grip === SURFACES[z.kind].grip && z.drag === SURFACES[z.kind].drag && z.bump >= 0 && z.bump <= 1 && Number.isInteger(z.color), id, zt + ': kind data');
     ok(z.length >= 12 && z.length <= 45 && z.width >= 3, id, `${zt}: size ${z.length.toFixed(0)} x ${z.width.toFixed(1)}`);
     const mid = z.t0 + z.span / 2, latMid = (z.lat0 + z.lat1) / 2;
-    ok(tr.surfaceAt(mid % 1, latMid) === z && tr.surfaceAt((z.t0 + 1e-4) % 1, z.lat0 + 0.05) === z && tr.surfaceAt((z.t0 + z.span - 1e-4) % 1, z.lat1 - 0.05) === z, id, zt + ': surfaceAt inside');
-    ok(tr.surfaceAt((z.t0 - 2 / L + 1) % 1, latMid) !== z && tr.surfaceAt((z.t0 + z.span + 2 / L) % 1, latMid) !== z, id, zt + ': surfaceAt before / after');
+    ok(surfaceAt(mid % 1, latMid) === z && surfaceAt((z.t0 + 1e-4) % 1, z.lat0 + 0.05) === z && surfaceAt((z.t0 + z.span - 1e-4) % 1, z.lat1 - 0.05) === z, id, zt + ': surfaceAt inside');
+    ok(surfaceAt((z.t0 - 2 / L + 1) % 1, latMid) !== z && surfaceAt((z.t0 + z.span + 2 / L) % 1, latMid) !== z, id, zt + ': surfaceAt before / after');
     const hwz = hwAt(mid);
-    if (z.lat0 > -hwz + 0.01) ok(tr.surfaceAt(mid % 1, z.lat0 - 0.1) !== z, id, zt + ': surfaceAt left of the zone');
-    else ok(tr.surfaceAt(mid % 1, -hwz - 1) === z, id, zt + ': a zone at the kerb must cover the kerb strip');
-    if (z.lat1 < hwz - 0.01) ok(tr.surfaceAt(mid % 1, z.lat1 + 0.1) !== z, id, zt + ': surfaceAt right of the zone');
-    else ok(tr.surfaceAt(mid % 1, hwz + 1) === z, id, zt + ': a zone at the kerb must cover the kerb strip');
+    if (z.lat0 > -hwz + 0.01) ok(surfaceAt(mid % 1, z.lat0 - 0.1) !== z, id, zt + ': surfaceAt left of the zone');
+    else ok(surfaceAt(mid % 1, -hwz - 1) === z, id, zt + ': a zone at the kerb must cover the kerb strip');
+    if (z.lat1 < hwz - 0.01) ok(surfaceAt(mid % 1, z.lat1 + 0.1) !== z, id, zt + ': surfaceAt right of the zone');
+    else ok(surfaceAt(mid % 1, hwz + 1) === z, id, zt + ': a zone at the kerb must cover the kerb strip');
     // clean line: at every point of the zone the lanes not covered by ANY zone add up to a drivable gap
     let clean = Infinity;
     for (let k = 0; k <= 20; k++) {
       const t = (z.t0 + (z.span * k) / 20) % 1, hw = hwAt(t);
       let best = 0, runW = 0;
-      for (let lat = -hw + 0.125; lat < hw; lat += 0.25) { if (tr.surfaceAt(t, lat)) runW = 0; else { runW += 0.25; best = Math.max(best, runW); } }
+      for (let lat = -hw + 0.125; lat < hw; lat += 0.25) { if (surfaceAt(t, lat)) runW = 0; else { runW += 0.25; best = Math.max(best, runW); } }
       clean = Math.min(clean, best);
     }
     if (z.kind === 'ice' && id === 'snow') ok(clean === 0 || clean >= 4.5, id, zt + ': ice is either right across or leaves a real lane');
@@ -390,11 +507,11 @@ for (const meta of TRACKS) {
     // not on the grid, a ramp, a speed strip, or squeezing a static obstacle
     const dStart = Math.min(z.t0, 1 - z.t1) * L;
     ok(z.t0 < z.t1 && dStart > 35, id, zt + ': too close to the start / finish');
-    const inZone = (x, zz, m) => { const p = tr.project(new THREE.Vector3(x, 0, zz)); let d = p.t - z.t0; if (d < 0) d += 1; let e = z.t0 - p.t; if (e < 0) e += 1; return (d <= z.span || e * L < m || (d - z.span) * L < m) && d < 0.5 + z.span && p.lateral > z.lat0 - m && p.lateral < z.lat1 + m; };
+    const inZone = (x, zz, m) => { const p = tr.project(new THREE.Vector3(x, 0, zz)); if (p.branch !== zb) return false; let d = p.t - z.t0; if (d < 0) d += 1; let e = z.t0 - p.t; if (e < 0) e += 1; return (d <= z.span || e * L < m || (d - z.span) * L < m) && d < 0.5 + z.span && p.lateral > z.lat0 - m && p.lateral < z.lat1 + m; };
     for (const r of tr.ramps) for (const u of [0, r.len / 2, r.len]) ok(!inZone(rampPt(r, u, 0).x, rampPt(r, u, 0).z, r.hw), id, zt + ': under a ramp');
     for (const b of tr.boostPads) ok(!inZone(b.x, b.z, 1), id, zt + ': under a speed strip');
-    for (const o of tr.obstacles) { const p = tr.project(new THREE.Vector3(o.x, 0, o.z)); let d = p.t - z.t0; if (d < 0) d += 1; ok(!(d <= z.span + 6 / L || 1 - d < 6 / L), id, zt + ': a static obstacle stands in / beside it'); }
-  }
+    for (const o of tr.obstacles) { const p = tr.project(new THREE.Vector3(o.x, 0, o.z)); if (p.branch !== zb) continue; let d = p.t - z.t0; if (d < 0) d += 1; ok(!(d <= z.span + 6 / L || 1 - d < 6 / L), id, zt + ': a static obstacle stands in / beside it'); }
+  } }
   ok(tr.surfaceAt(0, 0) === null && tr.surfaceAt(0.999, 0) === null, id, 'surface on the start line');
   const sf0 = performance.now();
   for (let k = 0; k < 200000; k++) tr.surfaceAt((k * 0.618) % 1, ((k % 13) - 6));
@@ -501,7 +618,7 @@ for (const meta of TRACKS) {
   let worst = Infinity, worstName = '';
   for (const f of tr.debug.footprints) {
     const p = tr.project(f);
-    const s = tr.sample(p.t);
+    const s = tr.sample(p.t, undefined, p.branch);
     const dist = Math.hypot(f.x - s.pos.x, f.z - s.pos.z);
     const clear = dist - f.r - p.halfWidth;
     if (clear < worst) { worst = clear; worstName = f.name; }
@@ -527,7 +644,7 @@ for (const meta of TRACKS) {
         v.fromBufferAttribute(pos, i).applyMatrix4(m4);
         if (Math.abs(v.x) > 150 || Math.abs(v.z) > 110) continue;
         const p = tr.project(v);
-        const s = tr.sample(p.t);
+        const s = tr.sample(p.t, undefined, p.branch);
         const dist = Math.hypot(v.x - s.pos.x, v.z - s.pos.z);
         if (dist < p.halfWidth - 0.02 && v.y < p.y + 4.5 && v.y > p.y - 0.2 && !obstacleNear(v.x, v.z)) {
           if (intruders < 5) console.log(`    intruding vertex of '${o.name}' at (${v.x.toFixed(1)}, ${v.y.toFixed(1)}, ${v.z.toFixed(1)}) lateral ${p.lateral.toFixed(2)} t=${p.t.toFixed(3)}`);
@@ -555,6 +672,7 @@ for (const meta of TRACKS) {
   console.log(`    hoops ${tr.hoops.length}  air crates ${tr.pickupSpots.filter((p) => p.air).length}  surfaces: ${tr.surfaces.map((z) => `${z.name} [${z.kind} ${z.length.toFixed(0)}x${z.width.toFixed(1)}, clean ${z.clean.toFixed(1)}]`).join(', ')}  (surfaceAt ${surfaceNs.toFixed(0)} ns)`);
   console.log(`    hazards: ${hazNotes.join(' | ')}   features: ${meta.features.join(', ')}`);
   console.log(`    project: hinted ${hintedUs.toFixed(2)}µs  global ${globalUs.toFixed(2)}µs  roundtrip Δt ${maxDt.toExponential(1)}u lat ${maxLat.toExponential(1)}  build ${buildMs.toFixed(0)}ms`);
+    console.log(`    branches: ${brStats.join("  |  ")}`);
   tr.dispose();
   tr.dispose();
 }

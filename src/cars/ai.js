@@ -13,7 +13,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // ---- per-track cached analysis ---------------------------------------------------------------------------
 const trackCache = new WeakMap();
 
-function analyseTrack(track) {
+export function analyseTrack(track) {
   let info = trackCache.get(track);
   if (info) return info;
   const length = track.length || 600;
@@ -39,13 +39,14 @@ function analyseTrack(track) {
     curv[i] = 0.25 * raw[(i + n - 1) % n] + 0.5 * raw[i] + 0.25 * raw[(i + 1) % n];
   }
   // obstacles / pads in track coordinates
+  // (each tagged with the road it is on: -1 the main loop, else a branch index)
   const obstacles = (track.obstacles || []).map((o) => {
     const p = track.project(new Vector3(o.x, 0, o.z));
-    return { t: p.t, lateral: p.lateral, radius: o.radius };
+    return { t: p.t, lateral: p.lateral, radius: o.radius, branch: p.branch ?? -1 };
   });
   const pads = (track.boostPads || []).map((o) => {
     const p = track.project(new Vector3(o.x, 0, o.z));
-    return { t: p.t, lateral: p.lateral, radius: o.radius };
+    return { t: p.t, lateral: p.lateral, radius: o.radius, branch: o.branch ?? p.branch ?? -1 };
   });
   // jump ramps: t of the low front edge, lane, half width, length along the road, plus the lane interval the
   // whole footprint covers (a ramp can be yawed against the road) and whether it is a shortcut (never taken)
@@ -60,7 +61,7 @@ function analyseTrack(track) {
     }
     const skew = Math.abs(r.yaw || 0) > 0.3;       // aims across the road: not something to line up for
     const lip = (r.hEnd !== undefined ? r.hEnd : r.h) > 0.3;
-    return { t, lateral, hw: r.hw, len: Math.max(r.len, d1), lat0, lat1, shortcut: r.shortcut === true || skew, lip, slope: lip ? (r.exitSlope !== undefined ? r.exitSlope : r.h / r.len) : 0 };
+    return { t, lateral, hw: r.hw, len: Math.max(r.len, d1), lat0, lat1, shortcut: r.shortcut === true || skew, lip, slope: lip ? (r.exitSlope !== undefined ? r.exitSlope : r.h / r.len) : 0, branch: p.branch ?? -1 };
   });
   // slow / slippery surface zones worth steering round
   const zones = (track.surfaces || []).filter((z) => z && (z.drag > 0.08 || z.grip < 0.65))
@@ -70,7 +71,7 @@ function analyseTrack(track) {
       // long one has to be driven at what the surface really holds
       const len = (t1 - t0 - Math.floor(t1 - t0)) * length;
       const keep = clamp(0.55 - ((len - 30) / 20) * 0.4, 0.15, 0.55);
-      return { t0, t1, lat0: Math.min(z.lat0, z.lat1), lat1: Math.max(z.lat0, z.lat1), grip, drag: z.drag || 0, gripK: keep + (1 - keep) * grip };
+      return { t0, t1, lat0: Math.min(z.lat0, z.lat1), lat1: Math.max(z.lat0, z.lat1), grip, drag: z.drag || 0, gripK: keep + (1 - keep) * grip, branch: z.branch ?? -1, len };
     });
   // crests: where a fast car leaves the ground (no braking in the air, so no drift boost into one)
   const crest = new Uint8Array(n);
@@ -106,9 +107,9 @@ function analyseTrack(track) {
         if (len >= 15 && angle >= 0.5 && kMax < 0.14) {
           const c = { i0: (start + i) % n, len, angle, sign, kMax, clear: true };
           const t0 = c.i0 / n;
-          for (const o of obstacles) { const d = along(t0, o.t, length); if (d > -8 && d < len + 8) c.clear = false; }
-          for (const r of ramps) { const d = along(t0, r.t, length); if (d > -r.len - 10 && d < len + 42) c.clear = false; }
-          for (const z of zones) { if (z.grip < 0.65 && (along(t0, z.t0, length) < len && along(t0, z.t1, length) > 0)) c.clear = false; }
+          for (const o of obstacles) { const d = along(t0, o.t, length); if (o.branch < 0 && d > -8 && d < len + 8) c.clear = false; }
+          for (const r of ramps) { const d = along(t0, r.t, length); if (r.branch < 0 && d > -r.len - 10 && d < len + 42) c.clear = false; }
+          for (const z of zones) { if (z.branch < 0 && z.grip < 0.65 && (along(t0, z.t0, length) < len && along(t0, z.t1, length) > 0)) c.clear = false; }
           for (let q = 0, e = Math.round((len + 45) / ds); q <= e; q++) if (crest[(c.i0 + q) % n]) c.clear = false;
           if (c.clear) { for (let q = i; q <= last; q++) cornerAt[(start + q) % n] = corners.length; corners.push(c); }
         }
@@ -116,9 +117,48 @@ function analyseTrack(track) {
       }
     }
   }
-  info = { length, n, ds, curv, hw, rightSign, obstacles, pads, ramps, zones, corners, cornerAt, crest };
+  // alternate routes: curvature along each (indexed like the main profile, by t) and a rough time for either way
+  const branches = (track.branches || []).map((B) => analyseBranch(track, B, n, length, curv, zones, pads));
+  info = { length, n, ds, curv, hw, rightSign, obstacles, pads, ramps, zones, corners, cornerAt, crest, branches };
   trackCache.set(track, info);
   return info;
+}
+
+/** one branch: curvature by main-profile index over [t0, t1], the clear stretch, and the time either way costs */
+function analyseBranch(track, B, n, length, curv, zones, pads) {
+  const bi = B.index, bcurv = new Float32Array(n), inside = new Uint8Array(n);
+  const s = { pos: new Vector3(), tangent: new Vector3(), right: new Vector3(), halfWidth: 0 };
+  const hAt = (t) => { track.sample(t, s, bi); return Math.atan2(s.tangent.x, s.tangent.z); };
+  const raw = new Float32Array(n), arc = new Float32Array(n);
+  const i0 = Math.ceil(B.t0 * n), i1 = Math.floor(B.t1 * n);
+  for (let i = i0; i <= i1; i++) {
+    const ta = Math.max(B.t0, (i - 1) / n), tb = Math.min(B.t1, (i + 1) / n);
+    track.sample(ta, s, bi); const ax = s.pos.x, az = s.pos.z;
+    track.sample(tb, s, bi); const d = Math.hypot(s.pos.x - ax, s.pos.z - az) || 1e-3;
+    raw[i % n] = wrapAngle(hAt(tb) - hAt(ta)) / d;
+    arc[i % n] = d / Math.max(1e-6, (tb - ta) * n);                 // branch units per main-profile step
+    inside[i % n] = 1;
+  }
+  for (let i = i0; i <= i1; i++) {
+    const a = raw[Math.max(i0, i - 1) % n], b = raw[i % n], c = raw[Math.min(i1, i + 1) % n];
+    bcurv[i % n] = 0.25 * a + 0.5 * b + 0.25 * c;
+  }
+  // a rough lap-time model (nominal car): corners at the speed the grip allows, slow surfaces, boost pads
+  const V = 30, A = 34, ds = length / n;   // (ds: one main-profile step)
+  const cost = (k, d) => d / Math.min(V, Math.sqrt(A / Math.max(1e-4, Math.abs(k))));
+  let tMain = 0, tBranch = 0;
+  for (let i = i0; i <= i1; i++) { tMain += cost(curv[i % n], ds); tBranch += cost(bcurv[i % n], arc[i % n]); }
+  for (const z of zones) {
+    const mid = (z.t0 + ((z.t1 - z.t0 + 1) % 1) / 2) % 1;
+    if (mid < B.t0 || mid > B.t1) continue;
+    const pen = ((z.len || 20) / V) * (z.drag * 1.6 + (1 - z.grip) * 0.5) * 0.6;   // (a lane round it, often)
+    if (z.branch === bi) tBranch += pen; else if (z.branch === -1) tMain += pen;
+  }
+  for (const p of pads) {
+    if (p.t < B.t0 || p.t > B.t1) continue;
+    if (p.branch === bi) tBranch -= 0.3; else if (p.branch === -1) tMain -= 0.3;
+  }
+  return { index: bi, t0: B.t0, t1: B.t1, bcurv, inside, tMain, tBranch, gain: (tMain - tBranch) / Math.max(1, tMain) };
 }
 
 /** signed distance along the track from t0 to t1 in units, wrapped to (-L/2, L/2] */
@@ -129,6 +169,7 @@ function along(t0, t1, length) {
 }
 
 let aiSeed = 1;
+const _rs = { pos: new Vector3(), tangent: new Vector3(), right: new Vector3(), halfWidth: 0 };
 
 export class AIDriver {
   constructor(car, opts = {}) {
@@ -159,6 +200,9 @@ export class AIDriver {
     this._laneInit = false;
     /** jump ramp decision: { i: ramp index, take } for the ramp ahead */
     this._rampPlan = null;
+    /** alternate routes: the one being driven (-1: the main road) and the choice made for each fork ahead */
+    this.route = -1;
+    this._forkChoice = []; this._forkVisits = [];
     /** (extra) debug: current target speed */
     this.targetSpeed = 0;
   }
@@ -182,6 +226,42 @@ export class AIDriver {
     const hwHere = car.halfWidth || 8;
     if (!this._laneInit) { this._lane = car.lateral; this._laneInit = true; }
 
+    // ---- route: at each fork, the main road or the branch (decided once per visit, weighted by how much
+    // time it should save and by skill; a car that ends up on the other road just carries on along it) ----
+    const BRS = info.branches;
+    let route = -1;
+    for (let b = 0; b < BRS.length; b++) {
+      const B = BRS[b];
+      const dIn = along(car.trackT, B.t0, L), dOut = along(car.trackT, B.t1, L);
+      if (dIn > 0 && dIn < 70 + aspeed) {
+        if (this._forkChoice[b] === undefined) {
+          const visit = (this._forkVisits[b] = (this._forkVisits[b] || 0) + 1);
+          const p = clamp(0.5 + B.gain * (2 + 5 * skill), 0.2, 0.8);
+          const roll = (((this._seed * 0.754877 + b * 0.31 + visit * 0.569840) % 1) + 1) % 1;
+          this._forkChoice[b] = roll < p;
+        }
+        if (this._forkChoice[b]) route = b;
+      } else if (dIn <= 0 && dOut >= -4) {
+        // knocked onto the other road (clear of the chosen one, not just where the two overlap): follow it out
+        const want = this._forkChoice[b] === true, onB = car.branch === b;
+        if (onB !== want) {
+          const q = track.sample(car.trackT, _rs, want ? b : -1);
+          const ex = car.pos.x - q.pos.x, ez = car.pos.z - q.pos.z;
+          if (ex * ex + ez * ez > (q.halfWidth + 1.5) ** 2) this._forkChoice[b] = onB;
+        }
+        if (this._forkChoice[b]) route = b;
+      } else this._forkChoice[b] = undefined;
+    }
+    this.route = route;
+    const RB = route >= 0 ? BRS[route] : null;
+    /** the road this driver will be on at t: its route's branch inside the fork, else the main loop */
+    const roadAt = (t) => (RB && t >= RB.t0 && t <= RB.t1 ? route : -1);
+    /** an object on road `b` at t is in this driver's way: on the road it is on now and on its route there
+     * (laterals are measured across one road, so nothing on the other road of a fork is lined up with) */
+    const myRoad = car.branch ?? -1;
+    const onMyWay = (b, t) => b === myRoad && b === roadAt(t);
+    const curvAt = (idx) => (RB && RB.inside[idx] ? RB.bcurv[idx] : info.curv[idx]);
+
     // ---- rubber band ---------------------------------------------------------------------------------
     const rb = 1 - clamp((this.playerProgressDelta || 0) * 0.3, -0.06, 0.08);
 
@@ -192,7 +272,7 @@ export class AIDriver {
     let gripK = 0.55 + 0.45 * gripAhead;
     for (let i = 0; i < info.zones.length; i++) {
       const z = info.zones[i];
-      if (z.gripK >= gripK) continue;
+      if (z.gripK >= gripK || z.branch !== roadAt(z.t0)) continue;
       if ((this._lane < z.lat0 - 0.5 || this._lane > z.lat1 + 0.5) && (car.lateral < z.lat0 - 0.5 || car.lateral > z.lat1 + 0.5)) continue;
       const d0 = along(car.trackT, z.t0, L);
       if (d0 < 8 + aspeed * 0.9 && along(car.trackT, z.t1, L) > 0) { gripAhead = z.grip; gripK = z.gripK; }
@@ -222,7 +302,7 @@ export class AIDriver {
     for (let k = 0; k <= steps2; k++) {
       const idx = (i0 + k) % n;
       if (info.crest[idx] && flight === 0) flight = aspeed * 0.2;
-      const kap = info.curv[idx];
+      const kap = curvAt(idx);
       const ak = Math.abs(kap);
       if (ak < 0.004) continue;
       let v = Math.sqrt(aLat / ak);
@@ -256,7 +336,7 @@ export class AIDriver {
     // slow surfaces: take the clean side when that is a small detour
     for (let i = 0; i < info.zones.length; i++) {
       const z = info.zones[i];
-      if (z.drag <= 0.08 && z.grip >= 0.65) continue;
+      if ((z.drag <= 0.08 && z.grip >= 0.65) || !onMyWay(z.branch, z.t0)) continue;
       const d0 = along(car.trackT, z.t0, L);
       if (d0 > 12 + aspeed * 0.9 || along(car.trackT, z.t1, L) < -1) continue;
       if (laneT < z.lat0 - 0.9 || laneT > z.lat1 + 0.9) continue;
@@ -270,6 +350,7 @@ export class AIDriver {
     if (skill > 0.25) {
       for (let i = 0; i < info.pads.length; i++) {
         const p = info.pads[i];
+        if (!onMyWay(p.branch, p.t)) continue;
         const d = along(car.trackT, p.t, L);
         if (d > 2 && d < 45 && Math.abs(p.lateral - car.lateral) < 5) { laneT = p.lateral; break; }
       }
@@ -284,6 +365,8 @@ export class AIDriver {
         const o = allCars[i];
         if (o === car) continue;
         const d = along(car.trackT, o.trackT, L);
+        // (the same t on the other road of a fork is somewhere else entirely)
+        if ((o.branch ?? -1) !== (car.branch ?? -1)) { const ex = o.pos.x - car.pos.x, ez = o.pos.z - car.pos.z; if (ex * ex + ez * ez > (Math.abs(d) + 6) ** 2) continue; }
         const dl = o.lateral - car.lateral;
         if (d > 0.5 && d < lookD && o.speed < speed + 2) {
           if (Math.abs(o.lateral - laneT) < 2.4) {
@@ -308,6 +391,7 @@ export class AIDriver {
       const lookD = 12 + aspeed * 0.95;
       for (let i = 0; i < info.obstacles.length; i++) {
         const o = info.obstacles[i];
+        if (!onMyWay(o.branch, o.t)) continue;
         const d = along(car.trackT, o.t, L);
         if (d < -2.5 || d > lookD) continue;
         const clear = o.radius + car.radius + 0.9;
@@ -336,19 +420,20 @@ export class AIDriver {
           if (Math.hypot(h.x - car.pos.x, h.z - car.pos.z) > 25 + aspeed * 1.8) continue;
           const vx = h.vx || 0, vz = h.vz || 0;
           let p = track.project(_hz.set(h.x, 0, h.z));
-          const t0 = p.t, l0 = p.lateral;
+          const t0 = p.t, l0 = p.lateral, b0 = p.branch ?? -1;
           p = track.project(_hz.set(h.x + vx * 0.25, 0, h.z + vz * 0.25), t0);
           let e = this._hz[this._hzN];
-          if (!e) e = this._hz[this._hzN] = { id: 0, t: 0, lateral: 0, radius: 0, vl: 0, va: 0 };
-          e.id = i; e.t = t0; e.lateral = l0; e.radius = (h.radius || 1) + 0.4;
-          e.vl = (p.lateral - l0) * 4; e.va = along(t0, p.t, L) * 4;
+          if (!e) e = this._hz[this._hzN] = { id: 0, t: 0, lateral: 0, radius: 0, vl: 0, va: 0, branch: -1 };
+          e.id = i; e.t = t0; e.lateral = l0; e.radius = (h.radius || 1) + 0.4; e.branch = b0;
+          const same = (p.branch ?? -1) === b0;
+          e.vl = same ? (p.lateral - l0) * 4 : 0; e.va = same ? along(t0, p.t, L) * 4 : 0;
           this._hzN++;
         }
       }
       for (let k = 0; k < this._hzN; k++) {
         const o = this._hz[k];
         const d = along(car.trackT, o.t, L);
-        if (d < -2 || d > 12 + aspeed * 1.2) { this._hzSide[o.id] = 0; continue; }
+        if (d < -2 || d > 12 + aspeed * 1.2 || !onMyWay(o.branch, o.t)) { this._hzSide[o.id] = 0; continue; }
         const ta = Math.min(2, Math.max(0, d) / Math.max(6, aspeed - o.va));       // time until the car is there
         const lp = clamp(o.lateral + o.vl * ta, -hwHere - 2, hwHere + 2);            // where it will be then
         const clear = o.radius + car.radius + 1.0;
@@ -382,8 +467,10 @@ export class AIDriver {
     let rampNear = false, rampSoon = false;
     for (let i = 0; i < info.ramps.length; i++) {
       const r = info.ramps[i];
+      if (r.branch !== roadAt(r.t)) continue;
       const d = along(car.trackT, r.t, L);
       if (d > -r.len - 1 && d < 8 + aspeed * 0.7) rampSoon = true;
+      if (r.branch !== myRoad) continue;                                // (lined up with once on its road)
       if (d < -r.len - 1 || d > 14 + aspeed * 1.1) {
         if (this._rampPlan && this._rampPlan.i === i) this._rampPlan = null; // passed (or not reached yet)
         continue;
@@ -429,7 +516,7 @@ export class AIDriver {
     const Ld = clamp(4.5 + aspeed * 0.32, 5, 17);
     let tl = car.trackT + Ld / L;
     tl -= Math.floor(tl);
-    const s = track.sample(tl);
+    const s = track.sample(tl, undefined, roadAt(tl));
     const lane = clamp(this._lane, -(s.halfWidth - car.radius - 0.6), s.halfWidth - car.radius - 0.6);
     const dx = s.pos.x + s.right.x * lane - car.pos.x;
     const dz = s.pos.z + s.right.z * lane - car.pos.z;
@@ -460,6 +547,7 @@ export class AIDriver {
         if (this._driftExit <= 0 || aerr < 0.12) { this._drift = -1; this._driftExit = 0; this._driftCool = 0.4; }
       } else if (done) this._driftExit = 0.35;
     } else if (skill > 0.5 && this._driftCool <= 0 && grounded && this._reverseTime <= 0 && !(car.spinTime > 0) && !(car.boostTime > 0.15) &&
+               !(RB && along(car.trackT, RB.t0, L) < 40 + aspeed && along(car.trackT, RB.t1, L) > 0) && (car.branch ?? -1) < 0 &&
                blockSpeed < 0 && hazardBrake < 0 && !rampSoon && aspeed > def.topSpeed * 0.6 && aerr < 0.5) {
       const ci = info.cornerAt[(i0 + Math.round((aspeed * 0.12) / ds)) % n];
       if (ci >= 0) {
@@ -514,7 +602,8 @@ export class AIDriver {
       // (ground where the car will come down, if the road climbs or falls away ahead)
       const t0 = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * Math.max(0, h)))) / GRAVITY;
       if (t0 > 0.3) {
-        const sl = track.sample(car.trackT + (aspeed * t0) / L);
+        const tA = car.trackT + (aspeed * t0) / L;
+        const sl = track.sample(tA, undefined, roadAt(tA - Math.floor(tA)));
         h = Math.max(0, h + (car.pos.y - h) - sl.pos.y);
       }
       const tRem = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * h))) / GRAVITY;

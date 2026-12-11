@@ -123,13 +123,17 @@ export function createHUD(node, fx) {
     const c = mapBg.getContext('2d');
     c.clearRect(0, 0, mapPx, mapPx);
     if (!points.length) return;
+    // alternate routes (open polylines that leave the loop and rejoin it), when the track has any
+    const branches = Array.isArray(points.branches) ? points.branches.filter((b) => b && b.length > 1) : [];
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (let i = 0; i < points.length; i++) {
-      const p = points[i];
-      if (p[0] < minX) minX = p[0];
-      if (p[0] > maxX) maxX = p[0];
-      if (p[1] < minZ) minZ = p[1];
-      if (p[1] > maxZ) maxZ = p[1];
+    for (const list of [points, ...branches]) {
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p[0] < minX) minX = p[0];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minZ) minZ = p[1];
+        if (p[1] > maxZ) maxZ = p[1];
+      }
     }
     const pad = mapPx * 0.13;
     const w = Math.max(1e-3, maxX - minX);
@@ -148,12 +152,34 @@ export function createHUD(node, fx) {
       }
       c.closePath();
     };
+    const traceOpen = (list) => {
+      c.beginPath();
+      for (let i = 0; i < list.length; i++) {
+        const x = list[i][0] * mapScale + mapOx;
+        const y = list[i][1] * mapScale + mapOy;
+        if (i === 0) c.moveTo(x, y);
+        else c.lineTo(x, y);
+      }
+    };
     c.lineJoin = 'round';
     c.lineCap = 'round';
+    // outlines of every road first, then the fills, so a branch joins the loop without a seam
+    for (const b of branches) {
+      traceOpen(b);
+      c.strokeStyle = '#0b0f22';
+      c.lineWidth = mapPx * 0.064;
+      c.stroke();
+    }
     trace();
     c.strokeStyle = '#0b0f22';
     c.lineWidth = mapPx * 0.075;
     c.stroke();
+    for (const b of branches) {
+      traceOpen(b);
+      c.strokeStyle = '#b8f0d2';
+      c.lineWidth = mapPx * 0.034;
+      c.stroke();
+    }
     trace();
     c.strokeStyle = '#fff6e0';
     c.lineWidth = mapPx * 0.042;

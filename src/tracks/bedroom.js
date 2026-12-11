@@ -13,7 +13,7 @@ export const bedroom = {
   difficulty: 3,
   defaultLaps: 3,
   seed: 7707,
-  halfWidth: 7,
+  halfWidth: 9,
   cornerRadius: 18,
   startFrac: 0.45,
   waypoints: [[-100, -60], [90, -60], [115, 0, 2], [70, 50, 3.5], [15, 25, 1.5], [-30, 70], [-110, 50], [-80, -5]],
@@ -43,12 +43,21 @@ export const bedroom = {
   ],
   ramp: { top: [0xffc928, 0x2b7de9], side: 0xe53a2f },
   surfacesAt: [
-    { t0: 0.235, t1: 0.27, lat0: -7, lat1: -1, kind: 'carpet', name: 'Fluffy rug' },
-    { t0: 0.5, t1: 0.53, lat0: 0, lat1: 7, kind: 'spill', name: 'Spilled bubble bath', tint: 0xbfe6ff },
-    { t0: 0.76, t1: 0.79, lat0: 1, lat1: 7, kind: 'carpet', name: 'Sock pile', tint: 0x6adcec },
+    { t0: 0.235, t1: 0.27, lat1: -1, kind: 'carpet', name: 'Fluffy rug' },
+    { t0: 0.5, t1: 0.53, lat0: 0, kind: 'spill', name: 'Spilled bubble bath', tint: 0xbfe6ff },
+    { t0: 0.76, t1: 0.79, lat0: 1, kind: 'carpet', name: 'Sock pile', tint: 0x6adcec },
   ],
   hazardsAt: [
     { kind: 'top', name: 'Spinning top', mode: 'spin', path: 'orbit', t: 0.31, radius: 1.1, orbit: 3.2, period: 5.5, spin: 16, tilt: 0.1, glow: 0xffc928, draw: drawTop },
+  ],
+  // alternate route: along the toy train track round the south side - no jump and no bubble bath
+  branches: [
+    {
+      name: 'Train Track', from: 0.36, to: 0.585, waypoints: [[35, 80], [-5, 80]], lead: 14,
+      road: { style: 'planks', fallback: 0xb98a55, roughness: 0.85 },
+      surfacesAt: [{ u0: 0.4, u1: 0.56, lat1: 0, kind: 'carpet', name: 'Rug fringe', tint: 0xf2a65a }],
+      pickupAt: [0.3],
+    },
   ],
   features: ['Table ramp', 'Spinning top', 'Fluffy rug'],
   decorate,

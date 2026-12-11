@@ -13,7 +13,7 @@ export const kitchen = {
   difficulty: 2,
   defaultLaps: 3,
   seed: 2202,
-  halfWidth: 7.5,
+  halfWidth: 9.5,
   cornerRadius: 18,
   startFrac: 0.45,
   waypoints: [[-110, -70], [100, -70], [120, -10], [60, 20], [70, 75], [-20, 80], [-40, 20], [-110, 40]],
@@ -43,12 +43,21 @@ export const kitchen = {
   ],
   ramp: { top: [0xff8a1e, 0xffffff], side: 0x2b7de9 },
   surfacesAt: [
-    { t0: 0.145, t1: 0.172, lat0: -7.5, lat1: -2, kind: 'spill', name: 'Orange juice', tint: 0xffb648 },
-    { t0: 0.215, t1: 0.245, lat0: -7.5, lat1: -1.5, kind: 'carpet', name: 'Tea towel', tint: 0xd9463a },
-    { t0: 0.335, t1: 0.365, lat0: 0, lat1: 7.5, kind: 'spill', name: 'Spilled milk' },
+    { t0: 0.145, t1: 0.172, lat1: -2, kind: 'spill', name: 'Orange juice', tint: 0xffb648 },
+    { t0: 0.215, t1: 0.245, lat1: -1.5, kind: 'carpet', name: 'Tea towel', tint: 0xd9463a },
+    { t0: 0.335, t1: 0.365, lat0: 0, kind: 'spill', name: 'Spilled milk' },
   ],
   hazardsAt: [
     { kind: 'vacuum', name: 'Robot vacuum', mode: 'bump', path: 'sweep', t: 0.575, radius: 1.6, speed: 4.5, wait: 2.5, glow: 0x35e0ff, draw: drawVacuum },
+  ],
+  // alternate route: a tiled run up the inside, between the chair legs, past the table-top ramp and the left-hand bend
+  branches: [
+    {
+      name: 'Tile Run', from: 0.655, to: 0.92, waypoints: [[-84, -40]], lead: 18, leadOut: 16, leadRadius: 13, halfWidth: 7,
+      road: { style: 'tiles', fallback: 0xe9e4dc, roughness: 0.5 },
+      surfacesAt: [{ u0: 0.42, u1: 0.56, lat0: 0, kind: 'spill', name: 'Butter slick', tint: 0xffe58a }],
+      pickupAt: [0.3],
+    },
   ],
   features: ['Table ramp', 'Robot vacuum', 'Spilled milk'],
   decorate,

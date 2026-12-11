@@ -393,7 +393,7 @@ export class Weapons {
     if (level < 2) return;
     // level 2: two more, either side across the road (kept off the barriers)
     let rx = Math.cos(h), rz = -Math.sin(h);
-    const sp = track.sample(pt);
+    const sp = track.sample(pt, undefined, pr ? pr.branch : undefined);
     if (sp && sp.right) { rx = sp.right.x; rz = sp.right.z; }
     const lim = hw - G.radius * 0.7;
     for (let side = -1; side <= 1; side += 2) {
@@ -877,7 +877,7 @@ export class Weapons {
       r.age += dt;
       let dead = r.life <= 0;
       let pr = track.project(r.pos, r.t);
-      if (pr && Number.isFinite(pr.t)) r.t = pr.t;
+      if (pr && Number.isFinite(pr.t)) { r.t = pr.t; r.branch = pr.branch; }
       else pr = null;
 
       // aim: target when close, otherwise follow the road
@@ -891,7 +891,7 @@ export class Weapons {
       if (ax !== ax) {
         let lt = (r.t + 16 / len) % 1;
         if (lt < 0) lt += 1;
-        const sp = track.sample(lt);
+        const sp = track.sample(lt, undefined, r.branch);   // (along the road it is flying over: a branch, maybe)
         if (sp && sp.pos) { ax = sp.pos.x; az = sp.pos.z; }
       }
       if (ax === ax) {
@@ -959,7 +959,7 @@ export class Weapons {
       const pr = track.project(m.pos, m.t);
       if (pr && Number.isFinite(pr.t)) {
         m.t = pr.t;
-        const sp = track.sample(m.t);
+        const sp = track.sample(m.t, undefined, pr.branch);
         if (sp && sp.right && sp.tangent) {
           const rx = sp.right.x, rz = sp.right.z;
           const lim = Math.max(0.5, pr.halfWidth - R);
@@ -1167,7 +1167,7 @@ export class Weapons {
       const lat = pr && Number.isFinite(pr.lateral) ? pr.lateral : 0, hw = pr && pr.halfWidth > 0 ? pr.halfWidth : 8;
       const y = pr && Number.isFinite(pr.y) ? pr.y : car.pos.y;
       let rx = fzh, rz = -fxh;
-      const sp = track.sample(pt);
+      const sp = track.sample(pt, undefined, pr ? pr.branch : undefined);
       if (sp && sp.right) { rx = sp.right.x; rz = sp.right.z; }
       // a row across the road, centred on the car's lane and kept inside the barriers
       const lim = hw - B.radius - 0.3;
