@@ -3,9 +3,11 @@
 
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { fmtTime, isTouch } from '../util.js';
+import { STEER_MODES } from '../storage.js';
+import { tiltSupported } from '../touch.js';
 import { MULTIPLAYER, APP_VERSION } from '../../flags.js';
-import { DIFFICULTIES, MODE_LABEL, MAX_SEATS, MAX_LINKS, range, isOffline } from './menuModel.js';
-import { Item, Hints, Logo, CarSvg, Stars, BackBtn } from './items.jsx';
+import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, range, isOffline } from './menuModel.js';
+import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
 const STAT_ROWS = [
@@ -15,6 +17,7 @@ const STAT_ROWS = [
   ['weight', 'Weight'],
 ];
 const cx = (...a) => a.filter(Boolean).join(' ');
+const fmtScore = (n) => (n == null || !isFinite(n) ? '—' : Math.round(n).toLocaleString('en-US'));
 
 /** Hand the current descriptors to the menu's Nav after every render. */
 function useItems(m, items) {
@@ -52,16 +55,28 @@ function Main({ m, kit }) {
     // Multiplayer needs the relay server: while offline it stays visible but cannot be selected.
     MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? 'Offline · needs a network connection' : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline }),
     kit.button('champ', 'Championship', m.tracks.length + ' tracks · points 10-8-6-5-4-3-2-1', () => m.pickMode('championship')),
-    kit.button('tt', 'Time Trial', 'Just you and the clock', () => m.pickMode('timetrial')),
+    kit.button('elim', 'Elimination', 'Last place is knocked out on a timer', () => m.pickMode('elimination')),
+    kit.button('stunt', 'Stunt Park', 'Tricks, hoops and a score to beat', () => m.pickMode('stunt')),
+    kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial')),
     kit.button('options', 'Options', 'Sound, graphics, driver', () => m.openOptions('main')),
     kit.button('controls', 'Controls', 'Keys and pickups', () => m.openControls('main')),
   ].filter(Boolean);
   useItems(m, items);
+  const sum = m.summary();
   return (
     <Screen name="main" cls="tr-left">
       <div className="tr-side">
         <Logo />
-        <div className="tr-hello">Driver: <b>{m.settings.playerName}</b></div>
+        <div className="tr-hello">
+          <span>Driver: <b>{m.settings.playerName}</b></span>
+          {sum ? (
+            <span className="tr-sum">
+              <span><Medal kind={sum.golds ? 'gold' : sum.medals ? 'silver' : null} /><b>{sum.medals || 0}</b> medals</span>
+              {sum.carsTotal ? <span><b>{sum.carsUnlocked}/{sum.carsTotal}</b> cars</span> : null}
+              <span><b>{sum.wins || 0}</b> wins</span>
+            </span>
+          ) : null}
+        </div>
         <div className="tr-list">
           {items.map((it, i) => <Item key={it.id} it={it} i={i} nav={m.nav} />)}
         </div>
@@ -79,6 +94,17 @@ function CarSelect({ m, kit }) {
   const car = cars[ci];
   const p = mp.purpose;
   const champ = !p && sel.mode === 'championship';
+  const locked = !!car && m.carLocked(car.id);
+  const paints = m.paintsOf(car);
+  const paintId = m.paintId();
+  const pi = m.paintIndex();
+  const hi = paints[pi] || null; // highlighted swatch (may be a locked one)
+  const worn = (c) => {
+    const list = m.paintsOf(c);
+    const id = m.paintId(c.id);
+    const x = list.find((y) => y.id === id);
+    return (x && x.color) || c.color;
+  };
   // stat bars sweep in from empty when the screen opens, then follow the highlight
   const [barsOn, setBarsOn] = useState(false);
   useEffect(() => {
@@ -101,11 +127,20 @@ function CarSelect({ m, kit }) {
     set: (v) => { sel.difficulty = v; m.store.saveSel(); },
     hidden: !champ,
   });
-  const goLabel = p === 'host' ? 'Host game' : p === 'join' ? 'Join room ' + mp.code : p === 'lobby' ? 'Confirm car' : champ ? 'Start championship' : 'Next: choose track';
-  const go = kit.button('go', goLabel, null, m.confirmCar, 'tr-go');
-  const items = [grid, diff, go];
+  const paintRow = {
+    id: 'paint',
+    left: () => { m.setPaint(pi - 1); return true; },
+    right: () => { m.setPaint(pi + 1); return true; },
+    enter: m.confirmCar,
+    click: () => {},
+    skip: () => { const c = cars[m.carIndex()]; return !c || m.carLocked(c.id) || m.paintsOf(c).length < 2; },
+  };
+  const goLabel = locked ? 'Locked' : p === 'host' ? 'Host game' : p === 'join' ? 'Join room ' + mp.code : p === 'lobby' ? 'Confirm car' : champ ? 'Start championship' : 'Next: choose track';
+  const go = kit.button('go', goLabel, null, m.confirmCar, cx('tr-go', locked && 'tr-locked'));
+  const items = [grid, paintRow, diff, go];
   useItems(m, items);
   const gb = m.nav.bind(grid, 0);
+  const pb = m.nav.bind(paintRow, 1);
 
   return (
     <Screen name="carsel" cls="tr-left">
@@ -119,25 +154,28 @@ function CarSelect({ m, kit }) {
           {cars.map((c, i) => (
             <div
               key={c.id}
-              className={cx('tr-cartile', i === ci && 'sel')}
+              className={cx('tr-cartile', i === ci && 'sel', m.carLocked(c.id) && 'locked')}
               onClick={(e) => {
                 e.stopPropagation();
                 m.nav.focus(0, true);
                 if (i === m.carIndex()) { m.sound('ui-select'); m.confirmCar(); } else m.setCar(i);
               }}
             >
-              <CarSvg color={c.color} />
+              <CarSvg color={worn(c)} />
               <span>{c.name}</span>
+              {m.carLocked(c.id) ? <em className="tr-tilelock"><Lock /></em> : null}
             </div>
           ))}
         </div>
         {car ? (
-          <div className="tr-card tr-cardetail">
+          <div className={cx('tr-card tr-cardetail', locked && 'locked')}>
             <div className="tr-cd-top">
-              <div className="tr-cd-name"><span className="tr-swatch" style={{ background: car.color }} />{car.name}</div>
+              <div className="tr-cd-name"><span className="tr-swatch" style={{ background: worn(car) }} />{car.name}</div>
               <span className={'tr-chip ' + (CLASS_CHIP[car.class] || '')}>{car.class || ''}</span>
             </div>
-            <div className="tr-cd-tag">{car.tagline || ''}</div>
+            {locked
+              ? <div className="tr-cd-lock" key={'l' + m.nudge}><Lock /><span><b>Locked</b> · {m.carHint(car.id)}</span></div>
+              : <div className="tr-cd-tag">{car.tagline || ''}</div>}
             <div className="tr-stats">
               {STAT_ROWS.map(([k, l]) => {
                 const v = Math.min(10, Math.max(0, (car.stats && car.stats[k]) || 0));
@@ -148,11 +186,42 @@ function CarSelect({ m, kit }) {
                 ];
               })}
             </div>
+            {car.power && car.power.name ? (
+              <div className="tr-cd-power">
+                <span className="tr-cd-pwic">{car.power.icon || '★'}</span>
+                <span className="tr-cd-pwt">
+                  <small>Signature power<span className="tr-if-keys"> · <i className="tr-key">E</i></span></small>
+                  <b>{car.power.name}</b>
+                  <em>{car.power.description || ''}</em>
+                </span>
+              </div>
+            ) : null}
+            {paints.length > 1 && !locked ? (
+              <div className={cx('tr-paints', pb.focused && 'tr-focus')} onMouseEnter={pb.onMouseEnter} onClick={pb.onClick}>
+                <label>Paint</label>
+                <div className="tr-pswatches">
+                  {paints.map((x, i) => (
+                    <i
+                      key={x.id}
+                      className={cx('tr-paint', x.id === paintId && 'sel', i === pi && 'cur', x.unlocked === false && 'locked')}
+                      style={{ '--c': x.color || car.color, '--a': x.accent || x.color || car.color }}
+                      title={x.name || ''}
+                      onClick={(e) => { e.stopPropagation(); m.nav.focus(1, true); m.setPaint(i); }}
+                    >{x.unlocked === false ? <Lock /> : null}</i>
+                  ))}
+                </div>
+                {hi ? (
+                  <span className={cx('tr-pname', hi.unlocked === false && 'locked')} key={hi.id + ':' + (hi.unlocked === false ? m.nudge : 0)}>
+                    <b>{hi.name || ''}</b>{hi.unlocked === false ? <em>{hi.hint || 'Locked'}</em> : null}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
         <div className="tr-bottom">
-          <div className={cx('tr-rows tr-cells', !champ && 'tr-empty')}><Item it={diff} i={1} nav={m.nav} /></div>
-          <div><Item it={go} i={2} nav={m.nav} /></div>
+          <div className={cx('tr-rows tr-cells', !champ && 'tr-empty')}><Item it={diff} i={2} nav={m.nav} /></div>
+          <div><Item it={go} i={3} nav={m.nav} /></div>
         </div>
       </div>
       <Hints list={[[['←', '↑', '↓', '→'], 'Choose'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
@@ -167,7 +236,9 @@ function TrackSelect({ m, kit }) {
   const COLS = 2;
   const ti = m.trackIndex();
   const t = tracks[ti];
-  const tt = sel.mode === 'timetrial';
+  const mode = MODE_ROWS[sel.mode] ? sel.mode : 'race';
+  const need = MODE_ROWS[mode];
+  const stunt = mode === 'stunt';
   const laps = m.curLaps();
 
   const grid = {
@@ -180,16 +251,20 @@ function TrackSelect({ m, kit }) {
     click: () => {},
   };
   const rows = [
-    kit.selector('laps', 'Laps', { options: () => range(2, 8), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); } }),
-    kit.selector('opp', 'Opponents', { options: () => range(1, 7), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: tt }),
-    kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: tt }),
+    kit.selector('laps', 'Laps', { options: () => range(2, 8), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); }, hidden: !need.laps }),
+    kit.selector('opp', 'Opponents', { options: () => range(1, 7), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: !need.opponents }),
+    kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: !need.difficulty }),
   ];
-  const go = kit.button('go', tt ? 'Start time trial' : 'Start race', null, m.startRace, 'tr-go');
+  const go = kit.button('go', need.go, null, m.startRace, 'tr-go');
   const items = [grid, ...rows, go];
   useItems(m, items);
   const gb = m.nav.bind(grid, 0);
   const bl = t ? records.getBestLap(t.id) : null;
   const br = t ? records.getBestRace(t.id, laps) : null;
+  const md = t ? m.trackMedal(t.id, stunt) : { medal: null, targets: null, best: null };
+  const feats = t && Array.isArray(t.features) ? t.features.filter((f) => typeof f === 'string' && f).slice(0, 6) : [];
+  const fmtTarget = (v) => (v == null ? '—' : stunt ? fmtScore(v) : fmtTime(v));
+  const note = mode === 'elimination' ? 'Full grid of 8 · every few seconds the car in last place is out' : stunt ? 'No rivals · chain tricks, hoops and drifts before the clock runs out' : '';
 
   return (
     <Screen name="tracksel" cls="tr-left">
@@ -197,7 +272,7 @@ function TrackSelect({ m, kit }) {
         <div className="tr-head">
           <BackBtn onBack={m.back} />
           <h2>Choose a track</h2>
-          <span className="tr-chip o">{MODE_LABEL[tt ? 'timetrial' : 'race']}</span>
+          <span className="tr-chip o">{MODE_LABEL[mode]}</span>
         </div>
         <div className={cx('tr-trkgrid', gb.focused && 'tr-focus')} onMouseEnter={gb.onMouseEnter} onClick={gb.onClick}>
           {tracks.map((tr, i) => (
@@ -212,18 +287,31 @@ function TrackSelect({ m, kit }) {
             >
               <span className="tr-trknum">{i + 1}</span>
               <span><span className="tr-trkname">{tr.name}</span><br /><Stars n={tr.difficulty} /></span>
+              {m.progress ? <Medal kind={m.trackMedal(tr.id, stunt).medal} /> : null}
             </div>
           ))}
         </div>
         {t ? (
           <div className="tr-card tr-trkdetail">
             <div className="tr-td-desc">{t.description || ''}</div>
+            {feats.length ? <div className="tr-td-feat">{feats.map((f) => <span className="tr-fchip" key={f}>{f}</span>)}</div> : null}
             <div className="tr-td-meta">
               <div className="tr-meta"><small>Difficulty</small><b><Stars n={t.difficulty} /></b></div>
               <div className="tr-meta"><small>Length</small><b>{t.lengthLabel || '—'}</b></div>
-              <div className="tr-meta"><small>Best lap</small><b className="rec">{bl != null ? fmtTime(bl) : '-:--.--'}</b></div>
-              <div className="tr-meta"><small>{'Best race (' + laps + ' laps)'}</small><b className="rec">{br != null ? fmtTime(br) : '-:--.--'}</b></div>
+              {stunt
+                ? <div className="tr-meta"><small>Best score</small><b className="rec">{md.best != null ? fmtScore(md.best) : '—'}</b></div>
+                : <div className="tr-meta"><small>Best lap</small><b className="rec">{bl != null ? fmtTime(bl) : '-:--.--'}</b></div>}
+              {need.laps ? <div className="tr-meta"><small>{'Best race (' + laps + ' laps)'}</small><b className="rec">{br != null ? fmtTime(br) : '-:--.--'}</b></div> : null}
             </div>
+            {md.targets ? (
+              <div className="tr-td-targets">
+                <small>{stunt ? 'Score medals' : 'Lap medals'}</small>
+                {['gold', 'silver', 'bronze'].map((k) => (
+                  <span className={cx('tr-target', (MEDAL_RANK[md.medal] || 0) >= MEDAL_RANK[k] && 'got')} key={k}><Medal kind={k} />{fmtTarget(md.targets[k])}</span>
+                ))}
+              </div>
+            ) : null}
+            {note ? <div className="tr-td-note">{note}</div> : null}
           </div>
         ) : null}
         <div className="tr-bottom">
