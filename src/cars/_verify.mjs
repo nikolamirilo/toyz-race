@@ -600,15 +600,6 @@ console.log('\n(k) air tricks, landing flags and landing boost');
   const def = CARS[3];
   const upright = (car) => { const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(car.mesh.rotation.x, car.heading, 0, 'YXZ')); return car.mesh.quaternion.angleTo(q) < 1e-6 && Math.abs(car.mesh.position.y - car.pos.y) < 1e-9; };
   /** launch at 25 u/s; `hold(t, car)` -> controls for the flight. Returns what happened. */
-  const flight = (vy, hold, setup) => {
-    const car = planeCar(def.id, 25); if (setup) setup(car); car.launch(vy);
-    const r = { car, done: [], landed: -1, failed: false, clean: false, names: new Set(), maxTilt: 0, boost: 0, vBefore: 0, vAfter: 0, started: -1 };
-    let t = 0;
-    step(car, 600, null, null, () => {
-      Object.assign(car.controls, { throttle: 0, steer: 0, handbrake: false }, hold(t, car)); t += DT;
-    });
-    return r;
-  };
   const run = (vy, hold, setup) => {
     const car = planeCar(def.id, 25); if (setup) setup(car); car.launch(vy);
     const r = { car, done: [], landed: 0, failed: false, clean: false, tilt: 0, boost: 0, vBefore: 0, vAfter: 0, started: -1, air: 0, h0: car.heading, onLandUpright: false };
@@ -775,6 +766,158 @@ console.log('\n(m) paints, accent override, ghost mesh');
   ok(names.size === n && n === 32, `paint names are unique (${names.size} / ${n})`);
   ok(createCarMesh('ionwisp', null, null, { ghost: true, opacity: 0.2 }).userData.materials.every((m) => m.opacity === 0.2), 'ghost opacity option');
   console.log(`  ${n} paints (${CARS.map((d) => d.paints.map((p) => p.name).join(' / ')).slice(0, 2).join(' | ')} | ...), ghost meshes for all 8 cars`);
+}
+
+// ------------------------------------------------------------------------------ (n) AI: the new behaviours
+console.log('\n(n) AI: ramps (never a shortcut), tricks, drift boosts, hazards, slow surfaces, wantsSpecial');
+{
+  /** a seeded AI drives `seconds` alone; `each(car, ai, i)` after every step; `noDrift` keeps the handbrake off */
+  const drive = (trk, carId, skill, seconds, each = null, noDrift = false) => {
+    const car = new Car(carId), g = trk.startGrid[0];
+    car.placeAt(g.pos, g.heading, trk);
+    const ai = new AIDriver(car, { skill, seed: 3 });
+    const o = { car, ai, laps: 0, hard: 0, boosts: 0, landed: 0, failed: 0, jumps: 0, free: 0, special: 0, badSpecial: 0, drifted: false, surfT: 0, airBrake: 0 };
+    let last = car.trackT;
+    for (let i = 0; i < seconds * 60; i++) {
+      if (noDrift) ai._driftCool = 9;
+      if (trk.setHazardTime) trk.setHazardTime(i * DT);
+      ai.update(DT, trk, [car]); car.update(DT, trk); checkCar(car, 'ai');
+      let d = car.trackT - last; d -= Math.round(d); o.laps += d; last = car.trackT;
+      if (car.wallHit > 6) o.hard++;
+      if (car.driftBoost) o.boosts++;
+      if (car.trickLanded) o.landed += car.trickLanded;
+      if (car.trickFailed) o.failed++;
+      if (car.rampJump > 0) o.jumps++;
+      if (car.freeFlight) o.free++;
+      if (ai._drift >= 0) o.drifted = true;
+      if (car.surface) o.surfT += DT;
+      if (!car.onGround && car.controls.handbrake) o.airBrake++;
+      if (ai.wantsSpecial) {              // the race reads + clears it
+        o.special++; ai.wantsSpecial = false;
+        if (!car.onGround || car.spinTime > 0 || car.speed < car.def.topSpeed * 0.45 || Math.abs(car.controls.steer) > 0.75) o.badSpecial++;
+      }
+      if (each) each(car, ai, i);
+    }
+    return o;
+  };
+
+  // --- shortcut ramps are never taken; the same ramp square to the road is
+  {
+    let lane = 0, pl = 0;
+    drive(createMockTrack({ obstacles: false, halfWidth: 12 }), 'mudmuffin', 0.9, 40, (car) => { if (pl < 0.124 && car.trackT >= 0.124 && car.trackT < 0.2) lane = car.lateral; pl = car.trackT; });
+    lane = Math.round(lane);
+    const out = [];
+    for (const skill of [0.9, 0.6, 0.3]) {
+      const tS = createMockTrack({ obstacles: false, halfWidth: 12, ramps: [{ t: 0.124, lat: lane, type: 'mega', yaw: -1.2, shortcut: true }] });
+      const s = drive(tS, 'mudmuffin', skill, 60);
+      ok(s.jumps === 0 && s.free === 0 && s.hard === 0 && s.laps > 2, `AI ${skill}: a shortcut ramp on its line is driven round (jumps ${s.jumps}, free flight steps ${s.free}, hard wall hits ${s.hard}, laps ${fmt(s.laps, 2)})`);
+      const tN = createMockTrack({ obstacles: false, halfWidth: 12, ramps: [{ t: 0.124, lat: lane, type: 'mega' }] });
+      const n = drive(tN, 'mudmuffin', skill, 60);
+      ok(n.jumps >= 2 && n.failed === 0 && n.hard === 0, `AI ${skill}: the same mega ramp square to the road is jumped (jumps ${n.jumps}, failed tricks ${n.failed})`);
+      ok(skill > 0.4 ? n.landed >= 2 : n.landed === 0 && n.airBrake === 0, `AI ${skill}: tricks on the mega ramp only above skill 0.4 (landed ${n.landed})`);
+      out.push(`skill ${skill}: 0 / ${n.jumps} jumps, ${n.landed} tricks`);
+    }
+    console.log(`  mock shortcut vs square mega ramp at lane ${lane}  ->  ${out.join('  |  ')}`);
+  }
+
+  // --- real tracks: tricks never fail, drifts pay and do not cost time, no hard wall hits, ramps are used
+  {
+    const ids = quick ? [TRACKS[0].id] : TRACKS.map((t) => t.id);
+    let with_ = 0, without = 0, boosts = 0, landed = 0, megaSeen = 0, megaTaken = 0, tableSeen = 0, tableTaken = 0, kickTaken = 0, specials = 0;
+    for (const id of ids) {
+      const trk = buildTrack(id);
+      const vis = trk.ramps.map(() => 0);
+      const seen = (car) => trk.ramps.forEach((r, i) => { const dx = car.pos.x - r.x, dz = car.pos.z - r.z, u = dx * r.fx + dz * r.fz, v = dx * r.lx + dz * r.lz; if (u > 0.2 * r.len && u < 0.8 * r.len && Math.abs(v) < r.hw && car.height < 0.3) vis[i]++; });
+      const a = drive(trk, 'mudmuffin', 0.9, 70, seen), b = drive(trk, 'mudmuffin', 0.9, 70, null, true), c = drive(trk, 'brassknuckle', 0.9, 70, seen);
+      const e = drive(trk, 'mudmuffin', 0.45, 50), z = drive(trk, 'mudmuffin', 0.3, 50);
+      with_ += a.laps; without += b.laps; boosts += a.boosts + c.boosts; landed += a.landed + c.landed; specials += a.special;
+      trk.ramps.forEach((r, i) => {
+        if (r.shortcut === true) { ok(!vis[i], `${id}: the AI stays off shortcut ramp ${i}`); return; }
+        if (r.type === 'mega') { megaSeen++; if (vis[i]) megaTaken++; } else if (r.type === 'table') { tableSeen++; if (vis[i]) tableTaken++; } else if (vis[i]) kickTaken++;
+      });
+      ok(a.failed + c.failed + e.failed + z.failed === 0, `${id}: an AI trick was not finished before landing (${a.failed + c.failed + e.failed + z.failed})`);
+      ok(a.landed >= 1 && c.landed >= 1, `${id}: hard AI lands tricks (${a.landed}, ${c.landed})`);
+      ok(z.landed === 0 && z.airBrake === 0, `${id}: AI below skill 0.4 does no tricks`);
+      ok(a.free + c.free + e.free === 0, `${id}: the AI never leaves the road on a shortcut ramp`);
+      ok(a.hard === 0 && c.hard === 0, `${id}: hard AI hits a wall hard (${a.hard}, ${c.hard} steps)`);
+      ok(!e.drifted && !z.drifted, `${id}: easy AI does not handbrake-drift`);
+      ok(a.badSpecial + c.badSpecial + e.badSpecial === 0, `${id}: wantsSpecial fired in a corner / in the air / in a spin`);
+      console.log(`  ${id.padEnd(8)} hard AI 70 s: ${fmt(a.laps, 3)} laps with drifts (${a.boosts} boosts), ${fmt(b.laps, 3)} without; tricks landed ${a.landed} + ${c.landed}, failed 0; ramps ${trk.ramps.map((r, i) => `${r.type || 'kicker'}:${vis[i] ? 'taken' : 'passed'}`).join(' ')}; wantsSpecial x${a.special}`);
+      trk.dispose();
+    }
+    ok(boosts >= 2 * ids.length, `hard AI earns drift boosts on the real tracks (${boosts})`);
+    ok(with_ >= without * 0.997, `drifting costs the hard AI time: ${fmt(with_, 3)} laps vs ${fmt(without, 3)} without`);
+    ok(specials >= 3 * ids.length, `wantsSpecial fires on the straights (${specials})`);
+    if (!quick) {
+      ok(kickTaken >= 3, `hard AI takes kicker ramps (${kickTaken})`);
+      ok(megaSeen === 0 || megaTaken >= 1, `hard AI takes a mega ramp (${megaTaken} of ${megaSeen})`);
+      ok(tableSeen === 0 || tableTaken >= 1, `hard AI drives over a table (${tableTaken} of ${tableSeen})`);
+    }
+    console.log(`  all tracks: ${fmt(with_, 3)} laps with drifts vs ${fmt(without, 3)} without (${pct(with_ / without - 1)}), ${boosts} drift boosts, ${landed} tricks landed, mega ${megaTaken}/${megaSeen}, tables ${tableTaken}/${tableSeen}`);
+  }
+
+  // --- mock track: drift boosts on the hairpin / S-bends
+  {
+    const trk = createMockTrack({ obstacles: false });
+    const a = drive(trk, 'mudmuffin', 0.9, 70), b = drive(trk, 'mudmuffin', 0.9, 70, null, true), m = drive(trk, 'mudmuffin', 0.68, 70), e = drive(trk, 'mudmuffin', 0.45, 70);
+    ok(a.boosts >= 6 && a.hard === 0 && a.laps > b.laps, `mock: hard AI drifts for boosts and gains (${a.boosts} boosts, ${fmt(a.laps, 3)} vs ${fmt(b.laps, 3)} laps, hard wall hits ${a.hard})`);
+    ok(m.boosts >= 2 && m.hard === 0 && !e.drifted && b.boosts === 0, `mock: medium AI drifts some corners (${m.boosts}), easy AI none`);
+    console.log(`  mock: hard ${a.boosts} drift boosts, ${fmt(a.laps, 3)} laps in 70 s (${fmt(b.laps, 3)} without drifting); medium ${m.boosts} boosts; easy 0`);
+  }
+
+  // --- hazards: a parked one on the AI's own line, and one crossing the road back and forth
+  {
+    const base = createMockTrack({ obstacles: false });
+    let px = 0, pz = 0, pl = 0;
+    drive(base, 'mudmuffin', 0.9, 40, (car) => { if (pl < 0.04 && car.trackT >= 0.04 && car.trackT < 0.1) { px = car.pos.x; pz = car.pos.z; } pl = car.trackT; });
+    const out = [];
+    for (const skill of [0.9, 0.6, 0.3]) {
+      const run = (active) => {
+        const hz = [{ x: px, z: pz, radius: 1.5, vx: 0, vz: 0, active }];
+        let c = 1e9;
+        const r = drive(createMockTrack({ obstacles: false, hazards: hz }), 'mudmuffin', skill, 45, (car) => { c = Math.min(c, Math.hypot(car.pos.x - hz[0].x, car.pos.z - hz[0].z) - 1.5 - car.radius); });
+        return { c, r };
+      };
+      const on = run(true), off = run(false);
+      ok(on.c > 0.2 && on.r.hard === 0 && on.r.laps > off.r.laps * 0.97, `AI ${skill}: a parked hazard on its line is driven round (clearance ${fmt(on.c, 2)}, laps ${fmt(on.r.laps, 2)} vs ${fmt(off.r.laps, 2)})`);
+      ok(off.c < -1, `AI ${skill}: an inactive hazard is ignored (clearance ${fmt(off.c, 2)})`);
+      const s0 = base.sample(0.7), hz = [{ x: s0.pos.x, z: s0.pos.z, radius: 1.5, vx: 0, vz: 0, active: true }];
+      let c = 1e9, t = 0;
+      const mv = drive(createMockTrack({ obstacles: false, hazards: hz }), 'mudmuffin', skill, 90, (car) => {
+        t += DT;
+        const l = 4.5 * Math.sin(0.6 * t), dl = 4.5 * 0.6 * Math.cos(0.6 * t);
+        hz[0].x = s0.pos.x + s0.right.x * l; hz[0].z = s0.pos.z + s0.right.z * l; hz[0].vx = s0.right.x * dl; hz[0].vz = s0.right.z * dl;
+        c = Math.min(c, Math.hypot(car.pos.x - hz[0].x, car.pos.z - hz[0].z) - 1.5 - car.radius);
+      });
+      ok(c > 0 && mv.hard === 0 && mv.laps > 3, `AI ${skill}: a hazard crossing the road is not hit (clearance ${fmt(c, 2)}, laps ${fmt(mv.laps, 2)})`);
+      out.push(`skill ${skill}: parked ${fmt(on.c, 2)} (inactive ${fmt(off.c, 2)}), crossing ${fmt(c, 2)}`);
+    }
+    console.log(`  hazard clearance  ->  ${out.join('  |  ')}`);
+  }
+
+  // --- slow surfaces: the clean side when the detour is small, straight through when there is none; ice
+  {
+    let lane = 0, pl = 0;
+    drive(createMockTrack({ obstacles: false }), 'mudmuffin', 0.9, 40, (car) => { if (pl < 0.68 && car.trackT >= 0.68 && car.trackT < 0.75) lane = car.lateral; pl = car.trackT; });
+    const sand = (lat0, lat1) => ({ t0: 0.66, t1: 0.7, lat0, lat1, kind: 'sand', grip: 0.8, drag: 0.3, bump: 0.4 });
+    const out = [];
+    for (const skill of [0.9, 0.6, 0.3]) {
+      const half = drive(createMockTrack({ obstacles: false, surfaces: [lane > 0 ? sand(lane - 3, 7) : sand(-7, lane + 3)] }), 'mudmuffin', skill, 60);
+      const other = drive(createMockTrack({ obstacles: false, surfaces: [lane > 0 ? sand(-7, lane - 3) : sand(lane + 3, 7)] }), 'mudmuffin', skill, 60);
+      const full = drive(createMockTrack({ obstacles: false, surfaces: [sand(-7, 7)] }), 'mudmuffin', skill, 60);
+      ok(half.surfT < 0.05 && half.hard === 0, `AI ${skill}: sand over its usual lane is avoided (${fmt(half.surfT, 2)} s on it)`);
+      ok(other.surfT < 0.05, `AI ${skill}: sand beside its lane is left alone (${fmt(other.surfT, 2)} s on it)`);
+      ok(full.surfT > 1 && full.laps > 2 && full.hard === 0, `AI ${skill}: sand across the whole road is driven through (${fmt(full.surfT, 2)} s, laps ${fmt(full.laps, 2)})`);
+      out.push(`skill ${skill}: ${fmt(half.surfT, 2)} / ${fmt(full.surfT, 2)} s`);
+    }
+    const ice = [];
+    for (const [cid, skill] of [['mudmuffin', 0.9], ['needlenine', 0.9], ['pipsqueak', 0.6]]) {
+      const r = drive(createMockTrack({ obstacles: false, surfaces: [{ t0: 0.17, t1: 0.24, lat0: -7, lat1: 7, kind: 'ice', grip: 0.38, drag: 0, bump: 0 }] }), cid, skill, 60);
+      ok(r.hard === 0 && r.laps > 2, `${cid} AI ${skill}: an iced hairpin is taken without hitting the wall hard (${r.hard} steps, laps ${fmt(r.laps, 2)})`);
+      ice.push(`${cid} ${fmt(r.laps, 2)} laps`);
+    }
+    console.log(`  sand on the usual lane (${fmt(lane, 1)}): time on it, half / full road  ->  ${out.join('  |  ')};  iced hairpin: ${ice.join(', ')}, no wall`);
+  }
 }
 
 function freeCarAt(def) { const c = new Car(def.id); c.placeAt(new THREE.Vector3(0, 0, 0), 0, null); return c; }

@@ -4,10 +4,22 @@
 const KEY = 'toyzrace.progress';
 const RECORDS_KEY = 'toyzrace.records';
 
-// Gold lap targets in seconds, measured with the hardest AI on each track (see tools in docs/CONTRACT-FEEL.md).
-// Silver and bronze are 8 % and 18 % slower. Tracks without an entry derive one from their length.
-export const LAP_GOLD = {};
-export const STUNT_TARGETS = { gold: 9000, silver: 5500, bronze: 2500 };
+// Gold lap targets in seconds: the solo lap of the hard AI (skill 0.88) in the two Amateur-class cars with the
+// highest top speed (Mud Muffin, Brass Knuckle), averaged and rounded. Rookie cars need a great lap for gold, Pro cars
+// get it more easily. Silver and bronze are 8 % and 18 % slower. A track without an entry falls back to 30 s.
+export const LAP_GOLD = { garden: 18.5, kitchen: 19.6, snow: 20.2, toyshop: 25.2, bedroom: 18.3, beach: 22.3 };
+// Stunt Park targets per track (120 s session). Measured: the race autopilot in Mud Muffin scores about
+// garden 7.5k, kitchen 27k, snow 9.7k, toyshop 28k, bedroom 12.6k, beach 6.8k. Gold asks for about 1.5x that.
+export const STUNT_TARGETS = {
+  garden: { gold: 11000, silver: 7000, bronze: 3500 },
+  kitchen: { gold: 40000, silver: 25000, bronze: 12000 },
+  snow: { gold: 14000, silver: 9000, bronze: 4500 },
+  toyshop: { gold: 42000, silver: 26000, bronze: 13000 },
+  bedroom: { gold: 19000, silver: 12000, bronze: 6000 },
+  beach: { gold: 10000, silver: 6500, bronze: 3200 },
+};
+const STUNT_DEFAULT = { gold: 12000, silver: 7500, bronze: 3500 };
+const stuntTargetsFor = (id) => STUNT_TARGETS[id] || STUNT_DEFAULT;
 
 // how each car is earned; the first three are open from the start
 export const UNLOCKS = {
@@ -18,7 +30,7 @@ export const UNLOCKS = {
   gruffstomper: { hint: 'Finish on the podium 3 times', test: (s) => s.podiums >= 3 },
   brassknuckle: { hint: 'Win a race', test: (s) => s.wins >= 1 },
   needlenine: { hint: 'Earn a gold lap medal on any track', test: (s) => s.golds >= 1 },
-  ionwisp: { hint: 'Win a Championship or score 9,000 in Stunt Park', test: (s) => s.champWins >= 1 || s.stuntTop >= 9000 },
+  ionwisp: { hint: 'Win a Championship or a Stunt Park gold medal', test: (s) => s.champWins >= 1 || s.stuntGolds >= 1 },
 };
 
 // paint jobs by index in CARS[i].paints (0 = stock, always open)
@@ -66,9 +78,14 @@ export function createProgress({ cars, tracks }) {
     return null;
   }
   const countGolds = () => { let g = 0; for (const t of tracks) if (medalFor(s.laps[t.id], targets(t.id)) === 'gold') g++; return g; };
-  const stuntMedalFor = (p) => (p >= STUNT_TARGETS.gold ? 'gold' : p >= STUNT_TARGETS.silver ? 'silver' : p >= STUNT_TARGETS.bronze ? 'bronze' : null);
+  const stuntMedalFor = (p, id) => {
+    const tg = stuntTargetsFor(id);
+    return p >= tg.gold ? 'gold' : p >= tg.silver ? 'silver' : p >= tg.bronze ? 'bronze' : null;
+  };
+  const countStuntGolds = () => tracks.filter((t) => stuntMedalFor(s.stunt[t.id] || 0, t.id) === 'gold').length;
   const RANK = { gold: 3, silver: 2, bronze: 1 };
   s.golds = countGolds();
+  s.stuntGolds = countStuntGolds();
 
   const carUnlockedRaw = (id) => { const u = UNLOCKS[id]; return !u || u.test(s); };
   const paintsRaw = (carId) => {
@@ -110,8 +127,8 @@ export function createProgress({ cars, tracks }) {
     medal(trackId) { return medalFor(s.laps[trackId], targets(trackId)); },
     bestLap(trackId) { return s.laps[trackId] || null; },
     targets,
-    stuntMedal(trackId) { return stuntMedalFor(s.stunt[trackId] || 0); },
-    stuntTargets() { return { ...STUNT_TARGETS }; },
+    stuntMedal(trackId) { return stuntMedalFor(s.stunt[trackId] || 0, trackId); },
+    stuntTargets(trackId) { return { ...stuntTargetsFor(trackId) }; },
     stuntBest(trackId) { return s.stunt[trackId] || null; },
     summary() {
       let medals = 0, golds = 0;
@@ -133,10 +150,11 @@ export function createProgress({ cars, tracks }) {
       s.races++;
       if (r.mode === 'stunt') {
         const prev = s.stunt[r.trackId] || 0;
-        const prevMedal = stuntMedalFor(prev);
+        const prevMedal = stuntMedalFor(prev, r.trackId);
         if (r.score > prev) s.stunt[r.trackId] = Math.round(r.score);
         s.stuntTop = Math.max(s.stuntTop || 0, Math.round(r.score || 0));
-        medal = stuntMedalFor(r.score || 0);
+        medal = stuntMedalFor(r.score || 0, r.trackId);
+        s.stuntGolds = countStuntGolds();
         if (medal && (!prevMedal || RANK[medal] > RANK[prevMedal])) rewards.push({ kind: 'medal', title: `${medal[0].toUpperCase()}${medal.slice(1)} medal`, text: 'Stunt Park' });
       } else {
         if (r.finished) {

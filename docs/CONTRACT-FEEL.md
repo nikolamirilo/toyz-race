@@ -365,3 +365,17 @@ Fixed-rate sub-stepping, adaptive resolution, prewarm (`gfx`), camera v2, skid m
 hit-stop / slow motion, ghosts (record / replay in time trial), `progress` (medals, unlocks, paints; own localStorage
 key), haptics / gamepad rumble, `controls.special` (keys `E` / `F` / `Enter`, gamepad Y / LB, `ui.touch.special`),
 and wiring every event above to HUD, audio, camera and haptics.
+
+## 7. As built (status after integration)
+
+All ten upgrades are in. Where the result differs from the text above:
+- **Frame pacing:** no fixed 120 Hz step with interpolation. Car physics are step-size independent instead (exponential
+  smoothing calibrated to 60 Hz, exact flight parabolas); `main.js` still simulates exactly to "now" with sub-steps of at
+  most 1/60 s. Measured spread of AI lap times over 60/90/120/144/240 Hz: 0.07-0.28 %; ramp jumps 0.1-0.34 %.
+- **Shortcuts (2.5):** none placed. No track has an honest corridor (parallel legs >= 50 u apart, infield ~100 u wide),
+  and "boosted lands, un-boosted falls short" cannot hold for every car class with one landing window. The builder,
+  car (`freeFlight`) and race (rescue / progress jump) support stays and is tested on mocks.
+- **Ramps:** one `mega` (toyshop); the other five tracks get a `table` (no straight long enough for a boosted mega flight).
+- **Medals:** gold lap = hard-AI solo lap of the Amateur cars (`src/core/progress.js` `LAP_GOLD`); Stunt Park targets are
+  per track (autopilot scores differ 4x between tracks).
+- **Multiplayer:** original feature set as specified (9 items, level 1, no meter, no hazards, mode `race`).

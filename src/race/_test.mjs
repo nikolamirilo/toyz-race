@@ -577,7 +577,9 @@ section('tow / storm / pogo with ' + label);
   let over = 0, spun = false, minScale = 1;
   step(138, null, (i) => {
     for (const st of victims) {
-      if (i > 36 && hsp(st.car) > topOf(st.car) * Z.slow + 0.8) over = Math.max(over, hsp(st.car) / topOf(st.car));
+      // a ram from another car may shove a slowed car past the cap for a moment: skip 6 steps after a car-car impact
+      if (st.car.carHit > 0) st._shoved = 6; else if (st._shoved > 0) st._shoved--;
+      if (i > 36 && !(st._shoved > 0) && hsp(st.car) > topOf(st.car) * Z.slow + 0.8) over = Math.max(over, hsp(st.car) / topOf(st.car));
       spun = spun || st.car.spinTime > 0;
       minScale = Math.min(minScale, st.car.mesh.scale.x);
     }

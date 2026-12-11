@@ -29,7 +29,7 @@ export function createSpeedLines(scene, camera) {
   const rnd = () => Math.random();
   function respawn(s, far) {
     s.a = rnd() * Math.PI * 2;
-    s.r = 2.2 + rnd() * 3.2;
+    s.r = 3.0 + rnd() * 3.5;
     s.z = far ? -(18 + rnd() * 26) : -(6 + rnd() * 38);
     s.len = 2.5 + rnd() * 4;
     s.b = 0.5 + rnd() * 0.5;
@@ -59,7 +59,7 @@ export function createSpeedLines(scene, camera) {
         pos[o + 3] = x; pos[o + 4] = y; pos[o + 5] = s.z - s.len * (0.6 + amount);
         // fade in from the distance, strongest near the camera
         const near = Math.min(1, Math.max(0, (s.z + 40) / 30));
-        const c = amount * s.b * near * 0.55;
+        const c = amount * s.b * near * 0.35;
         col[o] = col[o + 1] = col[o + 2] = c;
         col[o + 3] = col[o + 4] = col[o + 5] = 0;
       }

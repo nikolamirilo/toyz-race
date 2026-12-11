@@ -26,7 +26,6 @@ const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 const MAX_STEP = 1 / 60;
 const DRIFT_TIERS = carsModule.DRIFT_TIERS || [0.6, 1.3, 2.2];
 const TIER_COLORS = [TRAIL_COLORS.boost, TRAIL_COLORS.tier1, TRAIL_COLORS.tier2, TRAIL_COLORS.tier3];
-const BOOST_NAMES = ['', 'MINI BOOST', 'SUPER BOOST', 'ULTRA BOOST'];
 // every car shows its signature power on the select screen
 for (const c of CARS) c.power = powerFor(c.id);
 
@@ -433,7 +432,6 @@ function wireFeel(race, me) {
     car._trailColor = tierColor(tier);
     if (!me(car)) { const v = near(car); if (v > 0.1) play('drift-boost', { volume: v * 0.6 }); return; }
     play('drift-boost', { tier });
-    popup(BOOST_NAMES[tier] || 'BOOST', { kind: 'boost' });
     gameCam.punch(0.35 + 0.2 * tier);
     haptics.pulse(0.3 + 0.15 * tier, 70);
   });
@@ -442,15 +440,15 @@ function wireFeel(race, me) {
     if (phase === 'sling') {
       car._trailColor = TRAIL_COLORS.tier1;
       play('sling');
-      popup('SLINGSHOT!', { kind: 'boost' });
       gameCam.punch(0.6);
       haptics.pulse(0.45, 80);
     } else play('draft');
   });
   race.on('startBoost', (car, level) => {
     if (!me(car)) return;
-    if (level >= 2) { popup('PERFECT START!', { kind: 'boost' }); play('start-boost'); gameCam.punch(1); haptics.pulse(0.7, 120); }
-    else if (level === 1) { popup('GOOD START', { kind: 'boost' }); play('start-boost', { volume: 0.7 }); gameCam.punch(0.5); haptics.pulse(0.4, 80); }
+    // ROCKET START / GOOD START toasts come from the stunt scorer
+    if (level >= 2) { play('start-boost', { tier: 2 }); gameCam.punch(1); haptics.pulse(0.7, 120); }
+    else if (level === 1) { play('start-boost', { tier: 1 }); gameCam.punch(0.5); haptics.pulse(0.4, 80); }
     else { popup('BURNOUT!', { kind: 'warn' }); play('burnout'); haptics.pulse(0.5, 300); }
   });
   race.on('stunt', (car, a) => {
@@ -498,7 +496,6 @@ function wireFeel(race, me) {
   race.on('shortcut', (car) => {
     if (!me(car)) return;
     play('whoosh');
-    popup('SHORTCUT!', { kind: 'bonus' });
     haptics.pulse(0.5, 90);
   });
   race.on('elimWarn', (secondsLeft) => { play('elim-tick', { volume: secondsLeft <= 1 ? 1 : 0.7 }); });

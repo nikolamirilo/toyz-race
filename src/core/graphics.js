@@ -21,7 +21,7 @@ const GradeShader = {
       float d = length(dir);
       if (speed > 0.004) {
         // streak the edges of the picture toward the centre: the middle (the car) stays sharp
-        vec2 k = dir * (speed * 0.05 * smoothstep(0.16, 0.72, d));
+        vec2 k = dir * (speed * 0.035 * smoothstep(0.3, 0.75, d));
         vec3 acc = c.rgb;
         acc += texture2D(tDiffuse, vUv - k).rgb;
         acc += texture2D(tDiffuse, vUv - k * 2.0).rgb;
