@@ -47,8 +47,27 @@ export const toyshop = {
   hazardsAt: [
     { kind: 'robot', name: 'Wind-up robot', mode: 'bump', path: 'cross', t: 0.86, radius: 1.4, speed: 8.2, wait: 4, bob: 0.22, bobRate: 7, glow: 0xff3fd0, stripe: '#ff3fd0', draw: drawRobot },
   ],
-  // alternate route: the long way round the stockroom corner on the play-mat, with conveyor boosts, past the jog and the wet floor
+  // alternate routes (three forks a lap):
   branches: [
+    // round the back of the shelves and down the shop window: it skips the whole hairpin S, so it is a big
+    // short cut, but it is a polished tile floor with bouncy balls rolling about on it
+    {
+      name: 'Shop Window', from: 0.095, to: 0.465, lead: 12, leadOut: 14, leadRadius: 12, halfWidth: 7,
+      waypoints: [[104, -91, { r: 12 }], [134, -88, { r: 14 }], [134, 22, { r: 14 }]],
+      road: { style: 'tiles', fallback: 0xe9e4dc, roughness: 0.3 },
+      surfacesAt: [{ u0: 0.42, u1: 0.6, lat0: 0, kind: 'spill', name: 'Floor polish', tint: 0xcfe8ff }],
+      obstaclesAt: [{ u: 0.36, lat: -2.5, r: 0.9, kind: 'ball' }, { u: 0.66, lat: 2.5, r: 0.9, kind: 'ball' }],
+      pickupAt: [0.25],
+    },
+    // a play-mat lane round the south side of the mega ramp, for anyone who would rather not fly: longer, but
+    // with two boost pads and the only item row on that stretch
+    {
+      name: 'Bargain Bin', from: 0.505, to: 0.61, waypoints: [[55, 93, { r: 14 }], [25, 93, { r: 14 }]], lead: 14, leadOut: 14, leadRadius: 12, halfWidth: 6.5,
+      road: { style: 'mat', fallback: 0x3a3e4b, roughness: 0.95 },
+      boostAt: [{ u: 0.25, lat: 0 }, { u: 0.7, lat: 0 }],
+      pickupAt: [0.48],
+    },
+    // the long way round the stockroom corner on the play-mat, with conveyor boosts, past the jog and the wet floor
     {
       name: 'Stockroom Run', from: 0.65, to: 0.835, waypoints: [[-106, 72]], lead: 18,
       road: { style: 'felt', fallback: 0x2f7a4a, roughness: 0.95 },

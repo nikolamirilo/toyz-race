@@ -21,7 +21,7 @@ export const beach = {
     [-110, -60, 0], [40, -60, 0], [70, -30, 1], [110, -30, 2.5], [125, 30, 6], [60, 60, 4],
     [30, 20, 1.5], [-20, 20, 4.5], [-40, 70, 1.5], [-110, 70, 3], [-130, 0, 0.5],
   ],
-  humps: [{ at: 0.27, h: 1.8, len: 24 }, { at: 0.67, h: 2.2, len: 26 }, { at: 0.865, h: 1.6, len: 22 }],
+  humps: [{ at: 0.27, h: 1.8, len: 24 }, { at: 0.67, h: 2.2, len: 26 }, { at: 0.85, h: 1.6, len: 22 }],
   road: { style: 'planks', fallback: 0xb98a55, roughness: 0.82 },
   kerb: [0x2a8fbd, 0xfbf6ea],
   wall: { height: 1.3, block: 2.6, crenellate: true, palette: [0xe8c98a, 0xdcb877, 0xf0d59c], top: [0xf6e2b0, 0xecd29a, 0xfbeac0], skirt: DAMP },
@@ -49,8 +49,18 @@ export const beach = {
   hazardsAt: [
     { kind: 'crab', name: 'Snappy crab', mode: 'spin', path: 'cross', t: 0.52, radius: 1.5, speed: 7.5, wait: 4.5, face: Math.PI / 2, bob: 0.16, bobRate: 12, glow: 0xff7a4a, draw: drawCrab },
   ],
-  // alternate route: straight across the sandbar - much shorter, but the sand drags and the tide pool is slippery
+  // alternate routes (three forks a lap):
   branches: [
+    // straight on along the promenade instead of down the dunes: the long way round the north-east, but paved,
+    // flat and fast
+    {
+      name: 'Promenade', from: 0.1, to: 0.355, lead: 12, leadOut: 14, leadRadius: 14, halfWidth: 6.5,
+      waypoints: [[138, -60, { r: 20 }], [146, 32, { r: 20 }]],
+      road: { style: 'paving', fallback: 0x8d8983, roughness: 0.85 },
+      boostAt: [{ u: 0.45, lat: 0 }],
+      pickupAt: [0.3],
+    },
+    // straight across the sandbar - much shorter, but the sand drags and the tide pool is slippery
     {
       name: 'Sandbar', from: 0.4, to: 0.645, lead: 14,
       road: { style: 'sand', fallback: 0xe3c98f, roughness: 1 },
@@ -59,6 +69,15 @@ export const beach = {
         { u0: 0.58, u1: 0.74, lat0: -0.5, kind: 'spill', name: 'Rock pool', tint: 0x8fd6e0 },
       ],
       pickupAt: [0.5],
+    },
+    // a shingle path round the outside of the west kink, over two pebble banks you can jump, with a boost pad
+    // after them (and no table-top to line up for first)
+    {
+      name: 'Shingle Hop', from: 0.775, to: 0.905, lead: 12, leadOut: 12, leadRadius: 16, halfWidth: 6.5,
+      waypoints: [[-156, -4, { r: 28 }], [-140, -42, { r: 26 }]],
+      road: { style: 'gravel', fallback: 0xcbbfa6, roughness: 0.95 },
+      humps: [{ at: 0.3, h: 1.4, len: 12 }, { at: 0.5, h: 1.4, len: 12 }],
+      boostAt: [{ u: 0.66, lat: 0 }],
     },
   ],
   features: ['Table ramp', 'Snappy crab', 'Soft sand'],

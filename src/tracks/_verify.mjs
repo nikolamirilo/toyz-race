@@ -1,4 +1,4 @@
-// node src/tracks/_verify.mjs — structural checks for every track (no browser needed).
+// node src/tracks/_verify.mjs [trackId...] — structural checks for every track (no browser needed).
 import * as THREE from 'three';
 import { TRACKS, buildTrack, SURFACES } from './index.js';
 import { FLIGHT, rampFlight, branchT } from './builder.js';
@@ -17,7 +17,9 @@ const ok = (c, id, msg) => { if (!c) fail(id, msg); };
 const wrapT = (d) => { d = Math.abs(d) % 1; return Math.min(d, 1 - d); };
 
 ok(TRACKS.length === 6, 'index', 'TRACKS must have 6 entries');
+const only = process.argv.slice(2);           // (optional: track ids to check, all of them by default)
 for (const meta of TRACKS) {
+  if (only.length && !only.includes(meta.id)) continue;
   for (const k of ['id', 'name', 'description', 'difficulty', 'defaultLaps', 'lengthLabel', 'features']) ok(meta[k] !== undefined, meta.id, 'meta.' + k);
   ok(Array.isArray(meta.features) && meta.features.length >= 2 && meta.features.length <= 4 && meta.features.every((f) => typeof f === 'string' && f.length < 22), meta.id, 'meta.features');
   const t0 = performance.now();
@@ -286,7 +288,7 @@ for (const meta of TRACKS) {
     for (const g of tr.startGrid) ok(g.pos.distanceTo(s) > 8, id, 'pickup on grid');
   }
   ok(tr.pickupSpots.filter((s) => !s.air).length >= 12, id, 'ground pickups');
-  ok(tr.boostPads.length >= 2 && tr.boostPads.length <= 8, id, 'boost pad count');
+  ok(tr.boostPads.length >= 2 && tr.boostPads.length <= 14, id, 'boost pad count');
   for (const b of tr.boostPads) {
     const p = tr.project(b);
     ok(Math.abs(p.lateral) + b.radius < p.halfWidth, id, 'boost pad off road');

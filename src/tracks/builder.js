@@ -272,7 +272,7 @@ function buildBranchLine(def, main, b, index) {
   const edgeTot = (def.edge?.kerb ?? 0.9) + (def.edge?.wall ?? 0.6);
   const projY = new Float64Array(N), projLat = new Float64Array(N), projT = new Float64Array(N);
   const pr = {};
-  let hint = t0 * main.N, iA = -1, iB = -1;
+  let hint = t0 * main.N, iA = -1, iB = -1, iS = -1, iJ = -1;
   for (let i = 0; i < N; i++) {
     nearestOnLine(main, px[i], pz[i], hint, MAIN_WIN(main), (main.maxHW * 2 + 15) ** 2, true, pr);
     hint = pr.idx;
@@ -281,19 +281,30 @@ function buildBranchLine(def, main, b, index) {
     if (pt < t0 - 0.5) pt += 1; else if (pt > t0 + 0.5) pt -= 1;
     projT[i] = pt;
     if (Math.abs(pr.lateral) > pr.hw + hwB + 2 * edgeTot) { if (iA < 0) iA = i; iB = i; }
+    if (Math.abs(pr.lateral) > pr.hw + hwB) { if (iS < 0) iS = i; iJ = i; }     // the two road surfaces apart
   }
   if (iA < 0 || iB - iA < 10) throw new Error(`${tag}: never gets clear of the main road`);
   const sA = iA * seg, sB = iB * seg, blend = Math.min(18, (sB - sA) / 3);
   const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  // (the main road's height under a branch is a little stepped where the branch runs off-centre round a bend -
+  // points on the outside project onto the same main sample - so the branch follows a lightly smoothed copy:
+  // no little hops; exact at its two ends, where it starts and finishes on the main road's centre line)
+  const RY = Math.max(1, Math.round(3 / seg)), projYs = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    let sum = 0, wsum = 0;
+    for (let j = Math.max(0, i - RY), e = Math.min(N - 1, i + RY); j <= e; j++) { const w = RY + 1 - Math.abs(j - i); sum += projY[j] * w; wsum += w; }
+    projYs[i] = sum / wsum;
+  }
   for (let i = 0; i < N; i++) {
     const s = i * seg;
     const k = smooth((s - sA) / blend) * smooth((sB - s) / blend);
+    const base = projY[i] + (projYs[i] - projY[i]) * smooth((Math.min(i, N - 1 - i) - RY) / RY);
     let own = projY[iA] + ((projY[iB] - projY[iA]) * Math.min(1, Math.max(0, (s - sA) / (sB - sA))));
     for (const h of b.humps || []) {
       const d = Math.abs(s - h.at * L), half = h.len / 2;
       if (d < half) own += h.h * 0.5 * (1 + Math.cos((Math.PI * d) / half));
     }
-    py[i] = Math.max(ROAD_BASE_Y, projY[i] * (1 - k) + own * k);
+    py[i] = Math.max(ROAD_BASE_Y, base * (1 - k) + own * k);
   }
   // ---- racing parameter along it: the main road's own t while the branch runs on top of it (so progress does
   // not skip where a car changes road), stretched evenly over the part that leaves it ----
@@ -316,6 +327,7 @@ function buildBranchLine(def, main, b, index) {
   const line = {
     N, L, seg, px, py, pz, hw, tb, maxHW: hwB, closed: false, index, t0, t1, name: b.name || `Branch ${index + 1}`, def: b,
     sA, sB, side: Math.sign(projLat[iA]) || 1, sideOut: Math.sign(projLat[iB]) || 1, span: (t1 - t0) * main.L,
+    tSplit: tb[iS], tJoin: tb[iJ],
   };
   frameOpenLine(line);
   return line;
@@ -1684,6 +1696,7 @@ function buildHazards(ctx) {
 // ---------------------------------------------------------------------------------------------
 // Junctions: a striped bollard on the nose where two barriers meet, and a sign over every fork.
 // ---------------------------------------------------------------------------------------------
+const _jv = new THREE.Vector3();
 function buildJunctions(ctx) {
   const { def, edge, batch } = ctx;
   const S = def.forkSign || {};
@@ -1708,7 +1721,13 @@ function buildJunctions(ctx) {
       if (end === 1 || B.def.sign === false) continue;
       // sign over the fork, facing the cars that come up to it
       const h = Math.atan2(B.tx[iN], B.tz[iN]);
-      const bw = 8.4, bh = 2.4, by = y + 5.4;
+      // (high enough over whichever road is higher under it: the main road can climb away from the branch)
+      let yTop = y;
+      for (const e of [-4.4, 0, 4.4]) {
+        const q = ctx.project(_jv.set(x + Math.cos(h) * e, 0, z - Math.sin(h) * e));
+        if (q && Number.isFinite(q.y)) yTop = Math.max(yTop, q.y);
+      }
+      const bw = 8.4, bh = 2.4, by = yTop + 5.4;
       const tex = ctx.tex(1024, 292, TX.drawForkSign(B.name, B.side, S.bg ?? '#1c2140', S.fg ?? '#ffffff', S.accent ?? '#ffd21f'), { clamp: true });
       const m = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), new THREE.MeshBasicMaterial({ map: tex, color: tex ? 0xffffff : 0x1c2140 }));
       const fx = Math.sin(h), fz = Math.cos(h);
@@ -1819,6 +1838,7 @@ export function createTrack(def) {
     branches: ctx.branches.map((B) => ({
       index: B.index, name: B.name, t0: B.t0, t1: B.t1, length: B.L, span: B.span, halfWidth: B.maxHW,
       side: B.side, sideOut: B.sideOut, kind: B.def.kind || 'alt',
+      tSplit: B.tSplit, tJoin: B.tJoin, // (racing t where the two road surfaces part / meet again)
     })),
     update(dt, time) {
       for (const f of ctx.anims) f(dt, time);
