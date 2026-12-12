@@ -62,6 +62,7 @@ car.glideTime = 0;   // s; while > 0 and airborne: gravity x 0.22, sink rate cap
 car.massMul = 1;     // multiplies def.mass in resolveCarCollisions
 car.sizeMul = 1;     // car.radius = def.radius * sizeMul (the VISUAL scale belongs to the race)
 car.gripMul = 1;     // multiplies lateral grip and turn rate bonus (power-ups)
+car.perf = 1;        // multiplies top speed and acceleration (opponents on Extra hard / Extreme)
 car.noCollide = false; // true: skipped by resolveCarCollisions, track obstacles and hazards still apply
 ```
 `car.controls` keeps its shape `{ throttle, steer, handbrake }`.
@@ -114,7 +115,8 @@ The slide itself must stay controllable for the whole 2.2 s on a wide corner (tu
   `driftBoost` flag). Hard AI must stay competitive with a player who uses drift boosts.
 - Avoids `track.hazards` (`[{ x, z, radius, vx, vz, active }]`, moving) when one is close ahead, prefers lanes without
   slow surfaces (`track.surfaces`, section 2) when it costs little.
-- `ai.wantsSpecial` (bool, like `wantsToFire`): a good moment for the signature power (straight road, racing).
+- `ai.wantsSpecial` (bool, like `wantsToFire`): a good moment for the signature power (straight road, racing, not
+  boosting, not steering hard).
 
 ### 1.7 Paints, ghost mesh, exports (upgrade 10)
 - `CARS[i].paints = [{ id, name, color, accent }, ...]` — 4 per car, original names, index 0 = the stock look

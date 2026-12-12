@@ -252,7 +252,7 @@ for (const meta of TRACKS) {
   const globalUs = ((performance.now() - pr1) / 20000) * 1000;
 
   // --- start grid
-  ok(tr.startGrid.length === 8, id, 'startGrid length');
+  ok(tr.startGrid.length === 12, id, 'startGrid length');
   const h0 = Math.atan2(S[0].tangent.x, S[0].tangent.z);
   tr.startGrid.forEach((g, i) => {
     const p = tr.project(g.pos);

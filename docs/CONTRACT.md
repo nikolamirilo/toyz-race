@@ -22,7 +22,7 @@ from any existing commercial game.
 - Do NOT start a dev server (port 5173 is reserved). Verify your code with `node` scripts where possible
   (three.js math/geometry works in node; guard any `document`/canvas use so modules can be imported in node,
   e.g. `typeof document !== 'undefined'`), and with `npx vite build` only if you stub nothing outside your dir.
-- Performance target: 60 fps on a MacBook with 8 cars. Merge/instance static geometry where sensible,
+- Performance target: 60 fps on a MacBook with 8 cars (races allow up to 12). Merge/instance static geometry where sensible,
   keep draw calls of a track under ~300, shadows from ONE directional light at most (2048 map).
 
 ## src/tracks/  (owner: tracks agent)
@@ -50,7 +50,8 @@ Track object:
                        //    (rx, rz = that road's right vector there). y = road surface height there. hintT (optional) =
                        //    previous t for a fast local search; without hintT do a global search. Must be fast (called
                        //    ~10x per frame) and allocation-free-ish.
-  startGrid,        // 8 x { pos: Vector3, heading: number } — 2-wide staggered grid BEHIND the line (t slightly < 1), slot 0 = pole
+  startGrid,        // 12 x { pos: Vector3, heading: number } — 3-wide staggered grid (left, right, centre; each slot 1.4
+                    // behind the last, all within 20 units) BEHIND the line (t slightly < 1), slot 0 = pole
   pickupSpots,      // Vector3[] (12–24) — rows of 2–3 across the road at several places, y = road surface
   obstacles,        // [{ x, z, radius }] static circular colliders standing ON the drivable area (few; keep it fair)
   boostPads,        // [{ x, z, radius, heading, t, branch }] (2–14) glowing arrows on the road, incl. the speed strip in front of each ramp
@@ -150,10 +151,11 @@ over crests, self-righting. A car that ends up facing backwards must be able to 
 AIDriver:
 
 ```js
-const ai = new AIDriver(car, { skill /* 0..1 */ });
+const ai = new AIDriver(car, { skill /* 0..1 */, ease /* 0.08 */, push /* 0.06 */ });
 ai.update(dt, track, allCars);  // writes car.controls. Follows the centerline with a look-ahead, picks a lane offset,
                                  // avoids obstacles and other cars, brakes for corners, recovers when stuck (reverse),
-                                 // rubber-bands mildly toward the player.
+                                 // rubber-bands mildly toward the player: eases off up to `ease` when ahead, pushes up
+                                 // to `push` when behind (fractions of its pace).
 ai.wantsToFire;                  // bool: set true when it would be a good moment to use a held item (race reads + clears it)
 ```
 
@@ -173,7 +175,10 @@ export class Race;
 ```
 
 ```js
-const race = new Race({ scene, track, playerCarId, playerName, laps, opponents /* 0..7 */, difficulty /* 0 easy,1 normal,2 hard */, mode /* 'race' | 'timetrial' */ });
+const race = new Race({ scene, track, playerCarId, playerName, laps /* 1..30 in the menus, default 8 */, opponents /* 0..11 */,
+  difficulty /* 0 easy, 1 normal (default), 2 hard, 3 extra hard, 4 extreme */, mode /* 'race' | 'timetrial' */ });
+// difficulty (DIFFICULTY_LEVELS in race-core.js) sets the bots' AI skill, car.perf (Extra hard x1.04, Extreme x1.11 top
+// speed and acceleration) and their rubber band (less easing off ahead of the player on the top two levels).
 race.cars;           // Car[] (player first)
 race.player;         // Car
 race.state;          // 'countdown' | 'racing' | 'finished'

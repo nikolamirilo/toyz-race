@@ -195,6 +195,9 @@ export class AIDriver {
     this.wantsSpecial = false;
     /** set by the race: AI progress minus player progress in track lengths (+ = AI ahead) */
     this.playerProgressDelta = 0;
+    /** rubber band: how much it may ease off when ahead of the player / push on when behind (fractions) */
+    this.ease = clamp(opts.ease === undefined ? 0.08 : +opts.ease, 0, 0.2);
+    this.push = clamp(opts.push === undefined ? 0.06 : +opts.push, 0, 0.2);
 
     const seed = opts.seed === undefined ? aiSeed++ : +opts.seed;   // opts.seed: repeatable driver (tests)
     this._phase = seed * 1.913;
@@ -294,7 +297,7 @@ export class AIDriver {
     }
 
     // ---- rubber band ---------------------------------------------------------------------------------
-    const rb = 1 - clamp((this.playerProgressDelta || 0) * 0.3, -0.06, 0.08);
+    const rb = 1 - clamp((this.playerProgressDelta || 0) * 0.3, -this.push, this.ease);
 
     // ---- skill dependent limits -------------------------------------------------------------------------
     const top = car.topSpeedNow * clamp((0.8 + 0.2 * skill) * rb, 0.5, 1.02);
@@ -705,7 +708,9 @@ export class AIDriver {
     // ---- signature power: a straight piece of road, up to speed, nothing going wrong -----------------------
     this._specialCooldown -= dt;
     if (this._specialCooldown <= 0) {
-      if (grounded && this._reverseTime <= 0 && car.spinTime <= 0 && aerr < 0.2 && cornerDist > 1e8 && crestDist > 4 + aspeed * 0.35 && speed > top * 0.6 && !rampNear && hazardBrake < 0) {
+      // (not while boosting: it would be wasted, and past top speed even a gentle crest lifts the car; not while
+      // swinging across the road either, e.g. lining up with a branch just after a fork)
+      if (grounded && this._reverseTime <= 0 && car.spinTime <= 0 && !(car.boostTime > 0) && Math.abs(c.steer) < 0.6 && aerr < 0.2 && cornerDist > 1e8 && crestDist > 4 + aspeed * 0.35 && speed > top * 0.6 && !rampNear && hazardBrake < 0) {
         this.wantsSpecial = true;
         this._specialCooldown = 1 + (1 - skill) * 2;
       } else this._specialCooldown = 0.2;
