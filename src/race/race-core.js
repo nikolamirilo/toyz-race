@@ -19,7 +19,19 @@ export const DRIVER_NAMES = [
 const COUNTDOWN_AT = [0.2, 1.2, 2.2]; // '3', '2', '1'
 const GO_AT = 3.2;
 const RACE_OVER_DELAY = 1.6;
-const SKILL_BY_DIFFICULTY = [0.45, 0.68, 0.88];
+// Opponents per difficulty (Easy, Normal, Hard, Extra hard, Extreme): driving skill (AIDriver 0..1), car performance
+// (x top speed and acceleration), and the rubber band: how much a bot eases off ahead of the player / pushes behind.
+// Past Hard the bots already drive near the limit, so the top two levels add pace and drop most of the easing off.
+export const DIFFICULTY_LEVELS = [
+  { skill: 0.45, perf: 1, ease: 0.08, push: 0.06 },
+  { skill: 0.68, perf: 1, ease: 0.08, push: 0.06 },
+  { skill: 0.88, perf: 1, ease: 0.08, push: 0.06 },
+  { skill: 0.95, perf: 1.04, ease: 0.04, push: 0.06 },
+  { skill: 1.0, perf: 1.11, ease: 0, push: 0.07 },
+];
+const MAX_DIFFICULTY = DIFFICULTY_LEVELS.length - 1;
+/** the most cars a race holds (player included) */
+export const MAX_CARS = 12;
 const CRASH_THRESHOLD = 4;
 const WRONG_WAY_TIME = 1.0;
 const MP_OVER_TIMEOUT = 20; // multiplayer: the race ends for everybody this long after the first human finished
@@ -94,7 +106,8 @@ export class RaceCore {
     this.mode = mode === 'timetrial' ? 'timetrial' : netCfg ? 'race' : mode === 'elimination' || mode === 'stunt' ? mode : 'race';
     this.stuntTime = Math.max(1, +opts.stuntTime || 120);
     this.laps = Math.max(1, laps | 0);
-    this.difficulty = Math.min(2, Math.max(0, difficulty | 0));
+    this.difficulty = Math.min(MAX_DIFFICULTY, Math.max(0, difficulty | 0));
+    this._lvl = DIFFICULTY_LEVELS[this.difficulty];
     this.random = opts.random || Math.random;
     this.state = 'countdown';
     this.time = 0;
@@ -133,7 +146,7 @@ export class RaceCore {
     // elimination wants a field: a full grid unless a size is asked for
     const wantOpp = this.mode === 'elimination' ? (opts.opponents == null ? 7 : Math.max(1, opponents | 0)) : opponents | 0;
     const nOpp = solo ? 0
-      : Math.min(7, Math.max(0, wantOpp, remotes.length), Math.max(0, grid.length - 1, remotes.length));
+      : Math.min(MAX_CARS - 1, Math.max(0, wantOpp, remotes.length), Math.max(0, grid.length - 1, remotes.length));
     const total = nOpp + 1;
 
     // --- feature switches
@@ -206,12 +219,14 @@ export class RaceCore {
     if (!pool.length) pool = shuffle(defs.filter((c) => c.id !== pid).map((c) => c.id), rnd);
     if (!pool.length) pool = [pid];
     const names = shuffle(DRIVER_NAMES.slice(), rnd);
-    const base = SKILL_BY_DIFFICULTY[this.difficulty];
+    const lvl = this._lvl;
+    const base = lvl.skill;
     for (let i = 0; i < nBots; i++) {
       const car = new Car(pool[i % pool.length], { name: names[i % names.length], isPlayer: false });
+      car.perf = lvl.perf;
       // small spread; cars nearer the front of the grid are a touch better
       const skill = Math.min(1, Math.max(0.05, base + 0.07 - (0.14 * i) / Math.max(1, nBots - 1) + (rnd() - 0.5) * 0.06));
-      const ai = new AIDriver(car, { skill });
+      const ai = new AIDriver(car, { skill, ease: lvl.ease, push: lvl.push });
       this._addCar(car, ai).skill = skill;
     }
     if (opts.autopilot) this.states[0].ai = new AIDriver(player, { skill: base });
@@ -315,7 +330,7 @@ export class RaceCore {
   _buildFromRoster(cfg, defs, grid) {
     const { Car } = this.deps;
     const roster = (Array.isArray(cfg.roster) ? cfg.roster : []).filter((e) => e && typeof e === 'object')
-      .slice().sort((a, b) => (a.index | 0) - (b.index | 0)).slice(0, 8);
+      .slice().sort((a, b) => (a.index | 0) - (b.index | 0)).slice(0, MAX_CARS);
     let local = null;
     roster.forEach((e, i) => {
       const cid = defs.some((c) => c.id === e.carId) ? e.carId : defs[0].id;
@@ -372,7 +387,7 @@ export class RaceCore {
     st.fireReq = 0;
     st.car.puppet = false;
     st.px = st.car.pos.x; st.pz = st.car.pos.z;
-    st.ai = new this.deps.AIDriver(st.car, { skill: st.finished ? 0.55 : SKILL_BY_DIFFICULTY[this.difficulty] });
+    st.ai = new this.deps.AIDriver(st.car, { skill: st.finished ? 0.55 : this._lvl.skill });
     st.skill = st.ai.skill || 0;
     this._mpCheckOver();
     return true;

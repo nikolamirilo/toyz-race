@@ -66,7 +66,7 @@ const perf = createPerf({
     gfx.resize(stage.width, stage.height);
   },
 });
-const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 3, difficulty: 1, bots: 7 }, peerIds: [] };
+const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 8, difficulty: 1, bots: 7 }, peerIds: [] };
 
 const input = createInput();
 const audio = createAudio();
@@ -242,7 +242,7 @@ function startRace(config) {
     playerCarId: config.carId,
     playerName: config.playerName || 'You',
     laps: config.laps || track.defaultLaps || 3,
-    opponents: timetrial || mode === 'stunt' ? 0 : Math.max(0, Math.min(7, config.opponents ?? 7)),
+    opponents: timetrial || mode === 'stunt' ? 0 : Math.max(0, Math.min(11, config.opponents ?? 7)), // 12 cars at most
     difficulty: config.difficulty ?? 1,
     mode,
     playerColor: paint && paint.id !== 'stock' ? paint.color : undefined,
@@ -712,7 +712,7 @@ function mpStart(settings) {
   const me = net.peers.find((p) => p.id === net.id) || {};
   const remotes = net.peers.filter((p) => p.id !== net.id).slice(0, 7)
     .map((p) => ({ id: p.id, name: p.name, carId: (p.meta && p.meta.carId) || CARS[0].id }));
-  const opponents = Math.min(7, remotes.length + Math.max(0, mp.settings.bots | 0));
+  const opponents = Math.min(11, remotes.length + Math.max(0, mp.settings.bots | 0)); // 12 cars at most (MAX_CARS in race-core)
   const cfg = {
     mode: 'race', trackId: mp.settings.trackId, laps: mp.settings.laps, difficulty: mp.settings.difficulty,
     carId: (me.meta && me.meta.carId) || CARS[0].id, playerName: me.name || 'Host', opponents,

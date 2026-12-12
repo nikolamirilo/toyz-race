@@ -186,6 +186,10 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-meta b{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.15em; font-variant-numeric:tabular-nums}
 .tr-meta b.rec{color:var(--yellow)}
 .tr-rows{display:flex; flex-direction:column; gap:.35em}
+/* two selector rows side by side (championship: difficulty + opponents) */
+.tr-pair{display:grid; grid-template-columns:1fr 1fr; gap:.5em}
+.tr-pair .tr-row{padding-left:.8em; padding-right:.5em; gap:.4em}
+.tr-pair .tr-sel b{min-width:5.8em; white-space:nowrap}
 
 /* ------------------------------------------------------------------ options / controls */
 .tr-options .tr-mid{width:46em; justify-content:center}
@@ -490,7 +494,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-lb-players{padding:.55em .7em .65em}
 .tr-lb-players h3{display:flex; justify-content:space-between; gap:1em; margin:0 .2em .4em; font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.82em; letter-spacing:.1em; color:var(--yellow)}
 .tr-lb-players h3 span:last-child{color:var(--muted); letter-spacing:.05em}
-.tr-lb-grid{display:grid; grid-template-columns:1fr 1fr; grid-template-rows:repeat(4,2.3em); grid-auto-flow:column; gap:.28em .5em}
+.tr-lb-grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:repeat(4,2.3em); grid-auto-flow:column; gap:.28em .5em} /* 12 seats */
 .tr-lb-p{display:flex; align-items:center; gap:.55em; min-width:0; padding:0 .6em 0 .45em; border-radius:.55em; background:rgba(255,255,255,.08); border:.12em solid transparent}
 .tr-lb-p .tr-carsvg{flex:none; width:2.7em; height:1.44em}
 .tr-lb-ic{flex:none; display:grid; place-items:center; width:2.7em; font-size:1em; color:var(--muted)}
@@ -778,6 +782,7 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-cells{display:flex; flex-direction:row; gap:.4em}
   .tr-cells .tr-row{position:relative; flex:0 0 8.5em; flex-direction:column; justify-content:center; align-items:stretch; gap:.15em; padding:.25em 0; min-width:0; text-align:center}
   .tr-cells .tr-row-l{font-size:.66em; letter-spacing:.08em}
+  .tr-cells .tr-row.tr-diff{flex-basis:10em} /* "Extra hard" */
   .tr-cells .tr-sel{display:block; padding:0 1.25em}
   .tr-cells .tr-sel b{display:block; min-width:0; font-size:.9em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .tr-cells .tr-arr, html.tr-touch .tr-cells .tr-arr{position:absolute; top:0; bottom:0; width:50%; height:auto; min-width:0; min-height:0; display:flex; align-items:center; padding:.9em .45em 0; font-size:.8em; background:none; border-radius:.6em}
@@ -875,6 +880,9 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-lb-players{padding:.4em .6em .5em}
   .tr-lb-players h3{font-size:.74em; margin-bottom:.3em}
   .tr-lb-grid{grid-template-rows:repeat(4,2.1em); gap:.24em .4em}
+  .tr-lb-p{gap:.35em; padding:0 .4em 0 .3em}
+  .tr-lb-p .tr-carsvg{width:2.1em; height:1.12em}
+  .tr-lb-tag{font-size:.6em; padding-left:.35em; padding-right:.35em}
   .tr-lobby .tr-cells{display:grid; grid-template-columns:1fr 1fr; gap:.4em}
   .tr-lobby .tr-cells .tr-row{flex:none}
   .tr-lobby .tr-sel b{min-width:0}

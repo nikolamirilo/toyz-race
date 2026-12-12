@@ -6,7 +6,7 @@ import { fmtTime, isTouch } from '../util.js';
 import { STEER_MODES } from '../storage.js';
 import { tiltSupported } from '../touch.js';
 import { MULTIPLAYER, APP_VERSION } from '../../flags.js';
-import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, range, isOffline } from './menuModel.js';
+import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
 
@@ -142,6 +142,13 @@ function CarSelect({ m, kit }) {
     get: () => sel.difficulty,
     set: (v) => { sel.difficulty = v; m.store.saveSel(); },
     hidden: !champ,
+    cls: 'tr-diff',
+  });
+  const opp = kit.selector('opp', 'Opponents', {
+    options: () => range(1, MAX_OPPONENTS),
+    get: () => sel.opponents,
+    set: (v) => { sel.opponents = v; m.store.saveSel(); },
+    hidden: !champ,
   });
   const paintRow = {
     id: 'paint',
@@ -154,7 +161,7 @@ function CarSelect({ m, kit }) {
   };
   const goLabel = locked ? 'Locked' : p === 'host' ? 'Host game' : p === 'join' ? 'Join room ' + mp.code : p === 'lobby' ? 'Confirm car' : champ ? 'Start championship' : 'Next: choose track';
   const go = kit.button('go', goLabel, null, m.confirmCar, cx('tr-go', locked && 'tr-locked'));
-  const items = [grid, paintRow, diff, go];
+  const items = [grid, paintRow, diff, opp, go];
   useItems(m, items);
   const gb = m.nav.bind(grid, 0);
   const pb = m.nav.bind(paintRow, 1);
@@ -237,8 +244,8 @@ function CarSelect({ m, kit }) {
           </div>
         ) : null}
         <div className="tr-bottom">
-          <div className={cx('tr-rows tr-cells', !champ && 'tr-empty')}><Item it={diff} i={2} nav={m.nav} /></div>
-          <div><Item it={go} i={3} nav={m.nav} /></div>
+          <div className={cx('tr-rows tr-cells tr-pair', !champ && 'tr-empty')}><Item it={diff} i={2} nav={m.nav} /><Item it={opp} i={3} nav={m.nav} /></div>
+          <div><Item it={go} i={4} nav={m.nav} /></div>
         </div>
       </div>
       <Hints list={[[['←', '↑', '↓', '→'], 'Choose'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
@@ -268,9 +275,9 @@ function TrackSelect({ m, kit }) {
     click: () => {},
   };
   const rows = [
-    kit.selector('laps', 'Laps', { options: () => range(2, 8), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); }, hidden: !need.laps }),
-    kit.selector('opp', 'Opponents', { options: () => range(1, 7), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: !need.opponents }),
-    kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: !need.difficulty }),
+    kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); }, hidden: !need.laps }),
+    kit.selector('opp', 'Opponents', { options: () => range(1, MAX_OPPONENTS), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: !need.opponents }),
+    kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: !need.difficulty, cls: 'tr-diff' }),
   ];
   const go = kit.button('go', need.go, null, m.startRace, 'tr-go');
   const items = [grid, ...rows, go];
@@ -281,7 +288,7 @@ function TrackSelect({ m, kit }) {
   const md = t ? m.trackMedal(t.id, stunt) : { medal: null, targets: null, best: null };
   const feats = t && Array.isArray(t.features) ? t.features.filter((f) => typeof f === 'string' && f).slice(0, 6) : [];
   const fmtTarget = (v) => (v == null ? '—' : stunt ? fmtScore(v) : fmtTime(v));
-  const note = mode === 'elimination' ? 'Full grid of 8 · every few seconds the car in last place is out' : stunt ? 'No rivals · chain tricks, hoops and drifts before the clock runs out' : '';
+  const note = mode === 'elimination' ? (sel.opponents + 1) + ' cars · every few seconds the car in last place is out' : stunt ? 'No rivals · chain tricks, hoops and drifts before the clock runs out' : '';
 
   return (
     <Screen name="tracksel" cls="tr-left">
@@ -608,7 +615,7 @@ function Lobby({ m, kit }) {
   };
   const hostRows = [
     kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => st.trackId, set: (v) => m.lobbyChange('trackId', v) }),
-    kit.selector('laps', 'Laps', { options: () => range(2, 8), get: () => st.laps, set: (v) => m.lobbyChange('laps', v) }),
+    kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: () => st.laps, set: (v) => m.lobbyChange('laps', v) }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => st.difficulty, set: (v) => m.lobbyChange('difficulty', v) }),
     kit.selector('bots', 'Bots', {
       options: () => range(0, MAX_SEATS - 1).map((o) => ({ value: o.value, label: o.value ? 'Up to ' + o.value : 'None' })),

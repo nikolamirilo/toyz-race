@@ -134,6 +134,7 @@ export class Car {
     this.massMul = 1;            // x def.mass in resolveCarCollisions
     this.sizeMul = 1;            // radius = def.radius x sizeMul
     this.gripMul = 1;            // x lateral grip (+ a turn rate bonus)
+    this.perf = 1;               // x top speed and acceleration (the race tunes opponents with it on the top difficulties)
     this.noCollide = false;      // skipped by resolveCarCollisions
 
     // ---- drift charge (1.3) ----
@@ -200,7 +201,7 @@ export class Car {
   get height() { return this.pos.y - this._groundY; }
 
   _top(boosting) {
-    let top = this.def.topSpeed * (1 + 0.09 * clamp(+this.draft || 0, 0, 1));
+    let top = this.def.topSpeed * (this.perf > 0 ? this.perf : 1) * (1 + 0.09 * clamp(+this.draft || 0, 0, 1));
     if (boosting) top *= 1 + (BOOST_TOP - 1) * this.boostMul;
     const sf = this.surface;
     if (sf && sf.drag > 0 && this.onGround) top *= 1 - Math.min(0.9, sf.drag) * (boosting ? 0.5 : 1);
@@ -308,7 +309,7 @@ export class Car {
 
     const draft = clamp(+this.draft || 0, 0, 1);
     const top = this._top(boosting);
-    const acc = def.acceleration * (1 + (BOOST_ACCEL - 1) * bm) * (1 + 0.3 * draft);
+    const acc = def.acceleration * (this.perf > 0 ? this.perf : 1) * (1 + (BOOST_ACCEL - 1) * bm) * (1 + 0.3 * draft);
     const grounded = this.onGround || this.airTime < 0.07;
     const surf = this.onGround ? this.surface : null;
     const gripMul = (this.gripMul > 0 ? this.gripMul : 1);

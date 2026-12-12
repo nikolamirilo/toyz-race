@@ -32,7 +32,7 @@ export function makeMockTrack({ radius = 80, halfWidth = 7, pickups = true } = {
     update() {}, dispose() {},
     at,
   };
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     const t = 1 - (3 + i * 3.2) / length;
     const s = track.sample(t);
     track.startGrid.push({ pos: at(t, i % 2 ? 2.6 : -2.6), heading: Math.atan2(s.tangent.x, s.tangent.z) });

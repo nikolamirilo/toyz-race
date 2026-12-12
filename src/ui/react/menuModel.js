@@ -13,16 +13,27 @@ export const DIFFICULTIES = [
   { value: 0, label: 'Easy' },
   { value: 1, label: 'Normal' },
   { value: 2, label: 'Hard' },
+  { value: 3, label: 'Extra hard' },
+  { value: 4, label: 'Extreme' },
 ];
+export const DEFAULT_DIFFICULTY = 1; // Normal
+/** Race length: 1..30 laps, 8 unless the player picks another. */
+export const MIN_LAPS = 1;
+export const MAX_LAPS = 30;
+export const DEFAULT_LAPS = 8;
+/** Field size: up to 12 cars (11 opponents), 8 by default (7 opponents). */
+export const MAX_OPPONENTS = 11;
+export const DEFAULT_OPPONENTS = 7;
 export const MODE_LABEL = { race: 'Single Race', championship: 'Championship', timetrial: 'Time Trial', elimination: 'Elimination', stunt: 'Stunt Park' };
 /** What each mode asks for on the track screen. */
 export const MODE_ROWS = {
   race: { laps: true, opponents: true, difficulty: true, go: 'Start race' },
   timetrial: { laps: true, go: 'Start time trial' },
-  elimination: { difficulty: true, go: 'Start elimination' },
+  elimination: { opponents: true, difficulty: true, go: 'Start elimination' },
   stunt: { go: 'Start stunt run' },
 };
-export const MAX_SEATS = 8;
+/** multiplayer: cars on the grid (humans + bots); the relay lets up to 8 humans into a room */
+export const MAX_SEATS = MAX_OPPONENTS + 1;
 export const MAX_LINKS = 3;
 const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp' };
 const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : []);
@@ -62,9 +73,9 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   if (!MODE_LABEL[sel.mode]) sel.mode = 'race';
   if (!cars.some((c) => c.id === sel.carId)) sel.carId = cars.length ? cars[0].id : null;
   if (!tracks.some((t) => t.id === sel.trackId)) sel.trackId = tracks.length ? tracks[0].id : null;
-  if (!(sel.laps >= 2 && sel.laps <= 8)) sel.laps = null;
-  if (!(sel.opponents >= 1 && sel.opponents <= 7)) sel.opponents = 7;
-  if (![0, 1, 2].includes(sel.difficulty)) sel.difficulty = 1;
+  if (!(Number.isInteger(sel.laps) && sel.laps >= MIN_LAPS && sel.laps <= MAX_LAPS)) sel.laps = null;
+  if (!(Number.isInteger(sel.opponents) && sel.opponents >= 1 && sel.opponents <= MAX_OPPONENTS)) sel.opponents = DEFAULT_OPPONENTS;
+  if (!DIFFICULTIES.some((d) => d.value === sel.difficulty)) sel.difficulty = DEFAULT_DIFFICULTY;
   if (!sel.paints || typeof sel.paints !== 'object') sel.paints = {};
 
   // ---- progression (all optional: without `progress` nothing is locked and there are no medals)
@@ -114,7 +125,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   m.trackList = () => tracks;
   m.trackIndex = () => Math.max(0, tracks.findIndex((t) => t.id === sel.trackId));
   m.curTrack = () => m.trackList()[m.trackIndex()];
-  m.curLaps = () => sel.laps || Math.min(8, Math.max(2, (m.curTrack() && m.curTrack().defaultLaps) || 3));
+  m.curLaps = () => sel.laps || DEFAULT_LAPS;
 
   // ---- cars: locks, paints
   m.carLocked = carLocked;
@@ -181,9 +192,9 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     const b = base || {};
     const o = Object.assign({}, b, raw || {});
     if (!tracks.some((t) => t.id === o.trackId)) o.trackId = tracks.some((t) => t.id === b.trackId) ? b.trackId : sel.trackId;
-    o.laps = int(o.laps, 2, 8, int(b.laps, 2, 8, m.curLaps()));
-    o.difficulty = int(o.difficulty, 0, 2, int(b.difficulty, 0, 2, sel.difficulty));
-    o.bots = int(o.bots, 0, MAX_SEATS - 1, int(b.bots, 0, MAX_SEATS - 1, MAX_SEATS - 1));
+    o.laps = int(o.laps, MIN_LAPS, MAX_LAPS, int(b.laps, MIN_LAPS, MAX_LAPS, m.curLaps()));
+    o.difficulty = int(o.difficulty, 0, DIFFICULTIES.length - 1, int(b.difficulty, 0, DIFFICULTIES.length - 1, sel.difficulty));
+    o.bots = int(o.bots, 0, MAX_SEATS - 1, int(b.bots, 0, MAX_SEATS - 1, DEFAULT_OPPONENTS));
     return o;
   };
 
@@ -288,7 +299,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       carId: sel.carId,
       paintId: m.paintId(),
       laps: mode === 'championship' ? Math.min(8, Math.max(2, (t && t.defaultLaps) || 3)) : m.curLaps(),
-      opponents: mode === 'timetrial' || mode === 'stunt' ? 0 : mode === 'championship' || mode === 'elimination' ? 7 : sel.opponents,
+      opponents: mode === 'timetrial' || mode === 'stunt' ? 0 : sel.opponents,
       difficulty: sel.difficulty,
       playerName: settings.playerName,
     };
@@ -458,7 +469,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     mp.busy = false;
     mp.msg = '';
     if (!mp.active) {
-      mp.lobby = { code: '', joinUrls: [], isHost: false, players: [], settings: m.normSettings(null, { trackId: sel.trackId, laps: m.curLaps(), difficulty: sel.difficulty, bots: MAX_SEATS - 1 }), status: null };
+      mp.lobby = { code: '', joinUrls: [], isHost: false, players: [], settings: m.normSettings(null, { trackId: sel.trackId, laps: m.curLaps(), difficulty: sel.difficulty, bots: DEFAULT_OPPONENTS }), status: null };
       mp.editAt = -1e9;
     }
     mp.active = true;

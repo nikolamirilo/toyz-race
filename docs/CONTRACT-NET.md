@@ -1,7 +1,7 @@
 # Toyz Race — multiplayer contract (addendum to CONTRACT.md)
 
 Goal: a player hosts a room, other people on the network join with a 4-letter code (or a link), everybody
-races together, and every grid slot not taken by a human is a bot. Up to 8 cars total.
+races together, and every grid slot not taken by a human is a bot. Up to 12 cars total, at most 8 of them human (relay).
 
 Model: **host-authoritative world, client-authoritative own car.**
 - Every human simulates THEIR OWN car locally with the normal `Car` physics (zero input lag) and streams its state.
@@ -120,7 +120,7 @@ Main menu gets a "Multiplayer" entry (after Single Race). Flow:
 ```js
 ui.showMenu('mp', { joinCode })   // integrator opens the join form pre-filled when the page URL has ?join=CODE
 ui.showLobby({ code, joinUrls /* string[] */, isHost, players /* [{ id, name, carId, isHost, isYou }] */,
-               settings /* { trackId, laps, difficulty, bots (0..7 = max bots to fill the grid) } */, status /* string|null */ });
+               settings /* { trackId, laps, difficulty, bots (0..11 = max bots to fill the grid, default 7) } */, status /* string|null */ });
 ui.updateLobby(partial);          // same shape, any subset; cheap; no-op if lobby not visible
 ui.isLobbyVisible();
 ```
@@ -128,7 +128,7 @@ ui.isLobbyVisible();
 Lobby screen (keeps the right half reasonably clear; integrator shows the selected track fly-over behind it and gets
 `onPreview({ screen: 'lobby', trackId })`): big room code, copyable join link(s) (click to copy), player list (name, car,
 host crown, "you" tag, empty slots shown as "Bot" up to the bots setting), and
-- host: track selector, laps (2–8), difficulty, bots, "Start race" (enabled always; solo + bots allowed), "Change car", "Leave".
+- host: track selector, laps (1–30, default 8), difficulty (Easy … Extreme), bots, "Start race" (enabled always; solo + bots allowed), "Change car", "Leave".
   Every change → `handlers.onMpSettings(settings)`. Start → `handlers.onMpStart(settings)`.
 - client: read-only view of the host's settings, "Waiting for host…", "Change car", "Leave".
 "Change car" → car select → `handlers.onMpCar({ carId })` → back to lobby. "Leave"/Esc → `handlers.onMpLeave()` (UI goes back to main menu).

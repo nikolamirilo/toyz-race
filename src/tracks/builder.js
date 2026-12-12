@@ -1261,13 +1261,20 @@ function buildRamps(ctx) {
   ctx.add(m);
 }
 
+/**
+ * Start grid: room for the largest field a race allows (12 cars), three abreast (left, right, centre) and staggered,
+ * each slot a little behind the one before. Twelve cars fit in 20 units, short of the jump ramps some tracks put just
+ * before the line.
+ */
+export const GRID_SLOTS = 12;
+const GRID_LANES = [-1, 1, 0];
 function buildGrid(ctx) {
   const { line, sample } = ctx;
   const grid = [];
-  for (let i = 0; i < 8; i++) {
-    const back = 4.5 + i * 3.3;
+  for (let i = 0; i < GRID_SLOTS; i++) {
+    const back = 4.5 + i * 1.4;
     const s = sample(1 - back / line.L);
-    const lat = (i % 2 === 0 ? -1 : 1) * s.halfWidth * 0.38;
+    const lat = GRID_LANES[i % 3] * s.halfWidth * 0.5;
     grid.push({
       pos: new THREE.Vector3(s.pos.x + s.right.x * lat, s.pos.y, s.pos.z + s.right.z * lat),
       heading: Math.atan2(s.tangent.x, s.tangent.z),

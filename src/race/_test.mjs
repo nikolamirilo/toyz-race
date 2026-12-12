@@ -155,6 +155,45 @@ section('full 3-lap race, 7 opponents');
   race.update(DT, pc); // must be harmless after dispose
 }
 
+// ------------------------------------------------------------------ 1b. big field + difficulty levels
+section('12-car field, difficulty levels');
+{
+  const mk = (o) => {
+    const scene = new THREE.Scene();
+    const track = makeTrack();
+    scene.add(track.group);
+    return new RaceCore(Object.assign({ scene, track, playerCarId: deps.CARS[0].id, laps: 2, opponents: 7, difficulty: 1, mode: 'race' }, o), deps);
+  };
+  let r = mk({ opponents: 11 });
+  ok(r.cars.length === 12, '11 opponents: 12 cars (got ' + r.cars.length + ')');
+  ok(new Set(r.cars.map((c) => c.name)).size === 12, '12 distinct driver names');
+  ok(new Set(r.states.map((st) => st.gridSlot)).size === 12, '12 distinct grid slots');
+  ok(r.states[0].gridSlot === 11, 'player starts at the back of a full grid');
+  runCountdown(r);
+  let permOk = true, finiteOk = true;
+  for (let i = 0; i < 60 * 20; i++) { r.update(DT, null); if (permOk && !checkPerm(r)) permOk = false; if (finiteOk && i % 9 === 0) finiteOk = checkFinite(r, '12 cars'); }
+  ok(permOk && finiteOk, '12 cars race: positions 1..12, no NaN');
+  r.dispose();
+  r = mk({ opponents: 40 });
+  ok(r.cars.length === 12, 'opponents capped at 11 (got ' + (r.cars.length - 1) + ')');
+  r.dispose();
+  r = mk({ mode: 'elimination', opponents: 11 });
+  ok(r.cars.length === 12, 'elimination with 12 cars');
+  r.dispose();
+  const perfs = [];
+  for (let d = 0; d <= 4; d++) {
+    r = mk({ difficulty: d });
+    ok(r.difficulty === d, 'difficulty ' + d + ' kept');
+    perfs.push(r.cars[1].perf);
+    ok(r.cars[0].perf === 1 || r.cars[0].perf === undefined, 'player car keeps its own performance');
+    r.dispose();
+  }
+  ok(perfs[0] === 1 && perfs[1] === 1 && perfs[2] === 1 && perfs[3] > 1 && perfs[4] > perfs[3], 'bots get faster cars on Extra hard and Extreme (' + perfs.join(', ') + ')');
+  r = mk({ difficulty: 9 });
+  ok(r.difficulty === 4, 'difficulty above Extreme clamps to Extreme');
+  r.dispose();
+}
+
 // ------------------------------------------------------------------ 2. lap anti-cheat + wrong way (scripted mock car)
 section('lap counting anti-cheat / wrong way');
 {
