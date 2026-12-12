@@ -28,6 +28,11 @@ declare var DeviceOrientationEvent: {
 } & DeviceOrientationEventStatic;
 
 /** vite.config.js alias: three.js's classic build (WebGLRenderer), used only by core/carthumbs.js. */
+interface ImportMetaEnv {
+  /** Multiplayer relay base URL, e.g. https://toyz-race-relay.example.workers.dev. Unset: same origin. */
+  readonly VITE_RELAY_URL?: string;
+}
+
 declare module 'three-webgl' {
   export * from 'three';
 }

@@ -84,10 +84,10 @@ await test('/mp/info says hosted, with no LAN addresses', async () => {
   assert.deepEqual(await r.json(), { addresses: [], port: null, hosted: true });
 });
 
-await test('the game is served from the same origin', async () => {
+await test('/ serves the game (full config) or the relay notice (relay-only)', async () => {
   const r = await fetch(`${BASE}/`);
   assert.equal(r.status, 200);
-  assert.match(await r.text(), /<html/i);
+  assert.match(await r.text(), /<html|multiplayer relay/i);
 });
 
 await test('host gets a 4-letter code and is host', async () => {
@@ -209,15 +209,16 @@ await test('createNet() works end to end against the hosted relay', async () => 
   const mk = () => createNet({ url: BASE, pingInterval: 100 });
   const h = mk();
   const g = mk();
-  const { code } = await h.host('Host', { car: 1 });
-  await g.join(code.toLowerCase(), 'Guest');
+  const { code } = await h.host({ name: 'Host', meta: { car: 1 } });
+  await g.join(code.toLowerCase(), { name: 'Guest' });
   assert.equal(g.code, code);
   const got = new Promise((r) => h.on('message', (type, data, from) => r({ type, data, from })));
   g.send('hello', { a: 1 });
   assert.deepEqual(await got, { type: 'hello', data: { a: 1 }, from: g.id });
   await sleep(300);
   assert.ok(typeof h.ping === 'number', 'ping measured');
-  await assert.rejects(mk().join('QQQQ', 'x'), /not found/);
+  assert.deepEqual(h.peers.map((p) => p.name).sort(), ['Guest', 'Host']);
+  await assert.rejects(mk().join('QQQQ', { name: 'x' }), /not found/);
   const closed = new Promise((r) => g.on('close', r));
   h.leave();
   assert.equal((await closed).reason, 'The host left the game');

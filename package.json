@@ -16,8 +16,10 @@
     "icons": "node scripts/generate-icons.mjs",
     "models": "node scripts/models.mjs",
     "models:check": "node scripts/models.mjs --check",
-    "cloud:dev": "npm run build:mp && npm --prefix cloud run dev",
-    "cloud:deploy": "npm run build:mp && npm --prefix cloud run deploy"
+    "relay:dev": "npm --prefix cloud run dev",
+    "relay:deploy": "npm --prefix cloud run deploy",
+    "cloud:dev:full": "npm run build:mp && npm --prefix cloud run dev:full",
+    "cloud:deploy:full": "npm run build:mp && npm --prefix cloud run deploy:full"
   },
   "dependencies": {
     "react": "^18.3.1",

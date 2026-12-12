@@ -76,6 +76,7 @@ export default {
     }
 
     if (env.ASSETS) return env.ASSETS.fetch(request);
+    if (path === '') return new Response('Toyz Race multiplayer relay. Play the game on its own site.', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     return new Response('Not found', { status: 404 });
   },
 };

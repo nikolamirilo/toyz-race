@@ -34,7 +34,7 @@ Blender → glTF → `npm run models` → `public/models/*.glb` → `placeModel(
 
 | | LAN | Hosted |
 | --- | --- | --- |
-| Run | `npm run dev` / `npm run serve` | `npm run cloud:deploy` |
+| Run | `npm run dev` / `npm run serve` | relay on Cloudflare (`cloud/`), game on Vercel with `VITE_RELAY_URL` |
 | Code | `server/relay.js` (Node, `ws`) | `cloud/src/worker.js` (Cloudflare Worker + one Durable Object per room) |
 | Reach | same Wi-Fi | anyone on the internet |
 | Page | http | https (needed for phone tilt and wake lock) |
