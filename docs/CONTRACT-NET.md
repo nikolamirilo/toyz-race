@@ -55,6 +55,11 @@ Rooms: 4-letter codes (unambiguous alphabet), max 8 members, first member is hos
 a room that has `locked: true` (race running) rejects new joins with a clear error. Heartbeat/ping to drop dead sockets.
 The server only relays; it never interprets game messages.
 
+Hosted relay: `cloud/` runs the same protocol on Cloudflare Workers, one Durable Object per room (see `cloud/README.md`).
+The client puts the route in the upgrade URL (`/mp?host=1`, `/mp?join=CODE`) so the Worker can pick the room before the
+first frame; the LAN relay ignores the query. Its `/mp/info` answers `{ addresses: [], port: null, hosted: true }`, and
+`joinUrls()` then shares the page's own origin.
+
 `src/net/index.js`:
 
 ```js

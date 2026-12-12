@@ -126,6 +126,8 @@ export function createNet(opts = {}) {
           if (t) clearTimeout(t);
           if (res.ok) {
             const info = await res.json();
+            // Hosted relay: the page itself is on a public https origin, share that.
+            if (info.hosted && hasLocation()) add(`${location.origin}${suffix}`, true);
             const port = info.port ?? fallbackPort;
             for (const a of info.addresses || []) add(`${proto}//${a}${port ? ':' + port : ''}${suffix}`);
           }
@@ -205,7 +207,10 @@ export function createNet(opts = {}) {
   function connect(hello) {
     net.leave();
     const WS = opts.WebSocketImpl || globalThis.WebSocket;
-    const target = resolveUrls(opts.url).ws;
+    const base = resolveUrls(opts.url).ws;
+    // The route in the query lets the hosted relay (cloud/) pick the room's object before the first
+    // frame; the LAN relay ignores it.
+    const target = base && (hello.t === 'join' ? `${base}?join=${encodeURIComponent(String(hello.code ?? '').trim().toUpperCase())}` : `${base}?host=1`);
     if (!WS || !target) return Promise.reject(new Error('Multiplayer is not available here.'));
 
     return new Promise((resolve, reject) => {

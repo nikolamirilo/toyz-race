@@ -15,7 +15,9 @@
     "serve:mp": "VITE_MULTIPLAYER=1 node server/standalone.js",
     "icons": "node scripts/generate-icons.mjs",
     "models": "node scripts/models.mjs",
-    "models:check": "node scripts/models.mjs --check"
+    "models:check": "node scripts/models.mjs --check",
+    "cloud:dev": "npm run build:mp && npm --prefix cloud run dev",
+    "cloud:deploy": "npm run build:mp && npm --prefix cloud run deploy"
   },
   "dependencies": {
     "react": "^18.3.1",
