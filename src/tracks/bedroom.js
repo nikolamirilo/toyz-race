@@ -50,13 +50,32 @@ export const bedroom = {
   hazardsAt: [
     { kind: 'top', name: 'Spinning top', mode: 'spin', path: 'orbit', t: 0.31, radius: 1.1, orbit: 3.2, period: 5.5, spin: 16, tilt: 0.1, glow: 0xffc928, draw: drawTop },
   ],
-  // alternate route: along the toy train track round the south side - no jump and no bubble bath
+  // alternate routes (three forks a lap):
   branches: [
+    // a felt rug runner round the outside of the north-east bend: a longer, wider sweep, paid back by three
+    // boost pads, with toy blocks dropped on it
+    {
+      name: 'Rug Runner', from: 0.085, to: 0.3, lead: 10, leadOut: 14, leadRadius: 20, halfWidth: 6.5,
+      waypoints: [[108, -88, { r: 40 }], [136, -14, { r: 36 }]],
+      road: { style: 'felt', fallback: 0x2f7a4a, roughness: 0.95 },
+      boostAt: [{ u: 0.12, lat: 0 }, { u: 0.4, lat: 0 }, { u: 0.7, lat: 0 }],
+      obstaclesAt: [{ u: 0.55, lat: 2.5, r: 1.1, kind: 'block' }],
+    },
+    // along the toy train track round the south side - no jump and no bubble bath
     {
       name: 'Train Track', from: 0.36, to: 0.585, waypoints: [[35, 80], [-5, 80]], lead: 14,
       road: { style: 'planks', fallback: 0xb98a55, roughness: 0.85 },
       surfacesAt: [{ u0: 0.4, u1: 0.56, lat1: 0, kind: 'carpet', name: 'Rug fringe', tint: 0xf2a65a }],
       pickupAt: [0.3],
+    },
+    // a marble run round the outside of the west side of the room, rejoining in the last bend: longer but
+    // fast, with boost pads
+    {
+      name: 'Marble Run', from: 0.645, to: 0.87, lead: 14, leadOut: 10, leadRadius: 20, halfWidth: 6.5,
+      waypoints: [[-134, 62, { r: 26 }], [-126, -38, { r: 30 }]],
+      road: { style: 'gravel', fallback: 0xcbbfa6, roughness: 0.9 },
+      boostAt: [{ u: 0.15, lat: 0 }, { u: 0.42, lat: 0 }, { u: 0.75, lat: 0 }],
+      obstaclesAt: [{ u: 0.58, lat: -2.5, r: 0.8, kind: 'ball' }],
     },
   ],
   features: ['Table ramp', 'Spinning top', 'Fluffy rug'],

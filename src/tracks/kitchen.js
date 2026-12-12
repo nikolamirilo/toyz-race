@@ -33,7 +33,7 @@ export const kitchen = {
   pickupAt: [0.1, 0.24, 0.36, 0.56, 0.67, 0.9],
   // shakers and the sugar cube: static. oranges: light, they roll off when hit
   obstaclesAt: [
-    { t: 0.3, lat: -3.5, r: 1.2, kind: 'salt' }, { t: 0.62, lat: 3.5, r: 1.2, kind: 'sugar' }, { t: 0.86, lat: -3, r: 1.2, kind: 'salt' },
+    { t: 0.3, lat: -3.5, r: 1.2, kind: 'salt' }, { t: 0.62, lat: -3.5, r: 1.2, kind: 'sugar' }, { t: 0.86, lat: -3, r: 1.2, kind: 'salt' },
     { t: 0.18, lat: 2, r: 0.9, kind: 'orange' }, { t: 0.185, lat: -3, r: 0.9, kind: 'orange' }, { t: 0.665, lat: -3, r: 0.9, kind: 'orange' },
   ],
   rampAt: [
@@ -45,13 +45,31 @@ export const kitchen = {
   surfacesAt: [
     { t0: 0.145, t1: 0.172, lat1: -2, kind: 'spill', name: 'Orange juice', tint: 0xffb648 },
     { t0: 0.215, t1: 0.245, lat1: -1.5, kind: 'carpet', name: 'Tea towel', tint: 0xd9463a },
-    { t0: 0.335, t1: 0.365, lat0: 0, kind: 'spill', name: 'Spilled milk' },
+    { t0: 0.335, t1: 0.365, lat1: 0, kind: 'spill', name: 'Spilled milk' },
   ],
   hazardsAt: [
     { kind: 'vacuum', name: 'Robot vacuum', mode: 'bump', path: 'sweep', t: 0.575, radius: 1.6, speed: 4.5, wait: 2.5, glow: 0x35e0ff, draw: drawVacuum },
   ],
-  // alternate route: a tiled run up the inside, between the chair legs, past the table-top ramp and the left-hand bend
+  // alternate routes (three forks a lap):
   branches: [
+    // a wooden chopping board cut inside the far corner: shorter and it misses the juice and the tea towel, but
+    // the breadcrumbs on it make it bumpy
+    {
+      name: 'Chopping Board', from: 0.115, to: 0.308, waypoints: [[84, -30, { r: 14 }]], lead: 14, leadOut: 12, leadRadius: 12, halfWidth: 7,
+      road: { style: 'planks', fallback: 0xc9905a, roughness: 0.8 },
+      humps: [{ at: 0.42, h: 0.9, len: 9 }, { at: 0.6, h: 0.9, len: 9 }],
+      obstaclesAt: [{ u: 0.5, lat: -3, r: 0.9, kind: 'orange' }],
+      pickupAt: [0.25],
+    },
+    // a tea towel laid round the inside of the U: shorter, no hump and no robot vacuum, but half of it is a fold
+    // of cloth that drags
+    {
+      name: 'Tea Towel Run', from: 0.355, to: 0.59, waypoints: [[40, 50, { r: 16 }], [-5, 54, { r: 14 }]], lead: 12, leadOut: 14, leadRadius: 12, halfWidth: 7,
+      road: { style: 'felt', fallback: 0xd9463a, roughness: 0.95 },
+      surfacesAt: [{ u0: 0.3, u1: 0.5, lat0: 0, kind: 'carpet', name: 'Towel fold', tint: 0xf2d0c8 }],
+      pickupAt: [0.7],
+    },
+    // a tiled run up the inside, between the chair legs, past the table-top ramp and the left-hand bend
     {
       name: 'Tile Run', from: 0.655, to: 0.92, waypoints: [[-84, -40]], lead: 18, leadOut: 16, leadRadius: 13, halfWidth: 7,
       road: { style: 'tiles', fallback: 0xe9e4dc, roughness: 0.5 },

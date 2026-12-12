@@ -53,13 +53,13 @@ Track object:
   startGrid,        // 8 x { pos: Vector3, heading: number } — 2-wide staggered grid BEHIND the line (t slightly < 1), slot 0 = pole
   pickupSpots,      // Vector3[] (12–24) — rows of 2–3 across the road at several places, y = road surface
   obstacles,        // [{ x, z, radius }] static circular colliders standing ON the drivable area (few; keep it fair)
-  boostPads,        // [{ x, z, radius, heading, t, branch }] (2–8) glowing arrows on the road, incl. the speed strip in front of each ramp
+  boostPads,        // [{ x, z, radius, heading, t, branch }] (2–14) glowing arrows on the road, incl. the speed strip in front of each ramp
   ramps,            // [{ x, z, y, heading, fx, fz, lx, lz, len, hw, h, t, lat, pad, padGap }] (1–2) jump ramps, see below
   rampContact(x, z, pad = 0, out = {}), // -> null | { index, ramp, u, v, h, inside }: the ramp under (x, z) (footprint grown
                     //    by `pad`), u/v = along / across the ramp from its low front edge, h = wedge height above the road there
   kickables,        // [{ kind, mesh, x, y, z, radius, rest, height, mass, bounce, roll }] light props the cars knock flying
   minimap,          // [[x, z], ...] ~120 centerline points for the HUD minimap; minimap.branches = [[[x, z], ...], ...] (open, fork to merge)
-  branches,         // [{ index, name, t0, t1, length, span, halfWidth, side, sideOut, kind }] (1–3) alternate routes, see below
+  branches,         // [{ index, name, t0, t1, length, span, halfWidth, side, sideOut, kind, tSplit, tJoin }] (1–3) alternate routes, see below
   surfaceAt(t, lateral, branch = -1), // -> surface zone | null (sand, ice, mud, spill, carpet, snow, grass)
   update(dt, time), // animate scenery (optional effects)
   dispose(),
@@ -77,7 +77,12 @@ joins it again at `to`. Positions on a branch report the main-loop t they stand 
 overlap, then linear in branch length), so laps, race positions, wrong-way and rescue need no special cases; anything
 that samples the road for a car (pursuit, respawn, rockets, goo, blink…) passes the car's `branch` as the third argument
 of `sample`. Each branch trades something: a shortcut on a slow or slippery surface, a longer road with boost pads,
-humps that launch, and so on. The AI picks a route per fork from an estimated time saving, its skill and its seed.
+humps that launch, and so on. Every built-in track has three forks a lap, each with its own character. `side` /
+`sideOut` say which side of the main road a branch leaves and rejoins on; `tSplit` / `tJoin` are the main-loop t where
+the two road surfaces part and meet again (the barrier between them runs in between). A branch's height follows a
+lightly smoothed copy of the main road's where they overlap, so a car crossing over does not hop. The AI picks a route
+per fork from an estimated time saving, its skill and its seed, keeps to the side its route leaves by from just before
+the fork until the roads part, and skips a jump that would carry it past the fork it chose.
 
 **Jump ramps** (`def.rampAt: [{ t, lat, w = 5, len = 7, h = 1.7, pad = true, padGap = 16 }]`, colours in `def.ramp`):
 a wedge on the road that rises `h` over `len` and ends in a lip, placed on a straight with a lane left to drive around it

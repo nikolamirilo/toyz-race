@@ -16,7 +16,7 @@ export const snow = {
   cornerRadius: 22,
   startFrac: 0.45,
   waypoints: [[-120, -50, 0], [20, -70, 0], [120, -40, 2], [125, 40, 4], [40, 60, 2], [10, 10, 0.5], [-50, 70, 3], [-125, 30, 1]],
-  humps: [{ at: 0.3, h: 1.6, len: 34 }, { at: 0.78, h: 1.2, len: 26 }],
+  humps: [{ at: 0.3, h: 1.6, len: 34 }, { at: 0.835, h: 1.2, len: 26 }],
   road: { style: 'ice', fallback: 0x8fb0cc, roughness: 0.6 },
   kerb: [0x2b7de9, 0xffffff],
   wall: { height: 1.1, palette: [0xd9e4ef, 0xc9d7e6, 0xe2ebf4], top: [0xf4f8fc, 0xe8f0f8, 0xf4f8fc], skirt: 0x95abc3, block: 3.2 },
@@ -43,15 +43,32 @@ export const snow = {
     { t0: 0.885, t1: 0.912, lat1: -0.5, kind: 'ice', name: 'Frozen puddle' },
   ],
   hazardsAt: [
-    { kind: 'snowball', name: 'Runaway snowball', mode: 'spin', path: 'cross', t: 0.73, radius: 1.6, speed: 10, wait: 4, roll: true, climb: 0.35, glow: 0x7fd0ff, draw: drawSnowball },
+    { kind: 'snowball', name: 'Runaway snowball', mode: 'spin', path: 'cross', t: 0.205, radius: 1.6, speed: 10, wait: 4, roll: true, climb: 0.35, glow: 0x7fd0ff, draw: drawSnowball },
   ],
-  // alternate route: a wooden toboggan run round the south side, over two bumps, that dodges the icy dip
+  // alternate routes (three forks a lap):
   branches: [
+    // across the frozen lake east of the hill, in two long sweeps: longer, but flat, with two boost pads, and it
+    // misses the snowball and the snow drift
+    {
+      name: 'Frozen Lake', from: 0.225, to: 0.38, waypoints: [[150, -26, { r: 33 }], [150, 16, { r: 33 }]], lead: 16, leadOut: 14, leadRadius: 16, halfWidth: 7,
+      road: { style: 'lake', fallback: 0xbfe4f6, roughness: 0.25, metalness: 0.1 },
+      boostAt: [{ u: 0.42, lat: 0 }, { u: 0.68, lat: 0 }],
+    },
+    // a wooden toboggan run round the south side, over two bumps, that dodges the icy dip
     {
       name: 'Toboggan Run', from: 0.465, to: 0.665, waypoints: [[22, 84], [-8, 84]], lead: 16,
       road: { style: 'snow', fallback: 0xeef4fa, roughness: 0.85 },
       humps: [{ at: 0.36, h: 1.5, len: 16 }, { at: 0.62, h: 1.3, len: 14 }],
       boostAt: [{ u: 0.3, lat: 0 }],
+      pickupAt: [0.5],
+    },
+    // a narrow trail through the pines inside the west bend: no shorter, but it skips the hump and takes the
+    // bend in one sweep - with snowballs to knock aside, a patch of deep snow and its own item row
+    {
+      name: 'Pine Trail', from: 0.71, to: 0.875, waypoints: [[-84, 4, { r: 22 }]], lead: 20, leadRadius: 20, leadOut: 18, halfWidth: 6.5,
+      road: { style: 'gravel', fallback: 0xd9dee6, roughness: 0.95 },
+      obstaclesAt: [{ u: 0.36, lat: 2.5, r: 0.9, kind: 'snowball' }, { u: 0.6, lat: -2.5, r: 0.9, kind: 'snowball' }],
+      surfacesAt: [{ u0: 0.44, u1: 0.56, lat0: 0, kind: 'snow', name: 'Deep snow' }],
       pickupAt: [0.5],
     },
   ],
@@ -130,7 +147,8 @@ function decorate(ctx) {
     b.box('gloss', s, s, s, x, 0, z, r.pick(wrap), h + r());
     b.box('gloss', s * 1.04, s * 0.2, s * 1.04, x, s * 0.4, z, 0xffffff, h);
   }, { name: 'present' });
-  ctx.scatter(46, [-215, -140, 215, 150], 7, (x, z) => pine(x, z, 0.8 + r() * 0.8), { name: 'pine', solid: true });
+  // (footprint = the lowest tier of branches, so a big tree never leans over a road)
+  ctx.scatter(46, [-215, -140, 215, 150], () => 6 + r() * 6, (x, z, rad) => pine(x, z, rad / 7.5), { name: 'pine', solid: true });
   // (a drift's footprint is its full size: the road is wide now, a big one must not bulge over the kerb)
   ctx.scatter(70, [-215, -140, 215, 150], () => 5 + r() * 7, (x, z, rad) => b.sphere('matte', rad / 1.5, x, 0, z, 0xffffff, 1.5, 0.45, 1.2, 10, 6), { name: 'drift', avoidSolids: false });
   ctx.scatterBeside(18, 0.8, 8, () => 1 + r() * 1.4, (x, z, rad) => rock(ctx, x, z, rad, 0xdfe8f2), { name: 'iceblock' });

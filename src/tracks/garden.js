@@ -47,12 +47,27 @@ export const garden = {
   hazardsAt: [
     { kind: 'ladybird', name: 'Wind-up ladybird', mode: 'bump', path: 'cross', t: 0.775, radius: 1.5, speed: 9.6, wait: 4.5, bob: 0.18, glow: 0xff4b3a, draw: drawLadybird },
   ],
-  // alternate route: a gravel garden path that skips the S-bend and the hilltop hump, round the flower bed
+  // alternate routes (three forks a lap):
   branches: [
+    // a narrow dirt track round the outside of the veggie patch in two wide sweeps: longer, but it misses the
+    // mud bath, the flower pot and the table-top, and it has its own item row and two boost pads
+    {
+      name: 'Veggie Patch', from: 0.1, to: 0.33, waypoints: [[154, -47, { r: 40 }], [157, 10, { r: 34 }]], lead: 18, leadOut: 14, leadRadius: 24, halfWidth: 7,
+      road: { style: 'dirt', fallback: 0x8a6a48 },
+      boostAt: [{ u: 0.44, lat: 0 }, { u: 0.72, lat: 0 }],
+      pickupAt: [0.3],
+    },
+    // a gravel garden path that skips the S-bend and the hilltop hump, round the flower bed
     {
       name: 'Garden Path', from: 0.405, to: 0.625, waypoints: [[22, 88], [-24, 88, { r: 20 }]], leadRadius: 26, lead: 22,
       road: { style: 'gravel', fallback: 0xcbbfa6 },
       pickupAt: [0.5],
+    },
+    // narrow wooden decking round the outside of the west bend: longer, but two boost pads and no ladybird
+    {
+      name: 'Decking Run', from: 0.7, to: 0.865, waypoints: [[-155, 10, { r: 34 }], [-153, -34, { r: 34 }]], lead: 16, halfWidth: 7,
+      road: { style: 'planks', fallback: 0xb98a55 },
+      boostAt: [{ u: 0.3, lat: 0 }, { u: 0.62, lat: 0 }],
     },
   ],
   features: ['Table ramp', 'Wind-up ladybird', 'Mud bath'],

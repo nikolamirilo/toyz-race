@@ -21,7 +21,7 @@ function roundRect(g, x, y, w, h, r) {
   g.closePath();
 }
 
-/** Road: u across (canvas x), v along (canvas y). styles: paving | mat | neon | planks | ice | gravel | dirt | felt | tiles | snow | sand */
+/** Road: u across (canvas x), v along (canvas y). styles: paving | mat | neon | planks | ice | gravel | dirt | felt | tiles | snow | sand | lake */
 export const drawRoad = (style) => (g, w, h) => {
   const S = {
     paving: { base: '#8d8983', sp: ['#7c7872', '#9d9992', '#a8a39b', '#6f6b66'], edge: '#f6f1e4', dash: '#ffd84a' },
@@ -35,6 +35,7 @@ export const drawRoad = (style) => (g, w, h) => {
     snow: { base: '#eef4fa', sp: ['#dfe9f4', '#ffffff', '#cfdceb', '#e6eef7'], edge: '#e53a2f', dash: null },
     sand: { base: '#e3c98f', sp: ['#d6ba7c', '#efdcaa', '#c9ab6c', '#f5e6bf'], edge: '#ffffff', dash: null },
     tiles: { base: '#e9e4dc', sp: [], edge: '#2b6fd6', dash: '#2b6fd6' },
+    lake: { base: '#bfe4f6', sp: ['#d6f0fb', '#a9d6ee', '#e9f8ff', '#98cbe6'], edge: '#ffffff', dash: null },
   }[style];
   g.fillStyle = S.base;
   g.fillRect(0, 0, w, h);
@@ -71,6 +72,22 @@ export const drawRoad = (style) => (g, w, h) => {
     g.fillStyle = '#a9a39a';
     for (let x = 0; x <= n; x++) g.fillRect(x * tw - 2, 0, 4, h);
     for (let y = 0; y <= 8; y++) g.fillRect(0, y * th - 2, w, 4);
+  } else if (style === 'lake') {
+    // clear frozen lake: smooth blue ice, frosty patches and white cracks
+    speckle(g, w, h, 5000, S.sp, 2, 7, 0.45);
+    g.globalAlpha = 0.22;
+    g.fillStyle = '#ffffff';
+    for (let k = 0; k < 18; k++) { g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 20 + Math.random() * 60, 8 + Math.random() * 30, Math.random() * 3, 0, 7); g.fill(); }
+    g.globalAlpha = 0.7;
+    g.strokeStyle = '#f4fbff';
+    for (let k = 0; k < 14; k++) {
+      let x = Math.random() * w, y = Math.random() * h;
+      g.lineWidth = 1 + Math.random() * 1.5;
+      g.beginPath(); g.moveTo(x, y);
+      for (let j = 0; j < 6; j++) { x += (Math.random() - 0.5) * 90; y += (Math.random() - 0.5) * 90; g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.globalAlpha = 1;
   } else {
     if (style === 'gravel' || style === 'dirt' || style === 'snow' || style === 'sand') {
       // packed path: coarse pebbles, no lane markings
