@@ -266,11 +266,17 @@ keyboard input, attract mode, championship flow, wiring events to UI + audio.
   installed: from then on everything except multiplayer runs with no network. Multiplayer needs the relay server, so
   while `navigator.onLine` is false the menu greys it out and refuses to host / join.
 - Updates (`registerType: 'prompt'`, src/pwa/register.js): while online the app checks for a new version at launch,
-  every 30 min, when the connection returns and when the app comes back to the foreground. A new version downloads in
-  the background and waits. It is switched to (one reload) only when that cannot interrupt a race: at launch before
-  the player touches anything, while the app is in the background on the title / main menu, or when the player taps
-  "Restart" on the update notice.
+  every 30 min, when the connection returns and when the app or its window comes back to the foreground. The launch
+  check is an explicit `registration.update()`: an installed app is mostly started cold, and the browser's own check on
+  opening the page can come late or not at all. A new version downloads in the background and waits. It is switched
+  to (one reload) only when that cannot interrupt a race: at launch before the player touches anything, while the app
+  is in the background on the title / main menu, or when the player taps "Update & restart".
+- `checkForUpdates()` runs a check on demand; `pwaStore` state also carries `downloading`, `checking` and `lastCheck`
+  (`'latest' | 'offline' | 'failed' | null`) for the Options row.
 - Notices (src/pwa/PwaLayer.jsx, title / main menu only): Install button (Chromium prompt, iOS instructions),
-  "Ready to play offline" once, "New version ready".
+  "Ready to play offline" once, "New version ready" with Update & restart / Later.
+- Options → "Updates" row (production builds only): shows the version and one button, Check now → Checking… →
+  Downloading… → Update & restart (or Up to date / Offline / Try again). An installed app has no reload button, so
+  this is the way to get a new version by hand.
 - `public/manifest.webmanifest`: fullscreen, landscape, icons incl. maskable, screenshots for the install dialog.
   The title screen shows the build version (`APP_VERSION` from src/flags.js).
