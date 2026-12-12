@@ -527,14 +527,15 @@ export class Powers {
     const t0 = pr && Number.isFinite(pr.t) ? pr.t : car.trackT || 0;
     const lat0 = pr && Number.isFinite(pr.lateral) ? pr.lateral : 0;
     const above = pr && Number.isFinite(pr.y) ? Math.max(0, car.pos.y - pr.y) : 0;
-    const s0 = track.sample(t0);
+    const br = pr ? pr.branch : car.branch;   // (blinks along the road it is on, a branch included)
+    const s0 = track.sample(t0, undefined, br);
     const h0 = Math.atan2(s0.tangent.x, s0.tangent.z);
     const ox = car.pos.x, oy = car.pos.y, oz = car.pos.z;
     // a free spot ~`distance` up the road, in the same lane
     let adv = P.distance, x = ox, y = oy, z = oz, h1 = h0, t1 = t0, lat = lat0;
     for (let tries = 0; tries < 6; tries++) {
       t1 = (t0 + adv / len) % 1;
-      const s1 = track.sample(t1);
+      const s1 = track.sample(t1, undefined, br);
       const lim = Math.max(0, s1.halfWidth - (car.radius || 1) - 0.4);
       lat = clamp(lat0, -lim, lim);
       x = s1.pos.x + s1.right.x * lat; z = s1.pos.z + s1.right.z * lat; y = s1.pos.y;
@@ -557,7 +558,7 @@ export class Powers {
     // what stays behind: an afterimage and a bolt along the road
     this._ghost(ox, oy, oz, car.heading, st.sclX || 1);
     for (let k = 0; k <= 16; k++) {
-      const sp = track.sample((t0 + ((adv / len) * k) / 16) % 1);
+      const sp = track.sample((t0 + ((adv / len) * k) / 16) % 1, undefined, br);
       race.fx.emit(sp.pos.x + sp.right.x * lat0 + (rnd() - 0.5) * 0.8, sp.pos.y + above + 0.5 + (rnd() - 0.5) * 0.5, sp.pos.z + sp.right.z * lat0 + (rnd() - 0.5) * 0.8,
         0, 0.5, 0, 0.35 + rnd() * 0.25, 0.7, 0.1, 0.35, 0.9, 1, 1, 0, 0);
     }

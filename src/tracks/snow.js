@@ -12,7 +12,7 @@ export const snow = {
   difficulty: 2,
   defaultLaps: 3,
   seed: 6606,
-  halfWidth: 7.5,
+  halfWidth: 9.5,
   cornerRadius: 22,
   startFrac: 0.45,
   waypoints: [[-120, -50, 0], [20, -70, 0], [120, -40, 2], [125, 40, 4], [40, 60, 2], [10, 10, 0.5], [-50, 70, 3], [-125, 30, 1]],
@@ -31,7 +31,7 @@ export const snow = {
     { t: 0.45, lat: 2, r: 0.8, kind: 'snowball' }, { t: 0.455, lat: -2, r: 0.8, kind: 'snowball' },
   ],
   rampAt: [
-    { t: 0.15, lat: -2 },
+    { t: 0.15, lat: 1.5 },
     // packed-snow table-top on the way down from the hill
     { t: 0.3988, lat: 2.5, type: 'table', pad: false, colors: { top: [0xffffff, 0xbfe0f7], side: 0x2b7de9 } },
   ],
@@ -39,11 +39,21 @@ export const snow = {
   // black ice right across the dip (the one place with no clean line), a snow drift and a frozen puddle
   surfacesAt: [
     { t0: 0.555, t1: 0.605, kind: 'ice', name: 'Black ice', full: true },
-    { t0: 0.3, t1: 0.335, lat0: 2, lat1: 7.5, kind: 'snow', name: 'Snow drift' },
-    { t0: 0.885, t1: 0.912, lat0: -7.5, lat1: -0.5, kind: 'ice', name: 'Frozen puddle' },
+    { t0: 0.3, t1: 0.335, lat0: 2, kind: 'snow', name: 'Snow drift' },
+    { t0: 0.885, t1: 0.912, lat1: -0.5, kind: 'ice', name: 'Frozen puddle' },
   ],
   hazardsAt: [
     { kind: 'snowball', name: 'Runaway snowball', mode: 'spin', path: 'cross', t: 0.73, radius: 1.6, speed: 10, wait: 4, roll: true, climb: 0.35, glow: 0x7fd0ff, draw: drawSnowball },
+  ],
+  // alternate route: a wooden toboggan run round the south side, over two bumps, that dodges the icy dip
+  branches: [
+    {
+      name: 'Toboggan Run', from: 0.465, to: 0.665, waypoints: [[22, 84], [-8, 84]], lead: 16,
+      road: { style: 'snow', fallback: 0xeef4fa, roughness: 0.85 },
+      humps: [{ at: 0.36, h: 1.5, len: 16 }, { at: 0.62, h: 1.3, len: 14 }],
+      boostAt: [{ u: 0.3, lat: 0 }],
+      pickupAt: [0.5],
+    },
   ],
   features: ['Table ramp', 'Runaway snowball', 'Black ice'],
   decorate,
@@ -121,7 +131,8 @@ function decorate(ctx) {
     b.box('gloss', s * 1.04, s * 0.2, s * 1.04, x, s * 0.4, z, 0xffffff, h);
   }, { name: 'present' });
   ctx.scatter(46, [-215, -140, 215, 150], 7, (x, z) => pine(x, z, 0.8 + r() * 0.8), { name: 'pine', solid: true });
-  ctx.scatter(70, [-215, -140, 215, 150], 4, (x, z, rad) => b.sphere('matte', rad * (1 + r()), x, 0, z, 0xffffff, 1.5, 0.45, 1.2, 10, 6), { name: 'drift', avoidSolids: false });
+  // (a drift's footprint is its full size: the road is wide now, a big one must not bulge over the kerb)
+  ctx.scatter(70, [-215, -140, 215, 150], () => 5 + r() * 7, (x, z, rad) => b.sphere('matte', rad / 1.5, x, 0, z, 0xffffff, 1.5, 0.45, 1.2, 10, 6), { name: 'drift', avoidSolids: false });
   ctx.scatterBeside(18, 0.8, 8, () => 1 + r() * 1.4, (x, z, rad) => rock(ctx, x, z, rad, 0xdfe8f2), { name: 'iceblock' });
 
   // ---- skyline: forest and mountains ----

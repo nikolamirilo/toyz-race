@@ -121,7 +121,7 @@ export class BigPaw {
     s.hint = pr.t;
     if (Number.isFinite(pr.y)) s.y = pr.y;
     const lat = pr.lateral, hw = pr.halfWidth;
-    const sp = track.sample(pr.t, _sOut);
+    const sp = track.sample(pr.t, _sOut, pr.branch);
     if (!sp || !sp.right) return;
     if (lat > hw || lat < -hw) {
       const over = lat > 0 ? lat - hw : lat + hw;

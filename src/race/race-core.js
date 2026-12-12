@@ -862,7 +862,7 @@ export class RaceCore {
     // wrong way: heading against the track direction while driving forward for > 1 s
     let wrong = false;
     if (!st.finished && car.speed > 2.5 && !(car.spinTime > 0)) {
-      const sp = this._sample(st.lastT);
+      const sp = this._sample(st.lastT, car.branch);
       const tg = sp && sp.tangent;
       if (tg) wrong = Math.sin(car.heading) * tg.x + Math.cos(car.heading) * tg.z < -0.25;
     }
@@ -888,8 +888,8 @@ export class RaceCore {
   }
 
   /** track.sample into a scratch object (valid until the next call) */
-  _sample(t) {
-    return (this._smp = this.track.sample(t, this._smp || undefined));
+  _sample(t, branch) {
+    return (this._smp = this.track.sample(t, this._smp || undefined, branch));
   }
 
   _rank() {
@@ -1274,21 +1274,21 @@ export class RaceCore {
   _rescue(st) {
     const car = st.car, track = this.track, len = track.length || 500;
     if (st.pup || st.eliminated) return false;
-    let t = st.lastT;
+    let t = st.lastT, br = car.branch ?? -1;  // (put back on the road it was on: a branch, if it took one)
     const pr = track.project(car.pos, st.lastT, this._prj);
     if (pr && Number.isFinite(pr.t)) {
       let d = pr.t - st.lastT;
       if (d > 0.5) d -= 1; else if (d < -0.5) d += 1;
-      if (Math.abs(d) * len < 60) t = pr.t;
+      if (Math.abs(d) * len < 60) { t = pr.t; br = pr.branch ?? -1; }
     }
     if (!Number.isFinite(t)) t = 0;
     const ox = car.pos.x, oy = car.pos.y, oz = car.pos.z;
-    let s = this._sample(t);
+    let s = this._sample(t, br);
     for (let k = 0; k < 6 && track.rampContact; k++) { // not on top of a ramp
       const rc = track.rampContact(s.pos.x, s.pos.z, 1.5);
       if (!rc || !rc.inside) break;
       t = (t + 8 / len) % 1;
-      s = this._sample(t);
+      s = this._sample(t, br);
     }
     car.placeAt(s.pos, Math.atan2(s.tangent.x, s.tangent.z), track);
     car.boostTime = 0; car.spinTime = 0; car.draft = 0;
@@ -1642,7 +1642,7 @@ export class RaceCore {
     const car = st.car, track = this.track, len = track.length || 500;
     if (car.onGround === false || Math.abs(car.controls.steer || 0) > 0.3) return false;
     const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
-    const sp = this._sample((st.lastT + Math.max(26, Math.abs(car.speed || 0) * 1.1) / len) % 1);
+    const sp = this._sample((st.lastT + Math.max(26, Math.abs(car.speed || 0) * 1.1) / len) % 1, car.branch);
     const tg = sp && sp.tangent;
     return !tg || fx * tg.x + fz * tg.z > 0.9;
   }

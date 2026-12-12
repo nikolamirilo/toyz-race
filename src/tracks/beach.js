@@ -14,7 +14,7 @@ export const beach = {
   difficulty: 4,
   defaultLaps: 3,
   seed: 4404,
-  halfWidth: 6.5,
+  halfWidth: 8.5,
   cornerRadius: 14,
   startFrac: 0.45,
   waypoints: [
@@ -42,12 +42,24 @@ export const beach = {
   ],
   ramp: { top: [0xff5e8a, 0xffd23a], side: 0x1f7f8c },
   surfacesAt: [
-    { t0: 0.1, t1: 0.135, lat0: -6.5, lat1: -1.5, kind: 'sand', name: 'Blown sand' },
-    { t0: 0.44, t1: 0.47, lat0: 0, lat1: 6.5, kind: 'sand', name: 'Collapsed sandcastle' },
-    { t0: 0.655, t1: 0.685, lat0: -6.5, lat1: -1, kind: 'spill', name: 'Tide pool', tint: 0x8fd6e0 },
+    { t0: 0.1, t1: 0.135, lat1: -1.5, kind: 'sand', name: 'Blown sand' },
+    { t0: 0.44, t1: 0.47, lat0: 0, kind: 'sand', name: 'Collapsed sandcastle' },
+    { t0: 0.655, t1: 0.685, lat1: -1, kind: 'spill', name: 'Tide pool', tint: 0x8fd6e0 },
   ],
   hazardsAt: [
     { kind: 'crab', name: 'Snappy crab', mode: 'spin', path: 'cross', t: 0.52, radius: 1.5, speed: 7.5, wait: 4.5, face: Math.PI / 2, bob: 0.16, bobRate: 12, glow: 0xff7a4a, draw: drawCrab },
+  ],
+  // alternate route: straight across the sandbar - much shorter, but the sand drags and the tide pool is slippery
+  branches: [
+    {
+      name: 'Sandbar', from: 0.4, to: 0.645, lead: 14,
+      road: { style: 'sand', fallback: 0xe3c98f, roughness: 1 },
+      surfacesAt: [
+        { u0: 0.24, u1: 0.42, lat1: 0.5, kind: 'sand', name: 'Soft sand' },
+        { u0: 0.58, u1: 0.74, lat0: -0.5, kind: 'spill', name: 'Rock pool', tint: 0x8fd6e0 },
+      ],
+      pickupAt: [0.5],
+    },
   ],
   features: ['Table ramp', 'Snappy crab', 'Soft sand'],
   decorate,

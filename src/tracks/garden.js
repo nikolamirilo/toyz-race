@@ -13,7 +13,7 @@ export const garden = {
   difficulty: 1,
   defaultLaps: 3,
   seed: 1101,
-  halfWidth: 9,
+  halfWidth: 11,
   cornerRadius: 30,
   startFrac: 0.45,
   waypoints: [[-110, -60, 0], [110, -60, 0], [130, 20, 1.5], [60, 70, 3.5], [0, 30, 1], [-60, 75, 2.5], [-130, 25, 0.5]],
@@ -40,12 +40,20 @@ export const garden = {
   ramp: { top: [0xffd21f, 0xe53a2f], side: 0x2e7d32 },
   // the hose left a mud bath and a puddle, and the lawn is creeping over the paving
   surfacesAt: [
-    { t0: 0.225, t1: 0.262, lat0: -9, lat1: -2, kind: 'mud', name: 'Mud bath' },
-    { t0: 0.54, t1: 0.58, lat0: 1.5, lat1: 9, kind: 'grass', name: 'Overgrown paving' },
-    { t0: 0.695, t1: 0.728, lat0: -9, lat1: -2.5, kind: 'spill', name: 'Hose puddle', tint: 0x8fd0f0 },
+    { t0: 0.225, t1: 0.262, lat1: -2, kind: 'mud', name: 'Mud bath' },
+    { t0: 0.54, t1: 0.58, lat0: 1.5, kind: 'grass', name: 'Overgrown paving' },
+    { t0: 0.695, t1: 0.728, lat1: -2.5, kind: 'spill', name: 'Hose puddle', tint: 0x8fd0f0 },
   ],
   hazardsAt: [
-    { kind: 'ladybird', name: 'Wind-up ladybird', mode: 'bump', path: 'cross', t: 0.775, radius: 1.5, speed: 8, wait: 4.5, bob: 0.18, glow: 0xff4b3a, draw: drawLadybird },
+    { kind: 'ladybird', name: 'Wind-up ladybird', mode: 'bump', path: 'cross', t: 0.775, radius: 1.5, speed: 9.6, wait: 4.5, bob: 0.18, glow: 0xff4b3a, draw: drawLadybird },
+  ],
+  // alternate route: a gravel garden path that skips the S-bend and the hilltop hump, round the flower bed
+  branches: [
+    {
+      name: 'Garden Path', from: 0.405, to: 0.625, waypoints: [[22, 88], [-24, 88, { r: 20 }]], leadRadius: 26, lead: 22,
+      road: { style: 'gravel', fallback: 0xcbbfa6 },
+      pickupAt: [0.5],
+    },
   ],
   features: ['Table ramp', 'Wind-up ladybird', 'Mud bath'],
   decorate,

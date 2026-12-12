@@ -21,7 +21,7 @@ function roundRect(g, x, y, w, h, r) {
   g.closePath();
 }
 
-/** Road: u across (canvas x), v along (canvas y). styles: paving | mat | neon | planks | ice */
+/** Road: u across (canvas x), v along (canvas y). styles: paving | mat | neon | planks | ice | gravel | dirt | felt | tiles | snow | sand */
 export const drawRoad = (style) => (g, w, h) => {
   const S = {
     paving: { base: '#8d8983', sp: ['#7c7872', '#9d9992', '#a8a39b', '#6f6b66'], edge: '#f6f1e4', dash: '#ffd84a' },
@@ -29,6 +29,12 @@ export const drawRoad = (style) => (g, w, h) => {
     neon: { base: '#0f1228', sp: ['#141837', '#0b0d1e', '#1a1f45'], edge: '#27f0ff', dash: '#ff3fd0' },
     ice: { base: '#8fb0cc', sp: ['#7fa2c0', '#a5c2db', '#6f94b5', '#bcd3e6'], edge: '#1f5fbf', dash: '#e8f2fb' },
     planks: { base: '#b98a55', sp: ['#a97b49', '#c79a63'], edge: '#fbf6ea', dash: '#fbf6ea' },
+    gravel: { base: '#cbbfa6', sp: ['#b5a88e', '#ddd3bd', '#a8997c', '#e9e2d2', '#8f826b'], edge: '#ffffff', dash: null },
+    dirt: { base: '#8a6a48', sp: ['#7a5b3c', '#9b7a55', '#6c4f33', '#a8875f'], edge: '#f2e6cf', dash: null },
+    felt: { base: '#2f7a4a', sp: ['#2a6f43', '#358552', '#276640'], edge: '#ffe07a', dash: '#ffe07a' },
+    snow: { base: '#eef4fa', sp: ['#dfe9f4', '#ffffff', '#cfdceb', '#e6eef7'], edge: '#e53a2f', dash: null },
+    sand: { base: '#e3c98f', sp: ['#d6ba7c', '#efdcaa', '#c9ab6c', '#f5e6bf'], edge: '#ffffff', dash: null },
+    tiles: { base: '#e9e4dc', sp: [], edge: '#2b6fd6', dash: '#2b6fd6' },
   }[style];
   g.fillStyle = S.base;
   g.fillRect(0, 0, w, h);
@@ -54,8 +60,32 @@ export const drawRoad = (style) => (g, w, h) => {
       g.fillStyle = '#4b3520';
       for (const x of [20, w - 24, w / 2 - 2]) { g.beginPath(); g.arc(x, i * ph + ph / 2, 3, 0, 7); g.fill(); }
     }
+  } else if (style === 'tiles') {
+    // chequer of big floor tiles with grout
+    const n = 4, tw = w / n, th = h / 8;
+    for (let y = 0; y < 8; y++) for (let x = 0; x < n; x++) {
+      g.fillStyle = (x + y) % 2 ? '#e9e4dc' : '#cfd8e6';
+      g.fillRect(x * tw, y * th, tw, th);
+    }
+    speckle(g, w, h, 2500, ['#d9d3c9', '#f6f2ec', '#bfc8d6'], 1, 2, 0.35);
+    g.fillStyle = '#a9a39a';
+    for (let x = 0; x <= n; x++) g.fillRect(x * tw - 2, 0, 4, h);
+    for (let y = 0; y <= 8; y++) g.fillRect(0, y * th - 2, w, 4);
   } else {
-    speckle(g, w, h, 9000, S.sp, 1, 3, 0.55);
+    if (style === 'gravel' || style === 'dirt' || style === 'snow' || style === 'sand') {
+      // packed path: coarse pebbles, no lane markings
+      speckle(g, w, h, 16000, S.sp, 1.5, style === 'gravel' ? 6 : 4, 0.8);
+      g.globalAlpha = 0.18;
+      g.fillStyle = { gravel: '#7d705a', dirt: '#4d3520', snow: '#9fb4cc', sand: '#a88a52' }[style];
+      for (const x of [0.32, 0.68]) g.fillRect(x * w - 14, 0, 28, h); // worn wheel ruts
+      g.globalAlpha = 1;
+    } else speckle(g, w, h, 9000, S.sp, 1, 3, 0.55);
+    if (style === 'felt') {
+      g.globalAlpha = 0.08;
+      g.fillStyle = '#000000';
+      for (let k = 0; k < 1400; k++) g.fillRect(Math.random() * w, Math.random() * h, 1, 6 + Math.random() * 10);
+      g.globalAlpha = 1;
+    }
     if (style === 'neon') {
       g.strokeStyle = 'rgba(80,110,255,0.16)';
       g.lineWidth = 2;
@@ -69,7 +99,7 @@ export const drawRoad = (style) => (g, w, h) => {
       g.globalAlpha = 1;
     }
     // tyre marks
-    g.globalAlpha = 0.1;
+    g.globalAlpha = S.dash === null ? 0 : 0.1;
     g.fillStyle = '#000';
     for (const x of [0.3, 0.36, 0.63, 0.7]) g.fillRect(x * w - 7, 0, 14, h);
     g.globalAlpha = 1;
@@ -83,9 +113,11 @@ export const drawRoad = (style) => (g, w, h) => {
   g.fillRect(w * 0.94, 0, w * 0.025, h);
   // centre dashes (2 per tile)
   if (glow) g.shadowColor = S.dash;
-  g.fillStyle = S.dash;
-  g.fillRect(w * 0.488, h * 0.06, w * 0.024, h * 0.26);
-  g.fillRect(w * 0.488, h * 0.56, w * 0.024, h * 0.26);
+  if (S.dash) {
+    g.fillStyle = S.dash;
+    g.fillRect(w * 0.488, h * 0.06, w * 0.024, h * 0.26);
+    g.fillRect(w * 0.488, h * 0.56, w * 0.024, h * 0.26);
+  }
   g.globalAlpha = 1;
   g.shadowBlur = 0;
 };
@@ -409,4 +441,35 @@ export const drawHazardStripes = (color = '#ffd21f') => (g, w, h) => {
   }
   g.fillStyle = '#1b1b22';
   g.fillRect(0, 0, w, 6); g.fillRect(0, h - 6, w, 6);
+};
+
+/**
+ * Fork sign: the main road's straight-on arrow on one half, the branch's name and an arrow bending toward it on
+ * the other. side = +1: the branch leaves to the right (canvas right), -1: to the left.
+ */
+export const drawForkSign = (name, side, bg = '#1c2140', fg = '#ffffff', accent = '#ffd21f') => (g, w, h) => {
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.strokeStyle = accent; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
+  const half = w / 2, mainX = side > 0 ? half * 0.5 : half * 1.5, brX = side > 0 ? half * 1.5 : half * 0.5;
+  g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(half - 3, 18, 6, h - 36);
+  // straight-on arrow (the main road)
+  const arrow = (x, y, ang, len, col) => {
+    g.save(); g.translate(x, y); g.rotate(ang);
+    g.fillStyle = col;
+    g.beginPath();
+    g.moveTo(0, -len * 0.5); g.lineTo(len * 0.32, -len * 0.12); g.lineTo(len * 0.12, -len * 0.12); g.lineTo(len * 0.12, len * 0.5);
+    g.lineTo(-len * 0.12, len * 0.5); g.lineTo(-len * 0.12, -len * 0.12); g.lineTo(-len * 0.32, -len * 0.12);
+    g.closePath(); g.fill();
+    g.restore();
+  };
+  arrow(mainX, h / 2, 0, h * 0.7, fg);
+  // the branch: bent arrow + name
+  arrow(brX + (side > 0 ? -half * 0.3 : half * 0.3), h / 2, side * 0.75, h * 0.62, accent);
+  const text = String(name || '').toUpperCase();
+  let fs = h * 0.3;
+  g.font = `900 ${Math.floor(fs)}px "Arial Black", Impact, sans-serif`;
+  while (g.measureText(text).width > half * 0.62 && fs > 10) { fs -= 2; g.font = `900 ${Math.floor(fs)}px "Arial Black", Impact, sans-serif`; }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = fg;
+  g.fillText(text, brX + (side > 0 ? half * 0.16 : -half * 0.16), h / 2 + 2);
 };

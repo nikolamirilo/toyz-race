@@ -143,7 +143,7 @@ function loadTrack(id) {
   // centre at halfWidth - radius, so widen the physics band until bodywork just touches the wall.
   const pad = Math.min(1.3, track.wallOffset - 0.2);
   const sample0 = track.sample, project0 = track.project;
-  track.sample = (t, out) => { const r = sample0(t, out); r.halfWidth += pad; return r; };
+  track.sample = (t, out, branch) => { const r = sample0(t, out, branch); r.halfWidth += pad; return r; };
   track.project = (p, hint, out) => { const r = project0(p, hint, out); r.halfWidth += pad; return r; };
   if (track.sun) track.sun.castShadow = game.quality !== 'low';
   gfx.prepareTrack(track);
@@ -891,7 +891,7 @@ function resetPlayer() {
   const race = game.race;
   if (!race || race.state !== 'racing') return;
   const car = race.player;
-  const s = game.track.sample(car.trackT);
+  const s = game.track.sample(car.trackT, undefined, car.branch);
   car.placeAt(s.pos.clone(), Math.atan2(s.tangent.x, s.tangent.z), game.track);
   gameCam.snap();
 }

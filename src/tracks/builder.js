@@ -163,80 +163,333 @@ export function buildCenterline(def) {
   const cx = cxs / N, cz = czs / N;
   let radius = 0;
   for (let i = 0; i < N; i++) radius = Math.max(radius, Math.hypot(px[i] - cx, pz[i] - cz));
-  const line = { N, L, seg, px, py, pz, hw, tx, ty, tz, rx, rz, head, curv, maxHW, cx, cz, radius };
+  const line = { N, L, seg, px, py, pz, hw, tx, ty, tz, rx, rz, head, curv, maxHW, cx, cz, radius, closed: true, index: -1, t0: 0, t1: 1 };
   def._line = line;
   return line;
 }
 
-function makeSample(line) {
-  const { N, px, py, pz, hw, tx, ty, tz, rx, rz } = line;
-  return function sample(t, out) {
-    t = t - Math.floor(t);
-    const f = t * N;
-    let i = Math.floor(f);
-    if (i >= N) i = N - 1;
-    const a = f - i, j = (i + 1) % N, b = 1 - a;
-    const o = out || { pos: new THREE.Vector3(), tangent: new THREE.Vector3(), right: new THREE.Vector3(), halfWidth: 0 };
-    o.pos.set(px[i] * b + px[j] * a, py[i] * b + py[j] * a, pz[i] * b + pz[j] * a);
-    o.tangent.set(tx[i] * b + tx[j] * a, ty[i] * b + ty[j] * a, tz[i] * b + tz[j] * a).normalize();
-    o.right.set(rx[i] * b + rx[j] * a, 0, rz[i] * b + rz[j] * a).normalize();
-    o.halfWidth = hw[i] * b + hw[j] * a;
-    return o;
-  };
+// ---------------------------------------------------------------------------------------------
+// Branches: alternative roads that leave the main loop at main t = `from` and join it again at `to`.
+//   def.branches: [{ name, from, to, waypoints: [[x, z, { r }?], ...], halfWidth, cornerRadius,
+//                    lead, leadOut, humps: [{ at, h, len }], road: { style }, sign, ...features }]
+// A branch starts ON the main centreline, along the main tangent, runs `lead` units, then follows its
+// filleted waypoints and comes back the same way, so both roads overlap at the ends and split in a Y.
+// Positions on a branch report the main-loop t they stand for (main's own t where the two roads overlap,
+// linear in branch length in between), so lap counting, positions and progress work unchanged; `branch`
+// says which road it is.
+// ---------------------------------------------------------------------------------------------
+
+/** Distance along the curve between consecutive samples of a branch line and its framing. */
+function frameOpenLine(line) {
+  const { N, seg, px, py, pz } = line;
+  const tx = new Float64Array(N), ty = new Float64Array(N), tz = new Float64Array(N);
+  const rx = new Float64Array(N), rz = new Float64Array(N), head = new Float64Array(N), curv = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1);
+    const ex = px[b] - px[a], ey = py[b] - py[a], ez = pz[b] - pz[a];
+    const l = Math.hypot(ex, ey, ez), lh = Math.hypot(ex, ez);
+    tx[i] = ex / l; ty[i] = ey / l; tz[i] = ez / l;
+    rx[i] = -ez / lh; rz[i] = ex / lh;
+    head[i] = Math.atan2(ex, ez);
+  }
+  for (let i = 0; i < N; i++) {
+    const a = Math.max(0, i - 2), b = Math.min(N - 1, i + 2);
+    let d = head[b] - head[a];
+    while (d > Math.PI) d -= TAU;
+    while (d < -Math.PI) d += TAU;
+    curv[i] = b > a ? d / ((b - a) * seg) : 0;
+  }
+  Object.assign(line, { tx, ty, tz, rx, rz, head, curv });
 }
 
-function makeProject(line) {
-  const { N, px, py, pz, hw, rx, rz } = line;
-  const WIN = Math.max(24, Math.round(N * 0.04));
-  const farSq = (line.maxHW * 2 + 15) ** 2;
-  return function project(pos, hintT, out) {
-    const x = pos.x, z = pos.z;
-    let best = -1, bd = Infinity;
-    if (hintT !== undefined && hintT !== null && hintT === hintT) {
-      const c = Math.floor((hintT - Math.floor(hintT)) * N);
-      for (let k = -WIN; k <= WIN; k++) {
-        let i = c + k;
-        if (i < 0) i += N; else if (i >= N) i -= N;
-        const ex = x - px[i], ez = z - pz[i], d = ex * ex + ez * ez;
-        if (d < bd) { bd = d; best = i; }
-      }
-      if (bd > farSq) best = -1; // lost (teleport / respawn): fall back to a global search
+/** Branch centrelines of a track (cached on the def, like the main line). */
+export function buildBranches(def) {
+  if (def._branches) return def._branches;
+  const main = buildCenterline(def);
+  const out = (def.branches || []).map((b, index) => buildBranchLine(def, main, b, index));
+  def._branches = out;
+  return out;
+}
+
+function buildBranchLine(def, main, b, index) {
+  const tag = `track ${def.id}: branch ${index}${b.name ? ` '${b.name}'` : ''}`;
+  const t0 = b.from, t1 = b.to;
+  if (!(t0 > 0.03 && t1 < 0.97 && t1 - t0 > 0.04)) throw new Error(`${tag}: needs 0.03 < from < to < 0.97`);
+  const sm = makeSample(main, []);
+  const s0 = sm(t0), s1 = sm(t1);
+  const hl0 = Math.hypot(s0.tangent.x, s0.tangent.z), hl1 = Math.hypot(s1.tangent.x, s1.tangent.z);
+  const T0x = s0.tangent.x / hl0, T0z = s0.tangent.z / hl0, T1x = s1.tangent.x / hl1, T1z = s1.tangent.z / hl1;
+  const hwB = b.halfWidth ?? Math.round(def.halfWidth * 0.8 * 2) / 2;
+  const R = b.cornerRadius || def.cornerRadius;
+  const lead0 = b.lead ?? 24, lead1 = b.leadOut ?? lead0;
+  // ---- polyline: junction, lead-in corner, waypoints, lead-out corner, junction ----
+  const V = [{ x: s0.pos.x, z: s0.pos.z, r: 0 }, { x: s0.pos.x + T0x * lead0, z: s0.pos.z + T0z * lead0, r: b.leadRadius || R }];
+  for (const w of b.waypoints || []) V.push({ x: w[0], z: w[1], r: (w[2] && w[2].r) || R });
+  V.push({ x: s1.pos.x - T1x * lead1, z: s1.pos.z - T1z * lead1, r: b.leadRadius || R }, { x: s1.pos.x, z: s1.pos.z, r: 0 });
+  const C = [];
+  for (let i = 1; i < V.length - 1; i++) {
+    const A = V[i - 1], P = V[i], B = V[i + 1];
+    let d1x = P.x - A.x, d1z = P.z - A.z, d2x = B.x - P.x, d2z = B.z - P.z;
+    const l1 = Math.hypot(d1x, d1z), l2 = Math.hypot(d2x, d2z);
+    d1x /= l1; d1z /= l1; d2x /= l2; d2z /= l2;
+    const cross = d1x * d2z - d1z * d2x, dot = d1x * d2x + d1z * d2z;
+    const theta = Math.atan2(Math.abs(cross), dot), sign = cross >= 0 ? 1 : -1;
+    const T = P.r * Math.tan(theta / 2);
+    C.push({ P, d1x, d1z, d2x, d2z, theta, sign, T, sx: P.x - d1x * T, sz: P.z - d1z * T });
+  }
+  for (let k = 0; k < V.length - 1; k++) {
+    const len = Math.hypot(V[k + 1].x - V[k].x, V[k + 1].z - V[k].z);
+    const used = (k > 0 ? C[k - 1].T : 0) + (k < C.length ? C[k].T : 0);
+    if (len - used < 1) throw new Error(`${tag}: corners overlap on leg ${k} (free straight ${(len - used).toFixed(1)}; lower the radius or move a waypoint)`);
+  }
+  const pts = [[V[0].x, V[0].z]];
+  for (const c of C) {
+    if (c.theta < 1e-4) { pts.push([c.P.x, c.P.z]); continue; }
+    const r = c.P.r;
+    const cx = c.sx - c.d1z * c.sign * r, cz = c.sz + c.d1x * c.sign * r;
+    const a0 = Math.atan2(c.sz - cz, c.sx - cx);
+    const steps = Math.max(2, Math.ceil((c.theta * r) / 0.8));
+    for (let k = 0; k <= steps; k++) {
+      const a = a0 + (c.sign * c.theta * k) / steps;
+      pts.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]);
     }
-    if (best < 0) {
-      bd = Infinity;
+  }
+  pts.push([V[V.length - 1].x, V[V.length - 1].z]);
+  // ---- uniform resample by arc length ----
+  const cum = [0];
+  for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+  const L = cum[cum.length - 1];
+  const N = Math.max(40, Math.round(L / 0.7)) + 1, seg = L / (N - 1);
+  const px = new Float64Array(N), py = new Float64Array(N), pz = new Float64Array(N), hw = new Float64Array(N).fill(hwB);
+  for (let i = 0, k = 0; i < N; i++) {
+    const s = i * seg;
+    while (k < pts.length - 2 && cum[k + 1] < s) k++;
+    const d = cum[k + 1] - cum[k], a = d > 1e-9 ? Math.min(1, Math.max(0, (s - cum[k]) / d)) : 0;
+    px[i] = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * a;
+    pz[i] = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * a;
+  }
+  // ---- heights: exactly the main road's where the two overlap, its own profile once clear of it ----
+  const edgeTot = (def.edge?.kerb ?? 0.9) + (def.edge?.wall ?? 0.6);
+  const projY = new Float64Array(N), projLat = new Float64Array(N), projT = new Float64Array(N);
+  const pr = {};
+  let hint = t0 * main.N, iA = -1, iB = -1;
+  for (let i = 0; i < N; i++) {
+    nearestOnLine(main, px[i], pz[i], hint, MAIN_WIN(main), (main.maxHW * 2 + 15) ** 2, true, pr);
+    hint = pr.idx;
+    projY[i] = pr.y; projLat[i] = pr.lateral;
+    let pt = pr.idx / main.N;
+    if (pt < t0 - 0.5) pt += 1; else if (pt > t0 + 0.5) pt -= 1;
+    projT[i] = pt;
+    if (Math.abs(pr.lateral) > pr.hw + hwB + 2 * edgeTot) { if (iA < 0) iA = i; iB = i; }
+  }
+  if (iA < 0 || iB - iA < 10) throw new Error(`${tag}: never gets clear of the main road`);
+  const sA = iA * seg, sB = iB * seg, blend = Math.min(18, (sB - sA) / 3);
+  const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  for (let i = 0; i < N; i++) {
+    const s = i * seg;
+    const k = smooth((s - sA) / blend) * smooth((sB - s) / blend);
+    let own = projY[iA] + ((projY[iB] - projY[iA]) * Math.min(1, Math.max(0, (s - sA) / (sB - sA))));
+    for (const h of b.humps || []) {
+      const d = Math.abs(s - h.at * L), half = h.len / 2;
+      if (d < half) own += h.h * 0.5 * (1 + Math.cos((Math.PI * d) / half));
+    }
+    py[i] = Math.max(ROAD_BASE_Y, projY[i] * (1 - k) + own * k);
+  }
+  // ---- racing parameter along it: the main road's own t while the branch runs on top of it (so progress does
+  // not skip where a car changes road), stretched evenly over the part that leaves it ----
+  const tb = new Float64Array(N);
+  let jA = 0, jB = N - 1;
+  // (followed for as long as any of the branch road overlaps the main road: a car can be handed over there)
+  const reachM = main.maxHW + hwB;
+  while (jA < N - 1 && Math.abs(projLat[jA + 1]) <= reachM && projT[jA + 1] > projT[jA]) jA++;
+  while (jB > jA + 1 && Math.abs(projLat[jB - 1]) <= reachM && projT[jB - 1] < projT[jB]) jB--;
+  const tA = jA === 0 ? t0 : projT[jA], tB = jB === N - 1 ? t1 : projT[jB];
+  if (!(tB > tA)) throw new Error(`${tag}: its ends do not run forward along the main road`);
+  for (let i = 0; i < N; i++) {
+    if (i <= jA) tb[i] = i === 0 ? t0 : projT[i];
+    else if (i >= jB) tb[i] = i === N - 1 ? t1 : projT[i];
+    else tb[i] = tA + ((tB - tA) * (i - jA)) / (jB - jA);
+  }
+  for (let i = 1; i < N; i++) if (!(tb[i] > tb[i - 1])) tb[i] = tb[i - 1] + 1e-9;
+  if (tb[N - 1] > t1) throw new Error(`${tag}: racing parameter runs past its end`);
+  tb[N - 1] = t1;
+  const line = {
+    N, L, seg, px, py, pz, hw, tb, maxHW: hwB, closed: false, index, t0, t1, name: b.name || `Branch ${index + 1}`, def: b,
+    sA, sB, side: Math.sign(projLat[iA]) || 1, sideOut: Math.sign(projLat[iB]) || 1, span: (t1 - t0) * main.L,
+  };
+  frameOpenLine(line);
+  return line;
+}
+
+const MAIN_WIN = (line) => Math.max(24, Math.round(line.N * 0.04));
+
+/** Branch: racing parameter t at fractional sample index f. */
+export function branchT(B, f) {
+  if (f <= 0) return B.tb[0];
+  if (f >= B.N - 1) return B.tb[B.N - 1];
+  const i = Math.floor(f), a = f - i;
+  return B.tb[i] + (B.tb[i + 1] - B.tb[i]) * a;
+}
+/** Branch: fractional sample index at racing parameter t (t0 <= t <= t1). */
+export function branchIndex(B, t) {
+  const tb = B.tb;
+  if (t <= tb[0]) return 0;
+  if (t >= tb[B.N - 1]) return B.N - 1;
+  let lo = 0, hi = B.N - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tb[m] <= t) lo = m; else hi = m; }
+  return lo + (t - tb[lo]) / (tb[hi] - tb[lo]);
+}
+
+/**
+ * Nearest point of a line (main loop or branch) to (x, z), written to `r`: idx (fractional sample index),
+ * lateral, y, hw, rx/rz (unit right vector there), beyond (an open line's end was passed), d2.
+ * hint >= 0: search a window of ±win samples around that index first; when nothing there is within far2,
+ * search the whole line if `global`, else return false. hint < 0: global search (coarse-to-fine on branches).
+ */
+function nearestOnLine(line, x, z, hint, win, far2, global, r) {
+  const { N, px, pz, closed } = line;
+  let best = -1, bd = Infinity;
+  if (hint >= 0) {
+    const c = Math.round(hint);
+    for (let k = -win; k <= win; k++) {
+      let i = c + k;
+      if (closed) { if (i < 0) i += N; else if (i >= N) i -= N; } else if (i < 0 || i >= N) continue;
+      const ex = x - px[i], ez = z - pz[i], d = ex * ex + ez * ez;
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (bd > far2) { if (!global) return false; best = -1; }
+  }
+  if (best < 0) {
+    bd = Infinity;
+    if (closed) {
       for (let i = 0; i < N; i++) {
         const ex = x - px[i], ez = z - pz[i], d = ex * ex + ez * ez;
         if (d < bd) { bd = d; best = i; }
       }
+    } else {
+      // coarse pass every 4th sample, then the neighbourhood of the best one
+      for (let i = 0; i < N; i += 4) {
+        const ex = x - px[i], ez = z - pz[i], d = ex * ex + ez * ez;
+        if (d < bd) { bd = d; best = i; }
+      }
+      const c = best;
+      for (let i = Math.max(0, c - 6); i <= Math.min(N - 1, c + 6); i++) {
+        const ex = x - px[i], ez = z - pz[i], d = ex * ex + ez * ez;
+        if (d < bd) { bd = d; best = i; }
+      }
     }
-    // refine on the two segments touching the nearest sample
-    const i0 = best === 0 ? N - 1 : best - 1, i2 = best === N - 1 ? 0 : best + 1;
-    let ax = px[i0], az = pz[i0], sx = px[best] - ax, sz = pz[best] - az;
-    let uA = ((x - ax) * sx + (z - az) * sz) / (sx * sx + sz * sz);
-    uA = uA < 0 ? 0 : uA > 1 ? 1 : uA;
-    let qx = ax + sx * uA - x, qz = az + sz * uA - z;
-    const dA = qx * qx + qz * qz;
-    ax = px[best]; az = pz[best]; sx = px[i2] - ax; sz = pz[i2] - az;
-    let uB = ((x - ax) * sx + (z - az) * sz) / (sx * sx + sz * sz);
-    uB = uB < 0 ? 0 : uB > 1 ? 1 : uB;
-    qx = ax + sx * uB - x; qz = az + sz * uB - z;
-    const dB = qx * qx + qz * qz;
-    let j, k, u;
-    if (dA < dB) { j = i0; k = best; u = uA; } else { j = best; k = i2; u = uB; }
-    const w = 1 - u;
-    const cx = px[j] * w + px[k] * u, cz = pz[j] * w + pz[k] * u;
-    let Rx = rx[j] * w + rx[k] * u, Rz = rz[j] * w + rz[k] * u;
-    const rl = Math.hypot(Rx, Rz) || 1;
-    Rx /= rl; Rz /= rl;
-    let t = (j + u) / N;
-    if (t >= 1) t -= 1;
-    const o = out || {};
-    o.t = t;
-    o.lateral = (x - cx) * Rx + (z - cz) * Rz;
-    o.y = py[j] * w + py[k] * u;
-    o.halfWidth = hw[j] * w + hw[k] * u;
+  }
+  // refine on the segments touching the nearest sample
+  const hasA = closed || best > 0, hasB = closed || best < N - 1;
+  let dA = Infinity, dB = Infinity, uA = 0, uB = 0, pA = 0, pB = 0;
+  if (hasA) {
+    const i0 = best === 0 ? N - 1 : best - 1;
+    const ax = px[i0], az = pz[i0], sx = px[best] - ax, sz = pz[best] - az;
+    pA = ((x - ax) * sx + (z - az) * sz) / (sx * sx + sz * sz);
+    uA = pA < 0 ? 0 : pA > 1 ? 1 : pA;
+    const qx = ax + sx * uA - x, qz = az + sz * uA - z;
+    dA = qx * qx + qz * qz;
+  }
+  if (hasB) {
+    const i2 = best === N - 1 ? 0 : best + 1;
+    const ax = px[best], az = pz[best], sx = px[i2] - ax, sz = pz[i2] - az;
+    pB = ((x - ax) * sx + (z - az) * sz) / (sx * sx + sz * sz);
+    uB = pB < 0 ? 0 : pB > 1 ? 1 : pB;
+    const qx = ax + sx * uB - x, qz = az + sz * uB - z;
+    dB = qx * qx + qz * qz;
+  }
+  let j, k, u, p;
+  if (dA < dB) { j = best === 0 ? N - 1 : best - 1; k = best; u = uA; p = pA; } else { j = best; k = best === N - 1 ? 0 : best + 1; u = uB; p = pB; }
+  const w = 1 - u;
+  const cx = px[j] * w + px[k] * u, cz = pz[j] * w + pz[k] * u;
+  let Rx = line.rx[j] * w + line.rx[k] * u, Rz = line.rz[j] * w + line.rz[k] * u;
+  const rl = Math.hypot(Rx, Rz) || 1;
+  Rx /= rl; Rz /= rl;
+  r.idx = j + u;
+  r.lateral = (x - cx) * Rx + (z - cz) * Rz;
+  r.y = line.py[j] * w + line.py[k] * u;
+  r.hw = line.hw[j] * w + line.hw[k] * u;
+  r.rx = Rx; r.rz = Rz;
+  r.d2 = Math.min(dA, dB);
+  r.beyond = !closed && ((j === 0 && p < -1e-6) || (k === N - 1 && p > 1 + 1e-6));
+  return true;
+}
+
+/** sample(t, out, branch): point of the main loop at t, or of branch `branch` when t lies in its range. */
+function makeSample(main, branches) {
+  return function sample(t, out, branch) {
+    t = t - Math.floor(t);
+    const o = out || { pos: new THREE.Vector3(), tangent: new THREE.Vector3(), right: new THREE.Vector3(), halfWidth: 0 };
+    let line = main, i, j, a;
+    const B = typeof branch === 'number' && branch >= 0 ? branches[branch] : null;
+    if (B && t >= B.t0 && t <= B.t1) {
+      line = B;
+      const f = branchIndex(B, t);
+      i = Math.min(B.N - 2, Math.floor(f)); a = f - i; j = i + 1;
+    } else {
+      const N = main.N, f = t * N;
+      i = Math.floor(f);
+      if (i >= N) i = N - 1;
+      a = f - i; j = (i + 1) % N;
+    }
+    const { px, py, pz, hw, tx, ty, tz, rx, rz } = line;
+    const b = 1 - a;
+    o.pos.set(px[i] * b + px[j] * a, py[i] * b + py[j] * a, pz[i] * b + pz[j] * a);
+    o.tangent.set(tx[i] * b + tx[j] * a, ty[i] * b + ty[j] * a, tz[i] * b + tz[j] * a).normalize();
+    o.right.set(rx[i] * b + rx[j] * a, 0, rz[i] * b + rz[j] * a).normalize();
+    o.halfWidth = hw[i] * b + hw[j] * a;
+    o.branch = line === main ? -1 : B.index;
     return o;
   };
+}
+
+/**
+ * project(pos, hintT, out) -> { t, lateral, y, halfWidth, branch, rx, rz }: the nearest road under (x, z).
+ * Where roads overlap (a fork / merge) the one the point is deepest inside wins, so the drivable area is
+ * the union of all roads and a car outside every road is pushed back into the nearest one.
+ */
+function makeProject(main, branches) {
+  const N = main.N, WIN = MAIN_WIN(main), farSq = (main.maxHW * 2 + 15) ** 2;
+  const rm = {}, rb = {}, keep = {};
+  for (const B of branches) B.margin = 6 / main.L;
+  return function project(pos, hintT, out) {
+    const x = pos.x, z = pos.z;
+    const hinted = hintT !== undefined && hintT !== null && hintT === hintT;
+    const ht = hinted ? hintT - Math.floor(hintT) : 0;
+    let bb = -1, be = Infinity;
+    for (let k = 0; k < branches.length; k++) {
+      const B = branches[k];
+      if (hinted && (ht < B.t0 - B.margin || ht > B.t1 + B.margin)) continue;
+      nearestOnLine(B, x, z, -1, 0, 0, true, rb);
+      if (rb.beyond || rb.d2 > (B.maxHW + 25) ** 2) continue;
+      const e = Math.abs(rb.lateral) - rb.hw;
+      if (e < be) { be = e; bb = k; Object.assign(keep, rb); }
+    }
+    // the main loop: a lost hint falls back to a global search, unless the point is clearly on a branch
+    const okMain = nearestOnLine(main, x, z, hinted ? ht * N : -1, WIN, farSq, !(bb >= 0 && be < 2), rm);
+    const o = out || {};
+    if (bb >= 0 && (!okMain || be < Math.abs(rm.lateral) - rm.hw)) {
+      const B = branches[bb];
+      o.t = branchT(B, keep.idx);
+      // (still over the main road's surface: that one is drawn on top, so its height is the ground here)
+      o.lateral = keep.lateral; o.y = okMain && Math.abs(rm.lateral) < rm.hw ? rm.y : keep.y; o.halfWidth = keep.hw;
+      o.branch = bb; o.rx = keep.rx; o.rz = keep.rz;
+      return o;
+    }
+    let t = rm.idx / N;
+    if (t >= 1) t -= 1;
+    o.t = t;
+    o.lateral = rm.lateral; o.y = rm.y; o.halfWidth = rm.hw;
+    o.branch = -1; o.rx = rm.rx; o.rz = rm.rz;
+    return o;
+  };
+}
+
+/** |lateral| - halfWidth of (x, z) against one line (negative = on that road), Infinity past an open end. */
+function bandExcess(line, x, z, r) {
+  nearestOnLine(line, x, z, -1, 0, 0, true, r);
+  if (r.beyond) return Infinity;
+  return Math.abs(r.lateral) - r.hw;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -286,8 +539,11 @@ export class TrackContext {
     this.ramps = [];
     this.edge = { kerb: 0.9, wall: 0.6, ...(def.edge || {}) };
     this.edgeTotal = this.edge.kerb + this.edge.wall;
-    this.sample = makeSample(this.line);
-    this.project = makeProject(this.line);
+    this.branches = buildBranches(def);
+    this.lines = [this.line, ...this.branches];
+    this.sample = makeSample(this.line, this.branches);
+    this.project = makeProject(this.line, this.branches);
+    this._nr = {};
     this.mats = {
       matte: new THREE.MeshLambertMaterial({ vertexColors: true }),
       gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.15 }),
@@ -340,13 +596,28 @@ export class TrackContext {
   // ---- placement -------------------------------------------------------------------------
   /** Distance from (x,z) to the outer face of the track barrier (negative = inside the track band). */
   clearance(x, z) {
-    const { N, px, pz, hw } = this.line;
-    let bd = Infinity, best = 0;
-    for (let i = 0; i < N; i++) {
-      const ex = x - px[i], ez = z - pz[i], d = ex * ex + ez * ez;
-      if (d < bd) { bd = d; best = i; }
+    let c = Infinity;
+    for (const line of this.lines) {
+      const { N, px, pz, hw } = line;
+      let bd = Infinity, best = 0;
+      for (let i = 0; i < N; i++) {
+        const ex = x - px[i], ez = z - pz[i], d = ex * ex + ez * ez;
+        if (d < bd) { bd = d; best = i; }
+      }
+      c = Math.min(c, Math.sqrt(bd) - hw[best] - this.edgeTotal);
     }
-    return Math.sqrt(bd) - hw[best] - this.edgeTotal;
+    return c;
+  }
+  /**
+   * Is (x, z) on another road than line `li` (index into ctx.lines), grown by `grow`? Used to open the barriers
+   * where roads meet, and to keep roadside furniture of one road off its neighbour.
+   */
+  onOtherRoad(li, x, z, grow = 0) {
+    for (let k = 0; k < this.lines.length; k++) {
+      if (k === li) continue;
+      if (bandExcess(this.lines[k], x, z, this._nr) < grow) return true;
+    }
+    return false;
   }
   /** Record a decorative footprint (checked by the verifier). Returns true when it is clear of the road. */
   reserve(name, x, z, r = 0, solid = r >= 2.5) {
@@ -402,9 +673,9 @@ export class TrackContext {
     this.reserve(name, fx, fz, r, solid);
     return { x: fx, z: fz };
   }
-  /** World position at track parameter t with a lateral offset. */
-  at(t, lat = 0) {
-    const s = this.sample(t);
+  /** World position at track parameter t with a lateral offset (on branch `branch` when given). */
+  at(t, lat = 0, branch = -1) {
+    const s = this.sample(t, undefined, branch);
     return {
       x: s.pos.x + s.right.x * lat, y: s.pos.y, z: s.pos.z + s.right.z * lat,
       heading: Math.atan2(s.tangent.x, s.tangent.z), halfWidth: s.halfWidth,
@@ -541,6 +812,26 @@ function buildRoad(ctx) {
   mesh.name = 'road';
   ctx.add(mesh);
 
+  // branch roads: drawn under the main road where the two overlap (the main road wins the depth test there)
+  const mats = {};
+  for (const B of ctx.branches) {
+    const R = { ...def.road, ...(B.def.road || {}) };
+    let bm = mats[R.style];
+    if (!bm) {
+      const btex = R.style === style ? tex : ctx.tex(512, 1024, TX.drawRoad(R.style));
+      bm = mats[R.style] = new THREE.MeshStandardMaterial({
+        map: btex, color: btex ? 0xffffff : R.fallback ?? def.road.fallback, roughness: R.roughness ?? 0.9, metalness: R.metalness ?? 0,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+      });
+      if (R.emissive && btex) { bm.emissiveMap = btex; bm.emissive = new THREE.Color(0xffffff); bm.emissiveIntensity = R.emissive; }
+    }
+    const bgeo = ribbonGeo(B, 0, B.N - 1, (i) => -B.hw[i], (i) => B.hw[i], 0, 1, Math.max(1, Math.round(B.L / 20)));
+    const bmesh = new THREE.Mesh(bgeo, bm);
+    bmesh.receiveShadow = true;
+    bmesh.name = 'road';
+    ctx.add(bmesh);
+  }
+
   // start / finish checker
   const ck = ctx.tex(64, 64, TX.drawChecker(), { aniso: 4 });
   const hw0 = line.hw[0];
@@ -552,11 +843,41 @@ function buildRoad(ctx) {
   ctx.add(sMesh);
 }
 
+/**
+ * Barrier edge of every road: true where line `li` keeps its kerb + wall on `side` at sample i, i.e. where that
+ * edge is not on another road (forks and merges open the barrier between the two roads).
+ */
+function edgeOpen(ctx, li) {
+  const line = ctx.lines[li], { N, px, pz, rx, rz, hw } = line;
+  const k = ctx.edge.kerb * 0.5, et = ctx.edgeTotal;
+  const out = { [-1]: new Uint8Array(N), [1]: new Uint8Array(N) };
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < N; i++) {
+      // kept only where the whole kerb + wall stands off every other road (where two roads part, the barriers
+      // meet at an angle: a wall that pokes into the other road's lane is left out there)
+      const l0 = side * (hw[i] + k), l1 = side * (hw[i] + et);
+      out[side][i] = ctx.onOtherRoad(li, px[i] + rx[i] * l0, pz[i] + rz[i] * l0, k) || ctx.onOtherRoad(li, px[i] + rx[i] * l1, pz[i] + rz[i] * l1, 0.1) ? 0 : 1;
+    }
+  }
+  return out;
+}
+
 function buildEdges(ctx) {
-  const { def, line, edge } = ctx;
+  const soup = new QuadSoup(), glow = new QuadSoup();
+  ctx.edgeKeep = [];
+  for (let li = 0; li < ctx.lines.length; li++) {
+    const keep = ctx.lines.length > 1 ? edgeOpen(ctx, li) : null;
+    ctx.edgeKeep.push(keep);
+    edgesOf(ctx, ctx.lines[li], keep, soup, glow);
+  }
+  ctx.batch.add('matte', soup.toGeometry(), null);
+  if (!glow.empty) ctx.batch.add('glow', glow.toGeometry(), null);
+}
+
+function edgesOf(ctx, line, keep, soup, glow) {
+  const { def, edge } = ctx;
   const { N, L, px, py, pz, rx, rz, hw } = line;
   const W = def.wall;
-  const soup = new QuadSoup(), glow = new QuadSoup();
   const palette = W.palette.map(col), topCols = (W.top || W.palette).map(col), skirt = col(W.skirt ?? W.palette[0]);
   const kerbCols = def.kerb.map(col);
   let nb = Math.max(2, Math.round(L / (W.block || 3.2)));
@@ -566,10 +887,25 @@ function buildEdges(ctx) {
   const P = (i, lat, y) => [px[i] + rx[i] * lat, y, pz[i] + rz[i] * lat];
   const blockOf = (i) => Math.floor((i * nb) / N);
   const hOf = (b) => W.height * (W.crenellate && b % 2 ? 0.62 : 1);
+  const segs = line.closed ? N : N - 1;
   for (const side of [-1, 1]) {
-    for (let i = 0; i < N; i++) {
+    const K = keep && keep[side];
+    const drawn = (i) => !K || (K[i] && K[(i + 1) % N]);
+    for (let i = 0; i < segs; i++) {
       const j = (i + 1) % N;
+      if (!drawn(i)) continue;
       const b = blockOf(i), h = hOf(b);
+      // end caps where the barrier opens for another road
+      if (K) {
+        const prev = line.closed || i > 0 ? drawn((i + N - 1) % N) : false;
+        const next = line.closed || j < N - 1 ? drawn(j) : false;
+        const c = palette[(b + (side > 0 ? 1 : 0)) % palette.length];
+        const ki = side * (hw[i] + edge.kerb), oi = side * (hw[i] + edge.kerb + edge.wall);
+        const kj = side * (hw[j] + edge.kerb), oj = side * (hw[j] + edge.kerb + edge.wall);
+        const bi = py[i] > 0.35 ? -0.3 : py[i] - 0.05, bj = py[j] > 0.35 ? -0.3 : py[j] - 0.05;
+        if (!prev) soup.quad(P(i, ki, bi), P(i, oi, bi), P(i, oi, py[i] + h), P(i, ki, py[i] + h), -line.tx[i], 0, -line.tz[i], c);
+        if (!next) soup.quad(P(j, kj, bj), P(j, oj, bj), P(j, oj, py[j] + h), P(j, kj, py[j] + h), line.tx[j], 0, line.tz[j], c);
+      }
       const c = palette[(b + (side > 0 ? 1 : 0)) % palette.length], ct = topCols[(b + (side > 0 ? 1 : 0)) % topCols.length];
       const li = side * hw[i], lj = side * hw[j];
       const ki = side * (hw[i] + edge.kerb), kj = side * (hw[j] + edge.kerb);
@@ -598,8 +934,6 @@ function buildEdges(ctx) {
       }
     }
   }
-  ctx.batch.add('matte', soup.toGeometry(), null);
-  if (!glow.empty) ctx.batch.add('glow', glow.toGeometry(), null);
 }
 
 function buildGantry(ctx) {
@@ -635,30 +969,44 @@ function buildGantry(ctx) {
 }
 
 function buildChevrons(ctx) {
-  const { def, line, edge, batch } = ctx;
-  const { N, seg, px, py, pz, rx, rz, tx, tz, hw, curv } = line;
+  const { def, edge, batch } = ctx;
   const thr = def.chevronCurvature ?? 1 / 30;
   const C = def.chevron || {};
   const pos = [], uv = [], nor = [], idx = [];
-  const step = Math.max(1, Math.round(6.5 / seg));
   let count = 0;
-  for (let i = 0; i < N; i += step) {
-    // look slightly ahead so boards start before the turn-in point
-    const k = curv[(i + Math.round(3 / seg)) % N];
-    if (Math.abs(k) < thr || count >= 90) continue;
-    const side = k > 0 ? 1 : -1;
-    const lat = side * (hw[i] + edge.kerb + edge.wall + 0.55);
-    const cx = px[i] + rx[i] * lat, cz = pz[i] + rz[i] * lat;
-    const yb = py[i] + def.wall.height + 0.35, hh = 1.7, hl = 1.75;
-    const fl = Math.hypot(tx[i], tz[i]), fx = tx[i] / fl, fz = tz[i] / fl;
-    const o = pos.length / 3;
-    pos.push(cx - fx * hl, yb, cz - fz * hl, cx + fx * hl, yb, cz + fz * hl, cx + fx * hl, yb + hh, cz + fz * hl, cx - fx * hl, yb + hh, cz - fz * hl);
-    uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-    for (let q = 0; q < 4; q++) nor.push(-rx[i] * side, 0, -rz[i] * side);
-    idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
-    batch.box('matte', 0.25, yb - 0.1, 0.25, cx + rx[i] * side * 0.14, 0, cz + rz[i] * side * 0.14, 0x3a3f4d);
-    ctx.reserve('chevron', cx, cz, 0.3, false);
-    count++;
+  for (let li = 0; li < ctx.lines.length; li++) {
+    const line = ctx.lines[li], keep = ctx.edgeKeep && ctx.edgeKeep[li];
+    const { N, seg, px, py, pz, rx, rz, tx, tz, hw, curv } = line;
+    const step = Math.max(1, Math.round(6.5 / seg)), ahead = Math.round(3 / seg), near = Math.round(4 / seg);
+    for (let i = 0; i < N; i += step) {
+      // look slightly ahead so boards start before the turn-in point
+      const k = curv[line.closed ? (i + ahead) % N : Math.min(N - 1, i + ahead)];
+      if (Math.abs(k) < thr || count >= 90) continue;
+      const side = k > 0 ? 1 : -1;
+      // not where the barrier opens for another road, nor standing on one
+      if (keep) {
+        let open = false;
+        for (let q = -near; q <= near && !open; q++) {
+          const a = line.closed ? (i + q + N) % N : i + q;
+          if (a >= 0 && a < N && !keep[side][a]) open = true;
+        }
+        if (open) continue;
+      }
+      const lat = side * (hw[i] + edge.kerb + edge.wall + 0.55);
+      const cx = px[i] + rx[i] * lat, cz = pz[i] + rz[i] * lat;
+      const fl = Math.hypot(tx[i], tz[i]), fx = tx[i] / fl, fz = tz[i] / fl;
+      const hl = 1.75;
+      if (keep && (ctx.onOtherRoad(li, cx + fx * hl, cz + fz * hl, ctx.edgeTotal + 0.6) || ctx.onOtherRoad(li, cx - fx * hl, cz - fz * hl, ctx.edgeTotal + 0.6))) continue;
+      const yb = py[i] + def.wall.height + 0.35, hh = 1.7;
+      const o = pos.length / 3;
+      pos.push(cx - fx * hl, yb, cz - fz * hl, cx + fx * hl, yb, cz + fz * hl, cx + fx * hl, yb + hh, cz + fz * hl, cx - fx * hl, yb + hh, cz - fz * hl);
+      uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+      for (let q = 0; q < 4; q++) nor.push(-rx[i] * side, 0, -rz[i] * side);
+      idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+      batch.box('matte', 0.25, yb - 0.1, 0.25, cx + rx[i] * side * 0.14, 0, cz + rz[i] * side * 0.14, 0x3a3f4d);
+      ctx.reserve('chevron', cx, cz, 0.3, false);
+      count++;
+    }
   }
   if (!count) return;
   const g = new THREE.BufferGeometry();
@@ -672,10 +1020,16 @@ function buildChevrons(ctx) {
   ctx.add(m);
 }
 
+/** Sample index + main-loop t of a spot `u` (0..1 of its length) along branch B, kept clear of its ends. */
+function branchSpot(B, u, lat = 0) {
+  if (!(u > 0 && u < 1)) throw new Error(`branch '${B.name}': spot at u=${u} must lie inside the branch`);
+  const i = Math.min(B.N - 6, Math.max(5, Math.round(u * (B.N - 1))));
+  return { L: B, i, lat, t: B.tb[i] };
+}
+
 function buildBoostPads(ctx) {
   const { def, line } = ctx;
   const pads = [], geos = [];
-  const half = Math.max(2, Math.round(3 / line.seg));
   // every ramp gets a speed strip in its lane a little before it (unless the ramp says pad: false)
   const tmp = new THREE.Vector3();
   const rampPads = ctx.ramps.filter((r) => r.pad).map((r) => {
@@ -683,12 +1037,17 @@ function buildBoostPads(ctx) {
     const p = ctx.project(tmp.set(r.x - r.fx * r.padGap, 0, r.z - r.fz * r.padGap), r.t); // on the ramp's own axis
     return { t: p.t, lat: p.lateral };
   });
-  for (const b of (def.boostAt || []).concat(rampPads)) {
-    const i = ((Math.round(b.t * line.N) % line.N) + line.N) % line.N, lat = b.lat || 0;
-    geos.push(ribbonGeo(line, i - half, half * 2, () => lat - 2.3, () => lat + 2.3, 0.05, 1, 2));
+  const list = (def.boostAt || []).concat(rampPads).map((b) => {
+    const i = ((Math.round(b.t * line.N) % line.N) + line.N) % line.N;
+    return { L: line, i, lat: b.lat || 0, t: i / line.N };
+  });
+  for (const B of ctx.branches) for (const b of B.def.boostAt || []) list.push(branchSpot(B, b.u, b.lat || 0));
+  for (const { L, i, lat, t } of list) {
+    const h = Math.max(2, Math.round(3 / L.seg));
+    geos.push(ribbonGeo(L, i - h, h * 2, () => lat - 2.3, () => lat + 2.3, 0.05, 1, 2));
     pads.push({
-      x: line.px[i] + line.rx[i] * lat, z: line.pz[i] + line.rz[i] * lat, radius: 2.7,
-      heading: line.head[i], y: line.py[i], t: i / line.N,
+      x: L.px[i] + L.rx[i] * lat, z: L.pz[i] + L.rz[i] * lat, radius: 2.7,
+      heading: L.head[i], y: L.py[i], t, branch: L.index,
     });
   }
   if (geos.length) {
@@ -914,6 +1273,18 @@ function buildPickups(ctx) {
       out.push(new THREE.Vector3(s.pos.x + s.right.x * lat, s.pos.y, s.pos.z + s.right.z * lat));
     }
   }
+  // branches: a row across the road at each `pickupAt` u
+  for (const B of ctx.branches) {
+    for (const u of B.def.pickupAt || []) {
+      const { i } = branchSpot(B, u);
+      for (const k of [-1, 0, 1]) {
+        const lat = k * B.hw[i] * 0.52;
+        const v = new THREE.Vector3(B.px[i] + B.rx[i] * lat, B.py[i], B.pz[i] + B.rz[i] * lat);
+        v.branch = B.index;
+        out.push(v);
+      }
+    }
+  }
   return out;
 }
 
@@ -921,7 +1292,16 @@ function buildObstacles(ctx) {
   const out = [];
   for (const o of ctx.def.obstaclesAt || []) {
     const p = ctx.at(o.t, o.lat);
-    out.push({ x: p.x, z: p.z, radius: o.r, y: p.y, kind: o.kind, heading: p.heading, kick: !!KICK_KINDS[o.kind] });
+    out.push({ x: p.x, z: p.z, radius: o.r, y: p.y, kind: o.kind, heading: p.heading, kick: !!KICK_KINDS[o.kind], branch: -1 });
+  }
+  for (const B of ctx.branches) {
+    for (const o of B.def.obstaclesAt || []) {
+      const { L, i, lat } = branchSpot(B, o.u, o.lat || 0);
+      out.push({
+        x: L.px[i] + L.rx[i] * lat, z: L.pz[i] + L.rz[i] * lat, radius: o.r, y: L.py[i], kind: o.kind,
+        heading: L.head[i], kick: !!KICK_KINDS[o.kind], branch: B.index,
+      });
+    }
   }
   return out;
 }
@@ -1056,16 +1436,26 @@ const SURFACE_LOOK = {
 
 function buildSurfaces(ctx) {
   const { def, line } = ctx;
-  const { N, L, seg, hw } = line;
   const zones = [];
   const mats = {};
-  for (const d of def.surfacesAt || []) {
+  const list = (def.surfacesAt || []).map((d) => ({ d, L: line }));
+  for (const B of ctx.branches) for (const d of B.def.surfacesAt || []) list.push({ d, L: B });
+  for (const { d, L: ln } of list) {
     const K = SURFACES[d.kind];
     if (!K) throw new Error(`track ${def.id}: unknown surface '${d.kind}'`);
-    const t0 = d.t0 - Math.floor(d.t0);
-    let span = d.t1 - d.t0;
-    span -= Math.floor(span);
-    const i0 = Math.round(t0 * N), count = Math.max(2, Math.round(span * N));
+    const { N, seg, hw } = ln;
+    let t0, span, i0, count, length;
+    if (ln.closed) {
+      t0 = d.t0 - Math.floor(d.t0);
+      span = d.t1 - d.t0;
+      span -= Math.floor(span);
+      i0 = Math.round(t0 * N); count = Math.max(2, Math.round(span * N)); length = span * ln.L;
+    } else {
+      // on a branch: u0 -> u1 along it (0..1 of its length)
+      if (!(d.u0 > 0 && d.u1 < 1 && d.u1 > d.u0)) throw new Error(`track ${def.id}: branch surface '${d.name || d.kind}' needs 0 < u0 < u1 < 1`);
+      i0 = Math.round(d.u0 * (N - 1)); count = Math.max(2, Math.round((d.u1 - d.u0) * (N - 1)));
+      t0 = ln.tb[i0]; span = ln.tb[Math.min(N - 1, i0 + count)] - t0; length = count * seg;
+    }
     const hwMin = hw[i0 % N];
     const lat0 = Math.max(-hwMin, d.lat0 ?? -hwMin), lat1 = Math.min(hwMin, d.lat1 ?? hwMin);
     // a zone that reaches the kerb also covers the strip a car can still reach beyond the white line
@@ -1073,7 +1463,7 @@ function buildSurfaces(ctx) {
       kind: d.kind, ...K, color: d.color ?? K.color, name: d.name || d.kind,
       t0, t1: (t0 + span) % 1, span, lat0, lat1,
       latMin: lat0 <= -hwMin + 0.01 ? -1e9 : lat0, latMax: lat1 >= hwMin - 0.01 ? 1e9 : lat1,
-      length: span * L, width: lat1 - lat0,
+      length, width: lat1 - lat0, branch: ln.index,
     };
     zones.push(z);
     // decal: rounded ends, slightly wobbly edges
@@ -1086,7 +1476,7 @@ function buildSurfaces(ctx) {
       const wob = atKerb ? 0 : 0.28 * Math.sin(k * 0.9 + side * 1.3) + 0.16 * Math.sin(k * 2.3 + side);
       return atKerb ? side * hw[i] : mid + side * (half + wob * f);
     };
-    const geo = ribbonGeo(line, i0, count, (i) => edge(i, -1), (i) => edge(i, 1), 0.028, 1, Math.max(1, Math.round((count * seg) / Math.max(2, lat1 - lat0))));
+    const geo = ribbonGeo(ln, i0, count, (i) => edge(i, -1), (i) => edge(i, 1), 0.028, 1, Math.max(1, Math.round((count * seg) / Math.max(2, lat1 - lat0))));
     let mat = mats[d.kind];
     if (!mat) {
       const tex = ctx.tex(128, 128, TX.drawSurface(d.kind), { aniso: 4 });
@@ -1104,11 +1494,12 @@ function buildSurfaces(ctx) {
     ctx.add(m);
   }
   const n = zones.length;
-  /** zone under track parameter t (0..1) and lateral offset, or null. Allocation free. */
-  const surfaceAt = (t, lateral) => {
+  /** zone under track parameter t (0..1) and lateral offset on road `branch` (-1 / omitted: main), or null. Allocation free. */
+  const surfaceAt = (t, lateral, branch) => {
+    const b = typeof branch === 'number' && branch >= 0 ? branch : -1;
     for (let i = 0; i < n; i++) {
       const z = zones[i];
-      if (lateral < z.latMin || lateral > z.latMax) continue;
+      if (z.branch !== b || lateral < z.latMin || lateral > z.latMax) continue;
       let d = t - z.t0;
       if (d < 0) d += 1;
       if (d <= z.span) return z;
@@ -1150,6 +1541,7 @@ function buildHazards(ctx) {
       h.period = 2 * (v.wait + v.Tc);
       for (const side of [-1, 1]) {
         const px = s.pos.x + s.right.x * side * v.D, pz = s.pos.z + s.right.z * side * v.D;
+        if (ctx.onOtherRoad(0, px, pz, radius + ctx.edgeTotal + 1)) throw new Error(`track ${def.id}: hazard '${d.kind}' parks on a branch road`);
         ctx.reserve('hazard-park', px, pz, radius + 0.8, true);
         // warning lamp on a post, just up the road from the crossing
         const la = side * (hw + ctx.edgeTotal + 0.55), back = radius + 1.4;
@@ -1289,6 +1681,47 @@ function buildHazards(ctx) {
   };
 }
 
+// ---------------------------------------------------------------------------------------------
+// Junctions: a striped bollard on the nose where two barriers meet, and a sign over every fork.
+// ---------------------------------------------------------------------------------------------
+function buildJunctions(ctx) {
+  const { def, edge, batch } = ctx;
+  const S = def.forkSign || {};
+  for (const B of ctx.branches) {
+    const keep = ctx.edgeKeep[B.index + 1];
+    for (const end of [0, 1]) {
+      const inner = -(end ? B.sideOut : B.side);            // the branch's barrier that faces the main road
+      const K = keep[inner];
+      let iN = -1;
+      if (end === 0) { for (let i = 0; i < B.N - 4; i++) if (K[i] && K[i + 1] && K[i + 2] && K[i + 3]) { iN = i; break; } }
+      else { for (let i = B.N - 1; i > 3; i--) if (K[i] && K[i - 1] && K[i - 2] && K[i - 3]) { iN = i; break; } }
+      if (iN < 0) continue;
+      // the nose bollard: where the barrier starts, moved on until it stands clear of the other road
+      const at = (i) => { const lat = inner * (B.hw[i] + edge.kerb + edge.wall * 0.5); return [B.px[i] + B.rx[i] * lat, B.pz[i] + B.rz[i] * lat]; };
+      const dir = end === 0 ? 1 : -1;
+      while (iN > 3 && iN < B.N - 4 && ctx.onOtherRoad(B.index + 1, ...at(iN), 1.1)) iN += dir;
+      const [x, z] = at(iN), y = B.py[iN];
+      const hb = def.wall.height + 0.8;
+      const stripes = S.stripes || [0xffd21f, 0x1b1b22];
+      for (let k = 0; k < 4; k++) batch.cyl('matte', 0.62, 0.62, hb / 4, x, y - 0.05 + (k * hb) / 4, z, stripes[k % stripes.length], 12);
+      batch.sphere('glow', 0.4, x, y + hb + 0.2, z, S.lamp ?? 0xff8a1e, 1, 1, 1, 10, 7);
+      if (end === 1 || B.def.sign === false) continue;
+      // sign over the fork, facing the cars that come up to it
+      const h = Math.atan2(B.tx[iN], B.tz[iN]);
+      const bw = 8.4, bh = 2.4, by = y + 5.4;
+      const tex = ctx.tex(1024, 292, TX.drawForkSign(B.name, B.side, S.bg ?? '#1c2140', S.fg ?? '#ffffff', S.accent ?? '#ffd21f'), { clamp: true });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), new THREE.MeshBasicMaterial({ map: tex, color: tex ? 0xffffff : 0x1c2140 }));
+      const fx = Math.sin(h), fz = Math.cos(h);
+      m.position.set(x - fx * 0.3, by + bh / 2, z - fz * 0.3);
+      m.rotation.y = h + Math.PI;
+      m.name = 'forksign';
+      ctx.add(m);
+      batch.box('matte', bw + 0.4, bh + 0.4, 0.45, x, by - 0.2, z, S.frame ?? 0x30343f, h);
+      batch.cyl('matte', 0.22, 0.26, by - y + 0.1, x + fx * 0.25, y, z + fz * 0.25, S.frame ?? 0x30343f, 8);
+    }
+  }
+}
+
 /** Keep scenery out of the flight path of shortcut ramps: a row of solid footprints from the lip to the landing. */
 function reserveCorridors(ctx) {
   for (const r of ctx.ramps) {
@@ -1311,6 +1744,7 @@ export function createTrack(def) {
   buildEdges(ctx);
   buildGantry(ctx);
   buildChevrons(ctx);
+  buildJunctions(ctx);
   buildRamps(ctx);
   const boostPads = buildBoostPads(ctx);
   const startGrid = buildGrid(ctx);
@@ -1335,6 +1769,12 @@ export function createTrack(def) {
     const i = Math.floor((k / 120) * line.N);
     minimap.push([line.px[i], line.pz[i]]);
   }
+  // (extra) branch polylines for the HUD minimap, open, from fork to merge
+  minimap.branches = ctx.branches.map((B) => {
+    const pts = [], n = Math.max(8, Math.round(B.L / 6));
+    for (let k = 0; k <= n; k++) { const i = Math.round((k / n) * (B.N - 1)); pts.push([B.px[i], B.pz[i]]); }
+    return pts;
+  });
   let meshCount = 0, lightCount = 0, triangles = 0;
   ctx.group.traverse((o) => {
     if (o.isMesh) {
@@ -1359,7 +1799,7 @@ export function createTrack(def) {
     startGrid,
     pickupSpots,
     obstacles: obstacles.filter((o) => !o.kick).map((o) => ({ x: o.x, z: o.z, radius: o.radius })),
-    boostPads: boostPads.map((p) => ({ x: p.x, z: p.z, radius: p.radius, heading: p.heading })),
+    boostPads: boostPads.map((p) => ({ x: p.x, z: p.z, radius: p.radius, heading: p.heading, t: p.t, branch: p.branch })),
     minimap,
     // ---- extras: jump ramps + kickable props ----
     ramps, // [{ x, z, y, heading, fx, fz, lx, lz, len, hw, h, t, lat, type, profile, hEnd, exitSlope, shortcut, yaw }]
@@ -1369,11 +1809,17 @@ export function createTrack(def) {
     hoops: hoopSet.hoops, // [{ x, y, z, heading, radius, t, ramp }] rings on the boosted flight path of ramps
     hoopHit: (i) => hoopSet.hit(i), // play the "collected" pop of hoop i
     surfaces: surf.zones, // [{ kind, grip, drag, bump, color, t0, t1, lat0, lat1, ... }]
-    surfaceAt: surf.surfaceAt, // (t, lateral) -> zone | null
+    surfaceAt: surf.surfaceAt, // (t, lateral, branch = -1) -> zone | null
     hazards: haz.hazards, // [{ kind, name, x, y, z, radius, vx, vz, mode, active, warn, ... }] moved by setHazardTime
     setHazardTime: haz.setTime, // (seconds): positions are a pure function of this clock
     setHazardsEnabled: haz.setEnabled, // (bool): time trial / multiplayer switch them off
     features: (def.features || []).slice(),
+    // ---- branches: alternative roads between two points of the main loop ----
+    // sample(t, out, branch) follows branch `branch` where t lies in its range; project() reports .branch
+    branches: ctx.branches.map((B) => ({
+      index: B.index, name: B.name, t0: B.t0, t1: B.t1, length: B.L, span: B.span, halfWidth: B.maxHW,
+      side: B.side, sideOut: B.sideOut, kind: B.def.kind || 'alt',
+    })),
     update(dt, time) {
       for (const f of ctx.anims) f(dt, time);
     },
@@ -1394,7 +1840,7 @@ export function createTrack(def) {
     samples: line.N,
     ceilingHeight: ctx.ceilingHeight ?? null, // indoor tracks: keep cameras below this (ceiling/walls are see-through from outside)
     wallOffset: ctx.edgeTotal, // visual barrier sits this far outside ±halfWidth (kerb strip in between)
-    debug: { footprints: ctx.footprints, meshCount, lightCount, triangles: Math.round(triangles), line },
+    debug: { footprints: ctx.footprints, meshCount, lightCount, triangles: Math.round(triangles), line, branches: ctx.branches, lines: ctx.lines, edgeKeep: ctx.edgeKeep },
   };
   return track;
 }

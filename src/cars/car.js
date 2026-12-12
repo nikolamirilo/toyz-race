@@ -116,6 +116,7 @@ export class Car {
     this.onGround = true;
     this.trackT = 0;
     this.lateral = 0;
+    this.branch = -1;            // road under the car: -1 the main loop, else the index of an alternate route
     this.halfWidth = 8;          // (extra) half-width of the road at the car
     this.controls = { throttle: 0, steer: 0, handbrake: false };
     this.boostTime = 0;
@@ -222,7 +223,7 @@ export class Car {
     this.glideTime = 0; this.steerFlip = 0; this._wobble = 0; this._hbPrev = false;
     if (track) {
       const p = track.project(this.pos); // global search
-      this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
+      this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth; this.branch = p.branch ?? -1;
       this.pos.y = p.y;
       this._hasTrack = true;
       // dropped onto a ramp (reset to track): stand on it
@@ -426,17 +427,19 @@ export class Car {
       // (free flight off a shortcut ramp: global search, so t and the ground follow the nearest piece of road)
       const p = track.project(this.pos, this._hasTrack && !this.freeFlight ? this.trackT : undefined);
       this._hasTrack = true;
-      this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
+      this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth; this.branch = p.branch ?? -1;
       groundY = this._groundY = p.y;
-      this.surface = track.surfaceAt ? track.surfaceAt(p.t, p.lateral) || null : null;
+      this.surface = track.surfaceAt ? track.surfaceAt(p.t, p.lateral, this.branch) || null : null;
 
       // ---- walls (none while flying a shortcut) ----------------------------------------------------------
       const lim = Math.max(0.2, p.halfWidth - this.radius);
       this._wallGap += dt;
       if (!this.freeFlight && (this.lateral > lim || this.lateral < -lim)) {
         const side = this.lateral > 0 ? 1 : -1;
-        const s = track.sample(this.trackT);
-        const nx = s.right.x * side, nz = s.right.z * side;     // outward wall normal
+        // outward wall normal: the right vector of the road the car is on (a branch has its own)
+        let nx, nz;
+        if (p.rx !== undefined) { nx = p.rx * side; nz = p.rz * side; }
+        else { const s = track.sample(this.trackT, undefined, this.branch); nx = s.right.x * side; nz = s.right.z * side; }
         const over = Math.abs(this.lateral) - lim;
         this.pos.x -= nx * over; this.pos.z -= nz * over;
         this.lateral = side * lim;
@@ -797,7 +800,7 @@ export class Car {
     if (track) {
       const p = track.project(this.pos, this._hasTrack ? this.trackT : undefined);
       this._hasTrack = true;
-      this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth;
+      this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth; this.branch = p.branch ?? -1;
       let gy = p.y;
       const rc = track.rampContact ? track.rampContact(this.pos.x, this.pos.z, 0, _rc) : null;
       if (rc && rc.inside && this.pos.y > p.y + rc.h - 0.9) gy += rc.h;   // on a ramp

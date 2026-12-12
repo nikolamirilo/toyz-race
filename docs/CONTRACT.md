@@ -13,7 +13,7 @@ from any existing commercial game.
 - Y is up. Units: 1 unit ≈ 1 "toy metre". A car is ~2.0 long, ~1.1 wide, ~0.7 tall. The world around it is
   giant (furniture, garden plants, shelves are huge) — the cars are toys.
 - Heading `h` (radians): forward vector = `(sin h, 0, cos h)`. `h = atan2(tangent.x, tangent.z)`.
-- Top speeds are roughly 28–42 units/s. Track half-width 6–9 units. Lap length 450–900 units.
+- Top speeds are roughly 28–42 units/s. Track half-width 8.5–11 units (branches a little narrower, 6–12). Lap length 450–900 units.
 - Racing direction is increasing `t` (track parameter in [0,1), wraps). Start/finish line is at t = 0.
 - Physics is "2.5D arcade": cars move in XZ, ground height comes from the track, walls are the track edges
   (lateral clamp), plus circular obstacles. No physics engine.
@@ -43,19 +43,24 @@ Track object:
   background,       // THREE.Color or THREE.Texture for scene.background
   fog,              // THREE.Fog | null
   length,           // centerline length in units
-  sample(t),        // -> { pos: Vector3 (on road surface), tangent: Vector3 (unit), right: Vector3 (unit, horizontal), halfWidth }
-  project(pos, hintT), // -> { t, lateral, y, halfWidth }  nearest centerline point. lateral is signed along `right`.
-                       //    y = road surface height there. hintT (optional) = previous t for a fast local search;
-                       //    without hintT do a global search. Must be fast (called ~10x per frame) and allocation-free-ish.
+  sample(t, out, branch = -1), // -> { pos: Vector3 (on road surface), tangent: Vector3 (unit), right: Vector3 (unit, horizontal), halfWidth, branch }
+                    //    `branch` >= 0 follows that alternate road where t lies in its [t0, t1] (the main loop elsewhere)
+  project(pos, hintT), // -> { t, lateral, y, halfWidth, branch, rx, rz }  nearest centerline point of the road the point is
+                       //    deepest inside: branch -1 = main loop, else the branch index. lateral is signed along `right`
+                       //    (rx, rz = that road's right vector there). y = road surface height there. hintT (optional) =
+                       //    previous t for a fast local search; without hintT do a global search. Must be fast (called
+                       //    ~10x per frame) and allocation-free-ish.
   startGrid,        // 8 x { pos: Vector3, heading: number } — 2-wide staggered grid BEHIND the line (t slightly < 1), slot 0 = pole
   pickupSpots,      // Vector3[] (12–24) — rows of 2–3 across the road at several places, y = road surface
   obstacles,        // [{ x, z, radius }] static circular colliders standing ON the drivable area (few; keep it fair)
-  boostPads,        // [{ x, z, radius, heading }] (2–6) glowing arrows on the road, incl. the speed strip in front of each ramp
+  boostPads,        // [{ x, z, radius, heading, t, branch }] (2–8) glowing arrows on the road, incl. the speed strip in front of each ramp
   ramps,            // [{ x, z, y, heading, fx, fz, lx, lz, len, hw, h, t, lat, pad, padGap }] (1–2) jump ramps, see below
   rampContact(x, z, pad = 0, out = {}), // -> null | { index, ramp, u, v, h, inside }: the ramp under (x, z) (footprint grown
                     //    by `pad`), u/v = along / across the ramp from its low front edge, h = wedge height above the road there
   kickables,        // [{ kind, mesh, x, y, z, radius, rest, height, mass, bounce, roll }] light props the cars knock flying
-  minimap,          // [[x, z], ...] ~120 centerline points for the HUD minimap
+  minimap,          // [[x, z], ...] ~120 centerline points for the HUD minimap; minimap.branches = [[[x, z], ...], ...] (open, fork to merge)
+  branches,         // [{ index, name, t0, t1, length, span, halfWidth, side, sideOut, kind }] (1–3) alternate routes, see below
+  surfaceAt(t, lateral, branch = -1), // -> surface zone | null (sand, ice, mud, spill, carpet, snow, grass)
   update(dt, time), // animate scenery (optional effects)
   dispose(),
 }
@@ -64,6 +69,15 @@ Track object:
 The road must be visibly bounded (walls, kerbs, giant objects) at `±halfWidth`; cars cannot leave it.
 Elevation changes (ramps, hills, small jumps via crests) are welcome: `y` just varies smoothly; keep slopes < 25°.
 The centerline must not self-intersect in XZ unless the crossing is separated by > 6 units in height… simpler: no crossings.
+
+**Branches** (`def.branches: [{ name, from, to, waypoints: [[x, z, { r }?], ...], halfWidth, lead, leadOut, road: { style },
+humps, pickupAt, boostAt, obstaclesAt, surfacesAt, sign }]`, see `src/tracks/builder.js`): every track has at least one
+alternate road that leaves the main loop at main t = `from` (a Y fork with a sign and striped bollards on the nose) and
+joins it again at `to`. Positions on a branch report the main-loop t they stand for (main's own t where the two roads
+overlap, then linear in branch length), so laps, race positions, wrong-way and rescue need no special cases; anything
+that samples the road for a car (pursuit, respawn, rockets, goo, blink…) passes the car's `branch` as the third argument
+of `sample`. Each branch trades something: a shortcut on a slow or slippery surface, a longer road with boost pads,
+humps that launch, and so on. The AI picks a route per fork from an estimated time saving, its skill and its seed.
 
 **Jump ramps** (`def.rampAt: [{ t, lat, w = 5, len = 7, h = 1.7, pad = true, padGap = 16 }]`, colours in `def.ramp`):
 a wedge on the road that rises `h` over `len` and ends in a lip, placed on a straight with a lane left to drive around it
@@ -106,7 +120,8 @@ car.speed;                // signed forward speed (units/s)
 car.radius;               // collision radius (~1.0)
 car.onGround;             // bool
 car.trackT;               // last projected t in [0,1)
-car.lateral;              // last lateral offset
+car.lateral;              // last lateral offset (across the road it is on)
+car.branch;               // road it is on: -1 the main loop, else the index of a track branch
 car.controls = { throttle: 0, steer: 0, handbrake: false }; // throttle -1..1 (negative = brake/reverse), steer -1..1 (+ = left… see below)
 car.boostTime;            // seconds of turbo remaining (settable); while > 0 topSpeed/accel are raised
 car.spinTime;             // seconds of spin-out remaining (settable); while > 0 car ignores controls and spins
