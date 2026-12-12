@@ -1,0 +1,17 @@
+{
+  // Node code: the LAN relay, the standalone server and the Vite config.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["server", "vite.config.js"],
+  "exclude": ["server/_*"]
+}

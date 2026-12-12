@@ -26,7 +26,8 @@ export class Particles {
 
     // projection[1][1] (= 1 / tan(fov / 2)) of the camera being rendered: keeps the old on-screen size
     const focal = uniform(1).onRenderUpdate(({ camera }) => (camera ? camera.projectionMatrix.elements[5] : 1));
-    const col = instancedDynamicBufferAttribute(this._aCol);
+    // (@types/three types these TSL nodes loosely: no swizzles / operators on the result)
+    const col = /** @type {any} */ (instancedDynamicBufferAttribute(this._aCol));
     // soft round dot: full alpha inside 15 % of the radius, fading to 0 at the edge
     const r = uv().sub(0.5).length().mul(2);
     const m = (this.material = new THREE.PointsNodeMaterial({
@@ -36,7 +37,7 @@ export class Particles {
       sizeAttenuation: true,
     }));
     m.positionNode = instancedDynamicBufferAttribute(this._aPos);
-    m.sizeNode = instancedDynamicBufferAttribute(this._aSiz).mul(focal);
+    m.sizeNode = /** @type {any} */ (instancedDynamicBufferAttribute(this._aSiz)).mul(focal);
     m.colorNode = col.xyz;
     m.opacityNode = float(1).sub(smoothstep(0.15, 1, r)).mul(col.w);
     m.alphaTest = 0.004;

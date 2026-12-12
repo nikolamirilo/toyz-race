@@ -5,7 +5,7 @@ import { CARS, createCarMesh, setCarDetail, refreshCarMaterials } from './cars/i
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
-import { createInput } from './core/input.js';
+import { createInput } from './core/input.ts';
 import { GameCamera } from './core/camera.js';
 import { createGraphics, createRenderer } from './core/graphics.js';
 import { createNet } from './net/index.js';
@@ -63,7 +63,7 @@ const perf = createPerf({
   minScale: stage.isTouch ? 0.6 : 0.68,
   apply(scale) {
     renderer.setPixelRatio(basePixelRatio * scale);
-    gfx.resize(stage.width, stage.height);
+    gfx.resize();
   },
 });
 const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 8, difficulty: 1, bots: 7 }, peerIds: [] };
@@ -102,10 +102,10 @@ function applyQuality(q) {
   // clear-coat car paint and polished rims only where the post-processing runs at full quality (desktop High)
   setCarDetail(stage.isTouch ? (q === 'high' ? 'medium' : 'low') : q);
   refreshCarMaterials(scene);
-  gfx.resize(stage.width, stage.height);
+  gfx.resize();
   renderer.shadowMap.enabled = q !== 'low';
   if (game.track && game.track.sun) game.track.sun.castShadow = q !== 'low';
-  scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+  scene.traverse((/** @type {any} */ o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
 }
 
 function applySettings(s) {
@@ -124,7 +124,7 @@ function applySettings(s) {
 function resize() {
   const w = stage.width, h = stage.height;
   renderer.setSize(w, h, false);
-  gfx.resize(w, h);
+  gfx.resize();
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }

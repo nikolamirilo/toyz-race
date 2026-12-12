@@ -12,6 +12,7 @@ const MULTIPLAYER = /^(1|true|on|yes)$/i.test(String(process.env.VITE_MULTIPLAYE
 console.log(`  toyz-race: multiplayer ${MULTIPLAYER ? 'ON (VITE_MULTIPLAYER set)' : 'OFF (set VITE_MULTIPLAYER=1 to build it in)'}`);
 
 // Multiplayer relay on the same port as the dev / preview server (ws upgrade path /mp, GET /mp/info).
+/** @returns {import('vite').Plugin} */
 function multiplayerRelay() {
   const wire = (server) => {
     server.middlewares.use(mpInfoMiddleware({ path: '/mp' }));
@@ -40,6 +41,7 @@ self.addEventListener('activate', (event) => {
 });
 `;
 // Mirrors the standalone server: with the flag off, /mp* is a 404 instead of the SPA fallback.
+/** @returns {import('vite').Plugin} */
 function relayDisabled() {
   const wire = (server) => {
     server.middlewares.use((req, res, next) => {
@@ -53,6 +55,7 @@ function relayDisabled() {
   return { name: 'toyz-race-relay-disabled', configureServer: wire, configurePreviewServer: wire };
 }
 
+/** @returns {import('vite').Plugin} */
 function devServiceWorkerOff() {
   return {
     name: 'toyz-race-dev-sw-off',

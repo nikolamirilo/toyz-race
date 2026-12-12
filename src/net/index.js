@@ -21,7 +21,7 @@ function resolveUrls(url) {
 /**
  * @param {object} [opts]
  * @param {string} [opts.url]            base URL of the server (http(s)://host[:port] or ws(s)://host[:port][/mp]); default: location
- * @param {Function} [opts.WebSocketImpl] WebSocket constructor; default: globalThis.WebSocket
+ * @param {typeof WebSocket} [opts.WebSocketImpl] WebSocket constructor; default: globalThis.WebSocket
  * @param {number} [opts.timeout]        connect/join timeout in ms (default 8000)
  * @param {number} [opts.pingInterval]   ping period in ms (default 2000)
  */
@@ -53,9 +53,11 @@ export function createNet(opts = {}) {
       listeners.get(event)?.delete(cb);
     },
 
+    /** @param {{ name?: string, meta?: Record<string, unknown> }} [opts] */
     host({ name, meta } = {}) {
       return connect({ t: 'host', name, meta: meta || {} });
     },
+    /** @param {string} code @param {{ name?: string, meta?: Record<string, unknown> }} [opts] */
     join(code, { name, meta } = {}) {
       const c = String(code ?? '').trim().toUpperCase();
       if (!/^[A-Z]{4}$/.test(c)) return Promise.reject(new Error('Enter the 4-letter room code.'));

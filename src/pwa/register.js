@@ -187,7 +187,9 @@ export async function checkForUpdates() {
   try {
     await reg.update(); // resolves once the server's copy was compared: a new one is installing by then
   } catch {
-    setState({ checking: false, lastCheck: navigator.onLine === false ? 'offline' : 'failed' });
+    // read again: the connection may have dropped while update() was waiting
+    const offline = /** @type {boolean} */ (navigator.onLine) === false;
+    setState({ checking: false, lastCheck: offline ? 'offline' : 'failed' });
     return state.lastCheck;
   }
   const found = !!(reg.installing || reg.waiting);

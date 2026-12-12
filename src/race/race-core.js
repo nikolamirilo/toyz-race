@@ -85,13 +85,13 @@ function byRank(a, b) {
 
 export class RaceCore {
   /**
-   * @param {object} opts { scene, track, playerCarId, playerName, laps, opponents, difficulty, mode }
+   * @param {import('../types/contracts.js').RaceOptions} opts { scene, track, playerCarId, playerName, laps, opponents, difficulty, mode }
    *   extras: random (rng fn), autopilot (bool: AI drives the player car from the start — attract mode),
    *           playerGridSlot (number, default last occupied slot; 0 in time trial),
    *           items (false: no pickup crates)
    *   multiplayer (CONTRACT-NET.md): net: { role: 'host', localId, remotes: [{ id, name, carId }] }
    *                                  net: { role: 'client', localId, roster }   (roster = host's getRoster())
-   * @param {object} deps { Car, AIDriver, CARS, resolveCarCollisions }
+   * @param {import('../types/contracts.js').RaceDeps} deps { Car, AIDriver, CARS, resolveCarCollisions }
    */
   constructor(opts, deps) {
     const {
@@ -135,12 +135,17 @@ export class RaceCore {
 
     this.netRole = netCfg ? netCfg.role : null;
     this._replica = this.netRole === 'client';   // world state comes from the host
+    /**
+     * The sync object of this side: HostNet on the host, ClientNet on a client (race/net.js). Their methods differ;
+     * every call below is behind a role check, which JSDoc cannot narrow, hence `any`.
+     * @type {any}
+     */
     this._net = null;
 
     const rnd = this.random;
     const { Car, AIDriver, CARS } = deps;
     const grid = track.startGrid || [];
-    const remotes = this.netRole === 'host' && Array.isArray(netCfg.remotes)
+    const remotes = netCfg && netCfg.role === 'host' && Array.isArray(netCfg.remotes)
       ? netCfg.remotes.filter((r) => r && r.id != null && r.id !== netCfg.localId).slice(0, 7) : [];
     const solo = this.mode === 'timetrial' || this.mode === 'stunt';
     // elimination wants a field: a full grid unless a size is asked for
@@ -491,6 +496,7 @@ export class RaceCore {
     return (this._warm = g);
   }
 
+  /** @returns {import('../types/contracts.js').StandingsEntry[]} */
   standings() {
     if (this._final) return this._final.map((e) => ({ ...e }));
     return this._buildStandings(false);
@@ -525,6 +531,7 @@ export class RaceCore {
     return out;
   }
 
+  /** @returns {import('../types/contracts.js').StandingsEntry} */
   _standingEntry(st, position, finished, finishTime, estimated, bestLap, lapsDone) {
     return {
       car: st.car,
@@ -578,6 +585,10 @@ export class RaceCore {
   }
 
   // ------------------------------------------------------------- update
+  /**
+   * @param {number} dt simulation step in s
+   * @param {import('../types/contracts.js').CarControls} pc the local player's controls
+   */
   update(dt, pc) {
     if (this._disposed) return;
     if (!(dt > 0)) dt = 0;
@@ -1693,7 +1704,7 @@ export class RaceCore {
     this.fx.dispose();
     this.smoke.dispose();
     // anything left under the fx root
-    this.root.traverse((o) => {
+    this.root.traverse((/** @type {any} */ o) => {
       if (o.geometry && o.geometry.dispose) o.geometry.dispose();
       const m = o.material;
       if (Array.isArray(m)) m.forEach((x) => x.dispose && x.dispose());

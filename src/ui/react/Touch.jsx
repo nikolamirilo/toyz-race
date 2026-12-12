@@ -3,6 +3,7 @@
 
 import { memo } from 'react';
 
+/** @param {{ flip?: boolean }} props */
 const Arrow = ({ flip }) => (
   <svg viewBox="0 0 40 40" aria-hidden="true" style={flip ? { transform: 'scaleX(-1)' } : undefined}>
     <path d="M25 7 L11 20 L25 33" fill="none" stroke="currentColor" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -44,7 +45,7 @@ const ResetIcon = () => (
   </svg>
 );
 
-export const Touch = memo(function Touch({ nodeRef }) {
+export const Touch = memo(/** @param {{ nodeRef: any }} props */ function Touch({ nodeRef }) {
   return (
     <div className="tr-layer tr-tc" ref={nodeRef}>
       <div className="tr-tc-top">

@@ -253,6 +253,7 @@ function decorate(ctx) {
   b.add('matte', new THREE.ConeGeometry(66, 17, 16, 1, true), gores([0xe5532f, 0xfbf6ea], 16), par.x, 92, par.z);
   b.add('matte', new THREE.ConeGeometry(65.5, 16.6, 16, 1, true).scale(1, 1, -1), gores([0xc9431f, 0xe6dfd0], 16), par.x, 91.6, par.z); // underside
   b.sphere('matte', 2, par.x, 101, par.z, 0xffd21f);
+  /** @type {THREE.Mesh<THREE.BufferGeometry, THREE.Material>} */
   const towel = new THREE.Mesh(new THREE.PlaneGeometry(84, 44, 12, 1), new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
   {
     const pos = towel.geometry.attributes.position, arr = new Float32Array(pos.count * 3), c = new THREE.Color();

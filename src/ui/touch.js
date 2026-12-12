@@ -20,12 +20,17 @@ const TILT_STALE_MS = 1500;
 
 /** deviceorientation needs a permission on iOS; elsewhere the events simply start (or never do). */
 function tiltPermissionApi() {
+  /** @type {any} iOS adds a static requestPermission() */
   const D = typeof window !== 'undefined' ? window.DeviceOrientationEvent : undefined;
   return D && typeof D.requestPermission === 'function' ? D : null;
 }
 export const tiltSupported = () => typeof window !== 'undefined' && typeof window.DeviceOrientationEvent !== 'undefined';
 
 /** Controller over the markup rendered by react/Touch.jsx (`node` = .tr-tc). */
+/**
+ * @param {any} node the .tr-tc root (its buttons carry expando fields)
+ * @param {{ handlers?: Record<string, Function>, getSettings?: () => any, getAutoGas?: () => boolean, itemSlot?: Element, powerSlot?: Element }} opts
+ */
 export function createTouchControls(node, { handlers, getSettings, getAutoGas, itemSlot, powerSlot }) {
   const h = handlers || {};
   /**
@@ -135,6 +140,7 @@ export function createTouchControls(node, { handlers, getSettings, getAutoGas, i
     const grp = GROUP[p.name];
     if (!SLIDES[grp]) return;
     const hit = document.elementFromPoint(e.clientX, e.clientY);
+    /** @type {any} buttons carry their name in `_tc` */
     const btn = hit && hit.closest ? hit.closest('[data-tc]') : null;
     if (btn && btn !== p.el && GROUP[btn._tc] === grp) {
       p.el = btn;

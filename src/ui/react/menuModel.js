@@ -216,7 +216,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   };
 
   const blurInput = () => {
-    const a = typeof document !== 'undefined' ? document.activeElement : null;
+    const a = /** @type {HTMLElement | null} */ (typeof document !== 'undefined' ? document.activeElement : null);
     if (a && a.classList && a.classList.contains('tr-input')) a.blur();
   };
 
@@ -565,6 +565,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   /** Returns true (handled), 'pass' (let the browser use it but keep it away from the game) or false. */
   m.handleKey = (e) => {
     if (!m.current) return false;
+    /** @type {any} text inputs carry their submit handler in `_ttSubmit` */
     const active = document.activeElement;
     if (active && active.classList && active.classList.contains('tr-input')) {
       if (e.key === 'Enter' && active._ttSubmit) {

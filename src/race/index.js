@@ -20,6 +20,7 @@ export class Race extends RaceCore {
    * Multiplayer (CONTRACT-NET.md §2): net: { role: 'host', localId, remotes: [{ id, name, carId }] }
    *                                   net: { role: 'client', localId, roster }  — roster from the host's getRoster().
    *   race.getRoster(), race.on('net', (msg, toId) => …), race.netReceive(msg, fromId), race.dropRemote(netId), race.netRole
+   * @param {import('../types/contracts.js').RaceOptions} opts
    */
   constructor(opts) {
     super(opts, { Car, AIDriver, CARS, resolveCarCollisions, ...(opts && opts.deps) });

@@ -205,7 +205,7 @@ function CarSelect({ m, kit }) {
                 const v = Math.min(10, Math.max(0, (car.stats && car.stats[k]) || 0));
                 return [
                   <label key={k + 'l'}>{l}</label>,
-                  <div className="tr-bar" key={k + 'b'}><i style={{ width: (barsOn ? v * 10 : 0) + '%', '--bw': v > 0 ? 1000 / v + '%' : '100%' }} /></div>,
+                  <div className="tr-bar" key={k + 'b'}><i style={/** @type {any} CSS custom property */ ({ width: (barsOn ? v * 10 : 0) + '%', '--bw': v > 0 ? 1000 / v + '%' : '100%' })} /></div>,
                   <b key={k + 'n'}>{v}</b>,
                 ];
               })}
@@ -228,7 +228,7 @@ function CarSelect({ m, kit }) {
                     <i
                       key={x.id}
                       className={cx('tr-paint', x.id === paintId && 'sel', i === pi && 'cur', x.unlocked === false && 'locked')}
-                      style={{ '--c': x.color || car.color, '--a': x.accent || x.color || car.color }}
+                      style={/** @type {any} CSS custom properties */ ({ '--c': x.color || car.color, '--a': x.accent || x.color || car.color })}
                       title={x.name || ''}
                       onClick={(e) => { e.stopPropagation(); m.nav.focus(1, true); m.setPaint(i); }}
                     >{x.unlocked === false ? <Lock /> : null}</i>
