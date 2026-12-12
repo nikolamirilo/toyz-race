@@ -127,7 +127,10 @@ export function createNet(opts = {}) {
           if (res.ok) {
             const info = await res.json();
             // Hosted relay: the page itself is on a public https origin, share that.
-            if (info.hosted && hasLocation()) add(`${location.origin}${suffix}`, true);
+            if (info.hosted && hasLocation()) {
+              add(`${location.origin}${suffix}`, true);
+              return urls; // the relay's own origin may not serve the game
+            }
             const port = info.port ?? fallbackPort;
             for (const a of info.addresses || []) add(`${proto}//${a}${port ? ':' + port : ''}${suffix}`);
           }

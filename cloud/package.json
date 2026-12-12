@@ -8,7 +8,9 @@
     "deploy": "wrangler deploy",
     "test": "node test.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "check": "npm run typecheck && node test.mjs"
+    "check": "npm run typecheck && node test.mjs",
+    "dev:full": "wrangler dev -c wrangler.full.jsonc",
+    "deploy:full": "wrangler deploy -c wrangler.full.jsonc"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261208.1",
