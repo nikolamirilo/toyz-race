@@ -1,16 +1,21 @@
 // Dev-only visual check of the car meshes (not imported by the game). Bundled to an IIFE for a static page.
 import * as THREE from 'three';
-import { CARS, Car } from './index.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CARS, Car, setCarDetail } from './index.js';
 
 const q = new URLSearchParams(location.search);
 const only = q.get('car');
+setCarDetail(q.get('detail') || 'high'); // ?detail=low|medium|high
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.style.margin = '0';
 document.body.appendChild(renderer.domElement);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.3; // as in core/graphics.js
 scene.background = new THREE.Color('#9fc4e8');
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a60, 1.1));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -30,9 +35,9 @@ const cars = list.map((d, i) => {
   scene.add(car.mesh);
   return car;
 });
-const cam = new THREE.PerspectiveCamera(only ? 30 : 34, innerWidth / innerHeight, 0.1, 100);
+const cam = new THREE.PerspectiveCamera(only ? +(q.get('fov') || 30) : 34, innerWidth / innerHeight, 0.1, 100);
 const view = q.get('view') || 'front';
-if (only) cam.position.set(view === 'rear' ? -3.4 : 3.4, 2.2, view === 'rear' ? -4 : 4.2), cam.lookAt(0, 0.45, 0);
+if (only) cam.position.set(view === 'rear' ? -3.4 : 3.4, view === 'low' ? 1.1 : 2.2, view === 'rear' ? -4 : 4.2), cam.lookAt(0, 0.45, 0);
 else if (view === 'top') cam.position.set(0, 17, 0.01), cam.lookAt(0, 0, 0);
 else cam.position.set(view === 'rear' ? -5 : 5, 7.5, view === 'rear' ? -11.5 : 11.5), cam.lookAt(0, 0.2, 0);
 renderer.render(scene, cam);

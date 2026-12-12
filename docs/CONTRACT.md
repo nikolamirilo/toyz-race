@@ -109,6 +109,9 @@ export const CARS; // 8 x { id, name, tagline, class: 'Rookie'|'Amateur'|'Pro', 
                    //       topSpeed, acceleration, gripFactor, mass, turnRate } // physics numbers
 export function createCarMesh(carId, colorOverride); // -> THREE.Group, origin at ground centre, facing +Z.
                    //    group.userData.wheels = [fl, fr, rl, rr] meshes (spin on X; front ones steer on Y via parent pivot)
+                   //    paint finish (gloss|metallic|pearl|satin|matte) comes from the matching paint's `finish`
+export function setCarDetail(q);        // 'low'|'medium'|'high': 'high' = clear-coat paint + polished rims
+export function refreshCarMaterials(root); // re-apply paint/wheel materials to cars already in the scene
 export class Car;
 export class AIDriver;
 ```

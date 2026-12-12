@@ -44,7 +44,8 @@ export function createCarThumbs(createCarMesh) {
 
   function draw(carId, color, accent) {
     if (!r) setup();
-    const car = createCarMesh(carId, color, accent);
+    // portraits are drawn once, so they always get the best paint; their soft shadow is drawn in 2D below
+    const car = createCarMesh(carId, color, accent, { detail: 'high', blob: false });
     car.rotation.y = 0.35;
     car.updateMatrixWorld(true);
     // fit the car to the frame whatever its size

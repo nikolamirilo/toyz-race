@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TRACKS, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
-import { CARS, createCarMesh } from './cars/index.js';
+import { CARS, createCarMesh, setCarDetail, refreshCarMaterials } from './cars/index.js';
 import { createCarThumbs } from './core/carthumbs.js';
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
@@ -99,6 +99,9 @@ function applyQuality(q) {
   renderer.setPixelRatio(basePixelRatio * perf.scale);
   perf.reset();
   gfx.setQuality(stage.isTouch ? (q === 'high' ? 'medium' : 'low') : q);
+  // clear-coat car paint and polished rims only where the post-processing runs at full quality (desktop High)
+  setCarDetail(stage.isTouch ? (q === 'high' ? 'medium' : 'low') : q);
+  refreshCarMaterials(scene);
   gfx.resize(stage.width, stage.height);
   renderer.shadowMap.enabled = q !== 'low';
   if (game.track && game.track.sun) game.track.sun.castShadow = q !== 'low';

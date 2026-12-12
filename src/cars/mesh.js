@@ -8,8 +8,11 @@
 //     ├─ steer pivot FL -> wheel FL            (group.userData.steerPivots = [fl, fr])
 //     ├─ steer pivot FR -> wheel FR
 //     ├─ wheel RL
-//     └─ wheel RR                               (group.userData.wheels = [fl, fr, rl, rr])
+//     ├─ wheel RR                               (group.userData.wheels = [fl, fr, rl, rr])
+//     ├─ calipers (one merged mesh; road cars only, they do not spin)
+//     └─ contact shadow (group.userData.blob)   <- Car keeps it on the ground under the car
 import * as THREE from 'three';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getCarDef } from './defs.js';
 
 const DARK = '#1c1f25';
@@ -84,7 +87,7 @@ class Builder {
    * Side-profile extrusion: pts = [[z, y], ...] outline seen from the side, extruded across the car (X).
    * taper(z, y) -> x scale lets the plan view narrow toward the nose/tail (gives faceted low-poly normals).
    */
-  profile(pts, width, color, bucket, { bevel = 0.03, x = 0, taper = null } = {}) {
+  profile(pts, width, color, bucket, { bevel = 0.03, x = 0, taper = null, bevelSegments = 2 } = {}) {
     const shape = new THREE.Shape();
     shape.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
@@ -92,7 +95,7 @@ class Builder {
     const depth = Math.max(0.001, width - 2 * bevel);
     const g = new THREE.ExtrudeGeometry(shape, {
       depth, steps: 1, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel,
-      bevelOffset: -bevel, bevelSegments: 1, curveSegments: 4,
+      bevelOffset: -bevel, bevelSegments, curveSegments: 4,
     });
     g.translate(0, 0, -depth / 2);
     g.rotateY(-Math.PI / 2); // shape x -> car z, extrusion -> car x
@@ -177,22 +180,74 @@ function place(g, x, y, z, rx, ry, rz) {
 
 // ---------------------------------------------------------------------------------------------------
 // Shared materials (colour lives in vertex colours, so these are shared by every car).
+//
+// Paint comes in finishes (see `finish` on each paint in defs.js). The detail level picks how it is drawn:
+// 'high' uses a clear-coat physical material (about 10 % of frame time on phones, so main.js only asks for it on
+// desktop High and the car-select portraits), 'medium' / 'low' a standard material tuned to look close to it.
+export const FINISHES = {
+  gloss: { roughness: 0.3, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06 },
+  metallic: { roughness: 0.34, metalness: 0.45, clearcoat: 1, clearcoatRoughness: 0.04 },
+  pearl: { roughness: 0.26, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, iridescence: 0.45 },
+  satin: { roughness: 0.46, metalness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.35 },
+  matte: { roughness: 0.78, metalness: 0.1, clearcoat: 0, clearcoatRoughness: 1 },
+};
+let detail = 'medium';
+/** 'low' | 'medium' | 'high': how car paint is drawn from now on (see refreshCarMaterials for cars already built). */
+export function setCarDetail(q) { detail = q === 'high' || q === 'low' ? q : 'medium'; }
+export function getCarDetail() { return detail; }
+
 let MATS = null;
 function mats() {
   if (MATS) return MATS;
   MATS = {
-    // glossy toy paint (a standard material on purpose: a clear-coat physical one costs ~10 % frame rate on phones)
-    paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.22, envMapIntensity: 1.8 }),
     metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, metalness: 0.9, envMapIntensity: 2.2 }),
-    trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.08 }),
+    trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.08 }),
     wheel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.12 }),
-    glass: new THREE.MeshStandardMaterial({ color: 0x142233, roughness: 0.06, metalness: 0.4, envMapIntensity: 2.4 }),
-    head: new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xfff0c0, emissiveIntensity: 1.1, roughness: 0.3 }),
-    tail: new THREE.MeshStandardMaterial({ color: 0xff2a2a, emissive: 0xff1a1a, emissiveIntensity: 1.0, roughness: 0.3 }),
+    rim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.4, envMapIntensity: 1.8 }),
+    glass: new THREE.MeshStandardMaterial({ color: 0x142233, roughness: 0.04, metalness: 0.45, envMapIntensity: 2.6 }),
+    head: new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xfff0c0, emissiveIntensity: 1.5, roughness: 0.3 }),
+    tail: new THREE.MeshStandardMaterial({ color: 0xff2a2a, emissive: 0xff1a1a, emissiveIntensity: TAIL_IDLE, roughness: 0.3 }),
+    paint: {},
     glow: {},
   };
   return MATS;
 }
+/** tail-lamp glow at rest and with the brakes on (Car eases between them) */
+export const TAIL_IDLE = 0.9;
+export const TAIL_BRAKE = 3.2;
+
+function paintMat(finish, tier) {
+  const f = FINISHES[finish] ? finish : 'gloss';
+  const physical = tier === 'high' && FINISHES[f].clearcoat > 0;
+  const key = (physical ? 'p:' : 's:') + f;
+  const cache = mats().paint;
+  if (cache[key]) return cache[key];
+  const F = FINISHES[f];
+  const m = physical
+    ? new THREE.MeshPhysicalMaterial({
+      vertexColors: true, roughness: F.roughness, metalness: F.metalness, envMapIntensity: 1.5,
+      clearcoat: F.clearcoat, clearcoatRoughness: F.clearcoatRoughness, iridescence: F.iridescence || 0, iridescenceIOR: 1.6,
+    })
+    // without a clear coat, a little less roughness stands in for the lacquer's sharp highlight
+    : new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: Math.max(0.2, F.roughness - 0.04 * F.clearcoat), metalness: F.metalness,
+      envMapIntensity: 1.7,
+    });
+  m.name = 'paint-' + f;
+  cache[key] = m;
+  return m;
+}
+
+/** after setCarDetail(): give every car under `root` the paint material of the new detail level */
+export function refreshCarMaterials(root) {
+  if (!root) return;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.userData.carFinish) o.material = paintMat(o.userData.carFinish, detail);
+    else if (o.userData.carWheel) o.material = wheelMats(mats(), detail);
+  });
+}
+
 function glowMat(color) {
   const m = mats();
   if (!m.glow[color]) {
@@ -201,44 +256,123 @@ function glowMat(color) {
   return m.glow[color];
 }
 
+// Soft contact shadow under each car: a radial alpha texture made from data (no DOM, safe in node).
+let BLOB = null;
+function blobMat() {
+  if (BLOB) return BLOB;
+  const N = 64, d = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const u = (x + 0.5) / N * 2 - 1, v = (y + 0.5) / N * 2 - 1;
+      const r = Math.min(1, Math.hypot(u, v));
+      const a = Math.pow(1 - r, 1.6) * (r < 1 ? 1 : 0);
+      d.fill(Math.round(a * 255), (y * N + x) * 4, (y * N + x) * 4 + 4); // alphaMap reads the green channel
+    }
+  }
+  const tex = new THREE.DataTexture(d, N, N, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  BLOB = new THREE.MeshBasicMaterial({
+    color: 0x000000, alphaMap: tex, transparent: true, opacity: 0.62, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  BLOB.alphaMap.needsUpdate = true;
+  return BLOB;
+}
+
 // ---------------------------------------------------------------------------------------------------
-// Wheels: chunky lathe tyre + dished rim + spokes + hub nut, one merged vertex-coloured geometry.
+// Wheels, one merged vertex-coloured geometry each, cached by size and colours.
+//   road: low-profile tyre with a rounded sidewall, dark barrel, brake disc, five twin spokes (hub colour), rim lip
+//         and centre cap (rim colour)
+//   knobbly (off-road): balloon tyre with tread blocks, solid dish, six spokes and a bead-lock ring
+// The outer face points to +X; right-hand wheels are turned round (rotation.y = PI) when they are placed.
 const wheelCache = new Map();
 function wheelGeometry(r, w, rimColor, hubColor, knobbly) {
   const key = `${r}|${w}|${rimColor}|${hubColor}|${knobbly}`;
   if (wheelCache.has(key)) return wheelCache.get(key);
   const b = new Builder();
-  const hw = w / 2, rr = r * 0.6, sh = Math.min(0.05, w * 0.22);
-  // tyre profile (radius, axial) revolved around the axle
-  const prof = [
-    new THREE.Vector2(rr, -hw), new THREE.Vector2(r - sh, -hw), new THREE.Vector2(r, -hw + sh),
-    new THREE.Vector2(r, hw - sh), new THREE.Vector2(r - sh, hw), new THREE.Vector2(rr, hw),
-  ];
-  const tyre = new THREE.LatheGeometry(prof, 14);
+  const hw = w / 2;
+  const rr = r * (knobbly ? 0.58 : 0.66); // rim radius: road tyres are lower profile
+  const V = (x, y) => new THREE.Vector2(x, y);
+  const prof = knobbly
+    ? [V(rr, -hw * 0.9), V(r * 0.86, -hw), V(r * 0.97, -hw * 0.86), V(r, -hw * 0.5), V(r, hw * 0.5), V(r * 0.97, hw * 0.86), V(r * 0.86, hw), V(rr, hw * 0.9)]
+    : [V(rr, -hw * 0.9), V(r * 0.9, -hw), V(r * 0.985, -hw * 0.8), V(r, -hw * 0.45), V(r, hw * 0.45), V(r * 0.985, hw * 0.8), V(r * 0.9, hw), V(rr, hw * 0.9)];
+  const tyre = new THREE.LatheGeometry(prof, 18);
   tyre.rotateZ(-Math.PI / 2);
   b.add(tyre, RUBBER, 'w');
   if (knobbly) { // tread blocks so big off-road tyres read as chunky and visibly spin
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const g = new THREE.BoxGeometry(w * 0.92, r * 0.1, r * 0.2);
-      g.translate(0, r * 0.95, 0);
-      g.rotateX(a);
+    for (let i = 0; i < 10; i++) {
+      const g = new THREE.BoxGeometry(w * 0.9, r * 0.09, r * 0.18);
+      g.translate((i % 2 ? 0.12 : -0.12) * w, r * 0.97, 0);
+      g.rotateX((i / 10) * Math.PI * 2);
       b.add(g, '#24262c', 'w');
     }
+    b.cyl(rr * 1.0, w * 0.82, 0, 0, 0, 'x', rimColor, 'r', 14);
+    for (let i = 0; i < 6; i++) {
+      const g = new THREE.BoxGeometry(w * 0.88, rr * 0.9, rr * 0.2);
+      g.translate(0, rr * 0.45, 0);
+      g.rotateX((i / 6) * Math.PI * 2);
+      b.add(g, hubColor, 'r');
+    }
+    const ring = new THREE.TorusGeometry(rr * 0.92, r * 0.035, 4, 18);
+    ring.rotateY(Math.PI / 2); ring.translate(w * 0.41, 0, 0);
+    b.add(ring, CHROME, 'r');
+    b.cyl(rr * 0.28, w * 0.92, 0, 0, 0, 'x', hubColor, 'r', 10);
+  } else {
+    // dark barrel + back plate so the spokes read against something
+    b.cyl(rr * 0.99, w * 0.8, 0, 0, 0, 'x', '#2a2d33', 'w', 18);
+    b.cyl(rr * 0.8, w * 0.1, hw * 0.25, 0, 0, 'x', '#8a9099', 'r', 18); // brake disc
+    // five twin spokes from the centre cap to the lip; a very dark hub colour would vanish against the barrel
+    _c.set(hubColor);
+    const spoke = 0.2126 * _c.r + 0.7152 * _c.g + 0.0722 * _c.b < 0.1 ? rimColor : hubColor;
+    for (let i = 0; i < 5; i++) {
+      for (const d of [-0.13, 0.13]) {
+        const g = new THREE.BoxGeometry(w * 0.14, rr * 0.82, rr * 0.14);
+        g.translate(hw * 0.68, rr * 0.5, 0);
+        g.rotateX((i / 5) * Math.PI * 2 + d);
+        b.add(g, spoke, 'r'); // spokes in the hub colour, as the cars were designed (yellow on Scarlet Fang...)
+      }
+    }
+    const lip = new THREE.TorusGeometry(rr * 0.97, r * 0.04, 4, 20);
+    lip.rotateY(Math.PI / 2); lip.translate(hw * 0.78, 0, 0);
+    b.add(lip, rimColor, 'r');
+    b.cyl(rr * 0.24, w * 0.16, hw * 0.74, 0, 0, 'x', rimColor, 'r', 10); // centre cap
   }
-  // rim dish
-  b.cyl(rr * 1.02, w * 0.8, 0, 0, 0, 'x', rimColor, 'w', 12);
-  // spokes (cross) slightly proud of the dish so rotation is visible
-  for (let i = 0; i < 5; i++) {
-    const g = new THREE.BoxGeometry(w * 0.9, rr * 0.95, rr * 0.22);
-    g.translate(0, rr * 0.45, 0);
-    g.rotateX((i / 5) * Math.PI * 2);
-    b.add(g, hubColor, 'w');
-  }
-  b.cyl(rr * 0.3, w * 1.0, 0, 0, 0, 'x', hubColor, 'w', 8);
-  const g = b.build('w');
+  // one geometry, two looks: rubber and barrel in the 'w' group, the polished rim in the 'r' group
+  const gw = b.build('w'), gr = b.build('r');
+  const g = mergeGroups([gw, gr]);
   wheelCache.set(key, g);
   return g;
+}
+
+/** merges geometries (same attributes) into one with a draw group per input, for a material array */
+function mergeGroups(list) {
+  let count = 0;
+  for (const x of list) count += x.attributes.position.count;
+  const out = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'color']) {
+    const arr = new Float32Array(count * 3);
+    let o = 0;
+    for (const x of list) { arr.set(x.attributes[name].array, o * 3); o += x.attributes.position.count; }
+    out.setAttribute(name, new THREE.BufferAttribute(arr, 3));
+  }
+  let o = 0;
+  list.forEach((x, i) => { out.addGroup(o, x.attributes.position.count, i); o += x.attributes.position.count; x.dispose(); });
+  out.computeBoundingSphere();
+  return out;
+}
+
+/** brake calipers for all four wheels in one mesh (they sit inside the rims and do not turn with them) */
+function caliperGeometry(spec, color) {
+  const b = new Builder();
+  for (const [s, side] of [[spec.front, 1], [spec.front, -1], [spec.rear, 1], [spec.rear, -1]]) {
+    const rr = s.r * 0.66;
+    const g = new THREE.BoxGeometry(s.w * 0.2, rr * 0.46, rr * 0.34);
+    g.rotateX(-0.75);
+    g.translate(side * (s.x + s.w * 0.17), s.r + rr * 0.42, s.z - rr * 0.38);
+    b.add(g, color, 'c');
+  }
+  return b.build('c');
 }
 
 /** translucent copies of the shared materials for one time-trial ghost (never shared with a real car) */
@@ -248,6 +382,7 @@ function ghostMats(opacity, glowColor) {
     paint: mk({ vertexColors: true, roughness: 0.5, metalness: 0, emissive: 0x9fd8ff, emissiveIntensity: 0.12 }),
     metal: null, trim: null, // ghosts draw chrome and trim with the paint material
     wheel: mk({ vertexColors: true, roughness: 0.8, metalness: 0 }),
+    rim: null,
     glass: mk({ color: 0x18283a, roughness: 0.2, metalness: 0.2 }),
     head: mk({ color: 0xfff6d8, emissive: 0xfff0c0, emissiveIntensity: 0.6, roughness: 0.3 }),
     tail: mk({ color: 0xff2a2a, emissive: 0xff1a1a, emissiveIntensity: 0.5, roughness: 0.3 }),
@@ -255,7 +390,10 @@ function ghostMats(opacity, glowColor) {
   };
 }
 
-function addWheels(root, spec, m, shadow) {
+/** wheel materials: rubber + polished rim on 'high' (two draw calls a wheel), one shared material below that */
+function wheelMats(m, tier) { return tier === 'high' && m.rim ? [m.wheel, m.rim] : m.wheel; }
+
+function addWheels(root, spec, m, shadow, caliper, tier) {
   const wheels = [], pivots = [], radii = [];
   const defs = [
     { s: spec.front, side: 1, front: true }, { s: spec.front, side: -1, front: true },
@@ -263,8 +401,10 @@ function addWheels(root, spec, m, shadow) {
   ];
   for (const d of defs) {
     const geo = wheelGeometry(d.s.r, d.s.w, spec.rim || CHROME, spec.hub || GREY, !!spec.knobbly);
-    const mesh = new THREE.Mesh(geo, m.wheel);
+    const mesh = new THREE.Mesh(geo, wheelMats(m, tier));
+    if (m.rim) mesh.userData.carWheel = true;
     mesh.castShadow = shadow;
+    if (d.side < 0) mesh.rotation.y = Math.PI; // outer face out (Car only ever writes rotation.x)
     mesh.name = (d.front ? 'wheel-f' : 'wheel-r') + (d.side > 0 ? 'l' : 'r');
     mesh.userData.radius = d.s.r;
     if (d.front) {
@@ -279,6 +419,11 @@ function addWheels(root, spec, m, shadow) {
     }
     wheels.push(mesh);
     radii.push(d.s.r);
+  }
+  if (caliper && !spec.knobbly) {
+    const cal = new THREE.Mesh(caliperGeometry(spec, caliper), m.wheel);
+    cal.name = 'calipers';
+    root.add(cal);
   }
   root.userData.wheels = wheels;
   root.userData.steerPivots = pivots;
@@ -912,11 +1057,31 @@ const BUILDERS = {
 };
 
 // ---------------------------------------------------------------------------------------------------
+/** body creases sharper than this stay hard; softer ones (bevels, tapers, 10-sided cylinders) shade smoothly */
+const CREASE = 0.7;
+
+/** the finish of the paint these colours belong to (a car's own paint list), else the car's stock finish */
+function finishOf(def, C, A) {
+  const list = def.paints || [];
+  const p = list.find((x) => x.color === C && x.accent === A) || list.find((x) => x.color === C) || list[0];
+  return (p && p.finish) || 'gloss';
+}
+
+/** a light accent makes a poor caliper: fall back to a classic red */
+function caliperColor(A) {
+  _c.set(A);
+  const l = 0.2126 * _c.r + 0.7152 * _c.g + 0.0722 * _c.b;
+  return l < 0.06 || l > 0.8 ? '#d7262e' : A;
+}
+
 /**
  * createCarMesh(carId, colorOverride, accentOverride, opts) -> THREE.Group (origin at ground centre, facing +Z).
  * `colorOverride` / `accentOverride`: a paint (see CARS[i].paints). `opts.ghost === true`: a translucent
  * time-trial ghost with its own materials (opacity `opts.opacity` = 0.35, depthWrite off, no shadows), listed in
  * `group.userData.materials` so the caller can fade them.
+ * `opts.finish`: paint finish (FINISHES key; default: the finish of the matching paint in defs.js).
+ * `opts.detail`: 'low' | 'medium' | 'high' for this mesh only (default: setCarDetail). `opts.blob === false`: no
+ * contact shadow (portraits draw their own).
  */
 export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   const def = getCarDef(carId);
@@ -927,6 +1092,10 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   const info = (BUILDERS[def.type] || buildRally)(b, C, A);
   const M = ghost ? ghostMats(opts.opacity > 0 ? +opts.opacity : 0.35, info.glow) : mats();
   const shadow = !ghost;
+  const finish = (opts && FINISHES[opts.finish] ? opts.finish : null) || finishOf(def, C, A);
+  const tier = (opts && opts.detail) || detail;
+  // every car gets its own tail-lamp material so its brake lights can flare on their own
+  const tailMat = ghost ? M.tail : M.tail.clone();
 
   const group = new THREE.Group();
   group.name = 'car-' + def.id;
@@ -935,20 +1104,23 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   group.add(body);
 
   const addMesh = (bucket, material) => {
-    const g = b.build(bucket);
-    if (!g) return;
+    let g = b.build(bucket);
+    if (!g) return null;
+    if (bucket === 'paint' || bucket === 'metal' || bucket === 'trim') g = toCreasedNormals(g, CREASE);
     const mesh = new THREE.Mesh(g, material);
     mesh.castShadow = shadow;
     if (ghost) mesh.renderOrder = 2;
     mesh.name = bucket;
     body.add(mesh);
+    return mesh;
   };
-  addMesh('paint', M.paint);
+  const paintMesh = addMesh('paint', ghost ? M.paint : paintMat(finish, tier));
+  if (paintMesh && !ghost) paintMesh.userData.carFinish = finish;
   addMesh('metal', M.metal || M.paint);
   addMesh('trim', M.trim || M.paint);
   addMesh('glass', M.glass);
   addMesh('head', M.head);
-  addMesh('tail', M.tail);
+  addMesh('tail', tailMat);
   if (info.glow) addMesh('glow', ghost ? M.glowFor : glowMat(info.glow));
 
   // RC antenna with a little ball, pivoting at its base so it can whip around
@@ -956,14 +1128,33 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   ab.cyl(0.012, 0.56, 0, 0.28, 0, 'y', DARK, 'a', 5);
   ab.cyl(0.03, 0.04, 0, 0.02, 0, 'y', GREY, 'a', 6);
   ab.sphere(0.05, 0, 0.58, 0, A === '#ffffff' || A === '#fff3d6' ? '#ff5a36' : A, 'a', 1, 1, 1, 8);
-  const antenna = new THREE.Mesh(ab.build('a'), M.paint);
+  const antenna = new THREE.Mesh(ab.build('a'), ghost ? M.paint : paintMat('gloss', tier));
   antenna.castShadow = shadow;
   antenna.name = 'antenna';
   antenna.position.set(info.antenna[0], info.antenna[1], info.antenna[2]);
   antenna.rotation.x = -0.12;
   body.add(antenna);
 
-  addWheels(group, info.wheels, M, shadow);
+  const noCaliper = def.type === 'kart' || def.type === 'buggy' || def.type === 'monster';
+  addWheels(group, info.wheels, M, shadow, noCaliper ? null : caliperColor(A), tier);
+
+  // contact shadow: a soft dark ellipse just above the ground under the car (Car keeps it there in the air)
+  let blob = null;
+  if (!ghost && !(opts && opts.blob === false)) {
+    const bb = paintMesh ? paintMesh.geometry.boundingBox : null;
+    const ws = info.wheels;
+    const wx = 2 * Math.max(ws.front.x + ws.front.w / 2, ws.rear.x + ws.rear.w / 2);
+    const sx = Math.max(bb ? bb.max.x - bb.min.x : 1, wx) * 1.3;
+    const sz = (bb ? bb.max.z - bb.min.z : 2) * 1.22;
+    blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), blobMat());
+    blob.geometry.rotateX(-Math.PI / 2);
+    blob.scale.set(sx, 1, sz);
+    blob.userData.sx = sx; blob.userData.sz = sz;
+    blob.position.set(0, 0.015, bb ? (bb.max.z + bb.min.z) / 2 : 0);
+    blob.name = 'contact-shadow';
+    blob.renderOrder = 1;
+    group.add(blob);
+  }
 
   group.userData.carId = def.id;
   group.userData.body = body;
@@ -971,12 +1162,18 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   group.userData.color = C;
   group.userData.accent = A;
   group.userData.ghost = ghost;
+  group.userData.finish = finish;
+  /** this car's own tail-lamp material (emissiveIntensity TAIL_IDLE .. TAIL_BRAKE) */
+  group.userData.tailMat = ghost ? null : tailMat;
+  group.userData.blob = blob;
   /** (ghost only) the materials of this mesh: set `.opacity` on them to fade the ghost */
   group.userData.materials = ghost ? [M.paint, M.wheel, M.glass, M.head, M.tail].concat(M.glowFor ? [M.glowFor] : []) : null;
   /** frees the per-car geometry (wheel geometry + the regular materials are shared and kept) */
   group.userData.dispose = () => {
     body.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    group.traverse((o) => { if (o.isMesh && (o === blob || o.name === 'calipers')) o.geometry.dispose(); });
     if (ghost) for (const m of group.userData.materials) m.dispose();
+    else tailMat.dispose();
   };
   return group;
 }
