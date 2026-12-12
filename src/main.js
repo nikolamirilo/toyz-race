@@ -1142,4 +1142,9 @@ renderer.init().then(boot, (e) => {
 });
 
 // Debug handle for automated testing.
-window.__game = { game, net, mp, gfx, perf, progress, ghosts, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera, startRace, toMenu, TRACKS, CARS, ITEMS };
+window.__game = {
+  game, net, mp, gfx, perf, progress, ghosts, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera,
+  startRace, toMenu, TRACKS, CARS, ITEMS,
+  // the glTF model loader (core/models.ts), as a lazy chunk until the game itself places models
+  loadModels: () => import('./core/models.ts'),
+};
