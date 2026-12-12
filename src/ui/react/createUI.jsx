@@ -42,6 +42,10 @@ function App({ hub, menu, overlays, kit, bump, onMount }) {
 }
 
 /** progress: the integrator's medals / unlocks / paints object (CONTRACT-FEEL.md 5.3); may be absent — then nothing is locked. */
+/**
+ * @param {HTMLElement} root
+ * @param {{ tracks?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any }} [opts]
+ */
 export function createUI(root, { tracks = [], cars = [], items = [], handlers = {}, progress = null } = {}) {
   // Headless (node) fallback: same API, no DOM.
   if (typeof document === 'undefined' || !root) return createHeadlessUI();

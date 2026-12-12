@@ -1298,6 +1298,7 @@ function buildPickups(ctx) {
       const { i } = branchSpot(B, u);
       for (const k of [-1, 0, 1]) {
         const lat = k * B.hw[i] * 0.52;
+        /** @type {THREE.Vector3 & { branch?: number }} pickup spot on a branch */
         const v = new THREE.Vector3(B.px[i] + B.rx[i] * lat, B.py[i], B.pz[i] + B.rz[i] * lat);
         v.branch = B.index;
         out.push(v);
@@ -1386,6 +1387,7 @@ function rampAirPoint(ctx, r, v, out) {
 function buildAirCrates(ctx, pickupSpots) {
   for (const r of ctx.ramps) {
     if (!r.crate || r.hEnd <= 0.3) continue;
+    /** @type {THREE.Vector3 & { air?: boolean }} pickup spot in the air */
     const v = new THREE.Vector3();
     rampAirPoint(ctx, r, FLIGHT.vPlain, v);
     v.air = true;
@@ -1777,7 +1779,7 @@ export function createTrack(def) {
   const pickupSpots = buildPickups(ctx);
   buildAirCrates(ctx, pickupSpots);
   const obstacles = buildObstacles(ctx);
-  ctx.obstacles = obstacles;
+  /** @type {any} */ (ctx).obstacles = obstacles;
   const surf = buildSurfaces(ctx);
   const hoopSet = buildHoops(ctx);
   const haz = buildHazards(ctx);
@@ -1790,6 +1792,7 @@ export function createTrack(def) {
   for (const m of ctx.batch.build(ctx.mats, ctx.flags)) ctx.group.add(m);
   ctx.group.updateMatrixWorld(true);
 
+  /** @type {number[][] & { branches?: number[][][] }} */
   const minimap = [];
   for (let k = 0; k < 120; k++) {
     const i = Math.floor((k / 120) * line.N);
@@ -1802,7 +1805,7 @@ export function createTrack(def) {
     return pts;
   });
   let meshCount = 0, lightCount = 0, triangles = 0;
-  ctx.group.traverse((o) => {
+  ctx.group.traverse((/** @type {any} */ o) => {
     if (o.isMesh) {
       meshCount++;
       const g = o.geometry;
@@ -1855,7 +1858,8 @@ export function createTrack(def) {
       disposed = true;
       if (ctx.group.parent) ctx.group.parent.remove(ctx.group);
       disposeObject(ctx.group);
-      if (ctx.background && ctx.background.isTexture) ctx.background.dispose();
+      const bg = /** @type {any} */ (ctx.background);
+      if (bg && bg.isTexture) bg.dispose();
       ctx.anims.length = 0;
     },
     // ---- extras beyond the contract ----
@@ -1865,9 +1869,9 @@ export function createTrack(def) {
     center: new THREE.Vector3(line.cx, 0, line.cz),
     radius: line.radius, // bounding radius of the centerline around `center`
     samples: line.N,
-    ceilingHeight: ctx.ceilingHeight ?? null, // indoor tracks: keep cameras below this (ceiling/walls are see-through from outside)
+    ceilingHeight: /** @type {any} */ (ctx).ceilingHeight ?? null, // indoor tracks: keep cameras below this (ceiling/walls are see-through from outside)
     wallOffset: ctx.edgeTotal, // visual barrier sits this far outside ±halfWidth (kerb strip in between)
-    debug: { footprints: ctx.footprints, meshCount, lightCount, triangles: Math.round(triangles), line, branches: ctx.branches, lines: ctx.lines, edgeKeep: ctx.edgeKeep },
+    debug: { footprints: ctx.footprints, meshCount, lightCount, triangles: Math.round(triangles), line, branches: ctx.branches, lines: ctx.lines, edgeKeep: /** @type {any} */ (ctx).edgeKeep },
   };
   return track;
 }

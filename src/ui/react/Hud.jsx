@@ -10,7 +10,7 @@ export const TOAST_POOL = 5;
 export const MUD_BLOBS = 8;
 const times = (n, fn) => Array.from({ length: n }, (_, i) => fn(i));
 
-export const Hud = memo(function Hud({ nodeRef, fxRef }) {
+export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ function Hud({ nodeRef, fxRef }) {
   return (
     <>
       <div className="tr-layer tr-hud" ref={nodeRef}>

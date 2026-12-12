@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -11,6 +12,7 @@ const MULTIPLAYER = /^(1|true|on|yes)$/i.test(String(process.env.VITE_MULTIPLAYE
 console.log(`  toyz-race: multiplayer ${MULTIPLAYER ? 'ON (VITE_MULTIPLAYER set)' : 'OFF (set VITE_MULTIPLAYER=1 to build it in)'}`);
 
 // Multiplayer relay on the same port as the dev / preview server (ws upgrade path /mp, GET /mp/info).
+/** @returns {import('vite').Plugin} */
 function multiplayerRelay() {
   const wire = (server) => {
     server.middlewares.use(mpInfoMiddleware({ path: '/mp' }));
@@ -39,6 +41,7 @@ self.addEventListener('activate', (event) => {
 });
 `;
 // Mirrors the standalone server: with the flag off, /mp* is a 404 instead of the SPA fallback.
+/** @returns {import('vite').Plugin} */
 function relayDisabled() {
   const wire = (server) => {
     server.middlewares.use((req, res, next) => {
@@ -52,6 +55,7 @@ function relayDisabled() {
   return { name: 'toyz-race-relay-disabled', configureServer: wire, configurePreviewServer: wire };
 }
 
+/** @returns {import('vite').Plugin} */
 function devServiceWorkerOff() {
   return {
     name: 'toyz-race-dev-sw-off',
@@ -102,6 +106,16 @@ export default defineConfig({
     // shown on the title screen, so it is easy to tell which version an installed app is running
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version || '0.0.0'),
     __BUILD_ID__: JSON.stringify(new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')),
+  },
+  // The game renders with WebGPURenderer, so `three` resolves to the WebGPU build everywhere (it re-exports the same
+  // core classes as the plain build: both import build/three.core.js). Only the car-select portraits still use the
+  // classic WebGLRenderer, through `three-webgl`, which keeps that renderer in their lazily loaded chunk.
+  // Node (tests) does not see these aliases: there `three` is the plain build, which shares the same core.
+  resolve: {
+    alias: [
+      { find: /^three$/, replacement: fileURLToPath(new URL('./node_modules/three/build/three.webgpu.js', import.meta.url)) },
+      { find: /^three-webgl$/, replacement: fileURLToPath(new URL('./node_modules/three/build/three.module.js', import.meta.url)) },
+    ],
   },
   server: { host: true, port: 5173, strictPort: true },
   preview: { host: true, port: 5173, strictPort: true },

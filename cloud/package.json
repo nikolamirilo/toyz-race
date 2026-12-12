@@ -1,0 +1,18 @@
+{
+  "name": "toyz-race-cloud",
+  "private": true,
+  "type": "module",
+  "description": "Hosted Toyz Race: the built game plus the multiplayer relay on Cloudflare Workers + Durable Objects",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "check": "npm run typecheck && node test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261208.1",
+    "typescript": "^7.0.2",
+    "wrangler": "4.173.1"
+  }
+}

@@ -60,7 +60,10 @@ function isRelayPath(url, relayPath) {
   return p === relayPath || p.startsWith(relayPath + '/');
 }
 
-/** Create (not yet listening) http server serving `root` + relay. */
+/**
+ * Create (not yet listening) http server serving `root` + relay.
+ * @param {{ root?: string, relayPath?: string, multiplayer?: boolean }} [opts]
+ */
 export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = MULTIPLAYER } = {}) {
   const distDir = path.resolve(root || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist'));
 
@@ -145,7 +148,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const port = Number(process.env.PORT) || 5173;
   const { server, distDir } = createStandaloneServer();
-  server.on('error', (err) => {
+  server.on('error', (/** @type {NodeJS.ErrnoException} */ err) => {
     console.error(err.code === 'EADDRINUSE' ? `Port ${port} is already in use (set PORT=xxxx).` : err);
     process.exit(1);
   });

@@ -212,7 +212,9 @@ export class PickupField {
     if (!this._warm) {
       const g = (this._warm = new THREE.Group());
       _m.makeScale(0.01, 0.01, 0.01);
-      for (const [geo, mat] of [[this.boxGeo, this.boxMat], [this.ringGeo, this.ringMat]]) {
+      /** @type {[THREE.BufferGeometry, THREE.Material][]} */
+      const pairs = [[this.boxGeo, this.boxMat], [this.ringGeo, this.ringMat]];
+      for (const [geo, mat] of pairs) {
         const im = new THREE.InstancedMesh(geo, mat, 1);
         im.setMatrixAt(0, _m);
         im.frustumCulled = false;

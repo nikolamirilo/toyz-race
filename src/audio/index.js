@@ -311,6 +311,7 @@ export function createAudio() {
       if (wantMusic && music && music.kind !== wantMusic) music.start(wantMusic);
     },
 
+    /** @param {{ master?: number, music?: number, sfx?: number }} [volumes] */
     setVolumes({ master: m, music: mu, sfx: s } = {}) {
       vol.master = clamp01(m, vol.master);
       vol.music = clamp01(mu, vol.music);

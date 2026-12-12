@@ -31,7 +31,8 @@ export function lanAddresses() {
   const out = [];
   for (const list of Object.values(os.networkInterfaces())) {
     for (const a of list || []) {
-      if ((a.family === 'IPv4' || a.family === 4) && !a.internal && !out.includes(a.address)) out.push(a.address);
+      // Node 18.0 - 18.3 reported the family as a number
+      if ((a.family === 'IPv4' || /** @type {unknown} */ (a.family) === 4) && !a.internal && !out.includes(a.address)) out.push(a.address);
     }
   }
   return out;
@@ -77,7 +78,9 @@ function cleanObj(o) {
 /**
  * Attach the relay to an http(s) server. Only upgrade requests for `path` are touched,
  * so other websocket users of the same server (Vite HMR) keep working.
- * @returns {{ wss, rooms: Map, close(): void }}
+ * @param {import('node:http').Server} httpServer
+ * @param {{ path?: string, heartbeatMs?: number, maxMembers?: number }} [opts]
+ * @returns {{ wss: WebSocketServer, rooms: Map<string, any>, close(): void, path: string }}
  */
 export function attachRelay(httpServer, opts = {}) {
   const path = opts.path || '/mp';
@@ -85,7 +88,7 @@ export function attachRelay(httpServer, opts = {}) {
   const maxMembers = opts.maxMembers ?? MAX_MEMBERS;
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024, perMessageDeflate: false });
-  /** @type {Map<string, { code, members: any[], state: object }>} */
+  /** @type {Map<string, { code: string, members: any[], state: import('../src/types/relay-protocol.js').RoomState }>} */
   const rooms = new Map();
   let nextId = 1;
 

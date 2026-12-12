@@ -1,30 +1,11 @@
-// Pooled particle system: ONE THREE.Points per instance, fixed-size typed arrays,
+// Pooled particle system: ONE instanced sprite per instance (one draw call), fixed-size typed arrays,
 // swap-remove compaction, zero per-frame allocation.
-import * as THREE from 'three';
-
-const VERT = /* glsl */ `
-attribute vec4 aColor;
-attribute float aSize;
-uniform float uPx;
-varying vec4 vColor;
-void main() {
-  vColor = aColor;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_Position = projectionMatrix * mv;
-  gl_PointSize = aSize * uPx * projectionMatrix[1][1] / max(0.1, -mv.z);
-}`;
-
-const FRAG = /* glsl */ `
-varying vec4 vColor;
-void main() {
-  vec2 d = gl_PointCoord - 0.5;
-  float r = length(d) * 2.0;
-  float a = smoothstep(1.0, 0.15, r) * vColor.a;
-  if (a < 0.004) discard;
-  gl_FragColor = vec4(vColor.rgb, a);
-}`;
-
-const _size = new THREE.Vector2();
+//
+// WebGPU draws point primitives at 1 px only, so each particle is an instance of a camera-facing quad
+// (THREE.Sprite + PointsNodeMaterial with per-instance position, size and colour). The size maths matches the old
+// gl_PointSize shader: diameter in px = size * (canvas height / 2) * projection[1][1] / view depth.
+import * as THREE from 'three/webgpu';
+import { instancedDynamicBufferAttribute, uniform, uv, float, smoothstep } from 'three/tsl';
 
 export class Particles {
   constructor(capacity = 1024, additive = true) {
@@ -36,35 +17,38 @@ export class Particles {
     // cpu-only: vx vy vz life maxLife s0 s1 a0 gravity drag
     this._sim = new Float32Array(capacity * 10);
 
-    const g = (this.geometry = new THREE.BufferGeometry());
-    this._aPos = new THREE.BufferAttribute(this._pos, 3);
-    this._aCol = new THREE.BufferAttribute(this._col, 4);
-    this._aSiz = new THREE.BufferAttribute(this._siz, 1);
+    this._aPos = new THREE.InstancedBufferAttribute(this._pos, 3);
+    this._aCol = new THREE.InstancedBufferAttribute(this._col, 4);
+    this._aSiz = new THREE.InstancedBufferAttribute(this._siz, 1);
     this._aPos.setUsage(THREE.DynamicDrawUsage);
     this._aCol.setUsage(THREE.DynamicDrawUsage);
     this._aSiz.setUsage(THREE.DynamicDrawUsage);
-    g.setAttribute('position', this._aPos);
-    g.setAttribute('aColor', this._aCol);
-    g.setAttribute('aSize', this._aSiz);
-    g.setDrawRange(0, 0);
 
-    this.material = new THREE.ShaderMaterial({
-      uniforms: { uPx: { value: 360 } },
-      vertexShader: VERT,
-      fragmentShader: FRAG,
+    // projection[1][1] (= 1 / tan(fov / 2)) of the camera being rendered: keeps the old on-screen size
+    const focal = uniform(1).onRenderUpdate(({ camera }) => (camera ? camera.projectionMatrix.elements[5] : 1));
+    // (@types/three types these TSL nodes loosely: no swizzles / operators on the result)
+    const col = /** @type {any} */ (instancedDynamicBufferAttribute(this._aCol));
+    // soft round dot: full alpha inside 15 % of the radius, fading to 0 at the edge
+    const r = uv().sub(0.5).length().mul(2);
+    const m = (this.material = new THREE.PointsNodeMaterial({
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    });
+      sizeAttenuation: true,
+    }));
+    m.positionNode = instancedDynamicBufferAttribute(this._aPos);
+    m.sizeNode = /** @type {any} */ (instancedDynamicBufferAttribute(this._aSiz)).mul(focal);
+    m.colorNode = col.xyz;
+    m.opacityNode = float(1).sub(smoothstep(0.15, 1, r)).mul(col.w);
+    m.alphaTest = 0.004;
 
-    this.points = new THREE.Points(g, this.material);
+    this.points = new THREE.Sprite(m);
+    this.points.count = 0;
+    this.points.visible = false;
     this.points.frustumCulled = false;
     this.points.renderOrder = additive ? 11 : 10;
-    const uPx = this.material.uniforms.uPx;
-    this.points.onBeforeRender = (renderer) => {
-      renderer.getDrawingBufferSize(_size);
-      uPx.value = _size.y * 0.5;
-    };
+    // kept for callers that read `particles.geometry`
+    this.geometry = this.points.geometry;
   }
 
   /** life in s, sizes in world units (start → end), a0 = start alpha, gravity (units/s² downward), drag (1/s). */
@@ -130,16 +114,16 @@ export class Particles {
       i++;
     }
     this.count = n;
-    this.geometry.setDrawRange(0, n);
+    this.points.count = n;
+    this.points.visible = n > 0;
     this._aPos.needsUpdate = true;
     this._aCol.needsUpdate = true;
     this._aSiz.needsUpdate = true;
   }
 
   dispose() {
-    this.geometry.dispose();
+    // the sprite quad geometry is shared by every THREE.Sprite: only the material is ours
     this.material.dispose();
-    this.points.onBeforeRender = () => {};
   }
 }
 

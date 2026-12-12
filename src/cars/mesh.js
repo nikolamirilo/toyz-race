@@ -1170,8 +1170,8 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   group.userData.materials = ghost ? [M.paint, M.wheel, M.glass, M.head, M.tail].concat(M.glowFor ? [M.glowFor] : []) : null;
   /** frees the per-car geometry (wheel geometry + the regular materials are shared and kept) */
   group.userData.dispose = () => {
-    body.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
-    group.traverse((o) => { if (o.isMesh && (o === blob || o.name === 'calipers')) o.geometry.dispose(); });
+    body.traverse((/** @type {any} */ o) => { if (o.isMesh) o.geometry.dispose(); });
+    group.traverse((/** @type {any} */ o) => { if (o.isMesh && (o === blob || o.name === 'calipers')) o.geometry.dispose(); });
     if (ghost) for (const m of group.userData.materials) m.dispose();
     else tailMat.dispose();
   };

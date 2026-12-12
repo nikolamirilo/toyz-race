@@ -1,17 +1,35 @@
 // Keyboard + gamepad input. Driving keys are only swallowed while `input.capture` is true.
+import type { CarControls } from '../types/contracts.js';
+
+/** Controls as read by the game: fire / special are always set. */
+export type ReadControls = Required<CarControls>;
+
+export interface Input {
+  /** while true, driving keys do not scroll the page or reach the menus */
+  capture: boolean;
+  /** called on every key press (not on auto-repeat) with KeyboardEvent.code */
+  onPress(cb: (code: string, e: KeyboardEvent) => void): void;
+  isDown(code: string): boolean;
+  /** forget held keys and latched taps (screen changes) */
+  clear(): void;
+  /** a simulation step has seen the fire / special taps */
+  consumeFire(): void;
+  /** fills `out` from keyboard + the first connected gamepad and returns it */
+  read(out: ReadControls): ReadControls;
+}
 const DRIVE_CODES = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space',
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyX', 'KeyB', 'KeyE', 'KeyF', 'Enter', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
 ]);
 
-export function createInput() {
-  const down = new Set();
-  const pressHandlers = [];
+export function createInput(): Input {
+  const down = new Set<string>();
+  const pressHandlers: Array<(code: string, e: KeyboardEvent) => void> = [];
   const FIRE_CODES = new Set(['Space', 'KeyX', 'ControlLeft', 'ControlRight']);
   const SPECIAL_CODES = new Set(['KeyE', 'KeyF', 'Enter']);
   let fireLatch = false; // a quick tap must survive until a simulation step has seen it
   let specialLatch = false;
-  const input = {
+  const input: Input = {
     capture: false,
     onPress(cb) { pressHandlers.push(cb); },
     isDown: (code) => down.has(code),
@@ -32,7 +50,7 @@ export function createInput() {
         if (!pad || !pad.connected) continue;
         const ax = pad.axes[0] || 0;
         if (Math.abs(ax) > 0.15) steer -= ax;
-        const b = (i) => (pad.buttons[i] ? pad.buttons[i].value : 0);
+        const b = (i: number) => (pad.buttons[i] ? pad.buttons[i].value : 0);
         throttle += b(7) - b(6);
         if (b(14) > 0.5) steer += 1;
         if (b(15) > 0.5) steer -= 1;
