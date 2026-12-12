@@ -16,6 +16,11 @@ export function makeKit({ sound, bump }) {
       return { kind: 'button', id, label, sub, enter, cls, ...extra };
     },
 
+    /** Row with a label on the left and one action button on the right. act() runs on Enter / tap. */
+    action(id, label, { sub, value, act, hot = false, busy = false, hidden = false, cls }) {
+      return { kind: 'action', id, label, sub, value, hot, busy, hidden, cls, enter: act };
+    },
+
     /** Left/right value row. options(): [{ value, label }] */
     selector(id, label, { options, get, set, hidden = false, cls }) {
       const arrL = { current: null };
@@ -194,12 +199,23 @@ export function TextRow({ it, nav, i }) {
   );
 }
 
+export function ActionRow({ it, nav, i }) {
+  const b = nav.bind(it, i);
+  return (
+    <div className={cx('tr-row tr-row-act', it.cls, b.focused && 'tr-focus')} style={it.hidden ? { display: 'none' } : undefined} role="button" onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
+      <span className="tr-row-l">{it.label}{it.sub ? <small>{it.sub}</small> : null}</span>
+      <span className={cx('tr-act', it.hot && 'hot', it.busy && 'busy')}>{it.value}</span>
+    </div>
+  );
+}
+
 /** Renders any descriptor made by makeKit(). */
 export function Item(props) {
   switch (props.it.kind) {
     case 'selector': return <SelectorRow {...props} />;
     case 'slider': return <SliderRow {...props} />;
     case 'text': return <TextRow {...props} />;
+    case 'action': return <ActionRow {...props} />;
     default: return <Button {...props} />;
   }
 }

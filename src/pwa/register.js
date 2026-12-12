@@ -6,9 +6,12 @@
 // no network at all.
 //
 // Updates: while online the app looks for a new version at launch, every 30 minutes, when the connection comes
-// back and when the player returns to the app. A new version downloads in the background and then waits; it is
-// switched to (one quick reload) only when that cannot interrupt anything: right at launch, or while the app is
-// in the background on a menu screen, or when the player taps "Restart" on the update notice.
+// back and when the player returns to the app (or, on a laptop, its window). It asks for it explicitly: an
+// installed app is usually started cold, and the browser's own check on opening a page can come late or not at
+// all. A new version downloads in the background and then waits; it is switched to (one quick reload) only when
+// that cannot interrupt anything: right at launch, or while the app is in the background on a menu screen, or when
+// the player taps "Update & restart" on the update notice or in Options. Options also has "Check now", since an
+// installed app has no browser reload button.
 //
 // Service workers need a secure context: https:// or http://localhost. On plain http://192.168.x.x the game
 // still runs online, but nothing here does anything.
@@ -24,8 +27,18 @@ const hasWindow = () => typeof window !== 'undefined' && typeof document !== 'un
 // ---------------------------------------------------------------------------------------------------------------------
 // Observable state for the React layer
 
-/** @type {{ supported: boolean, offlineReady: boolean, updateReady: boolean, installable: boolean, installed: boolean }} */
-let state = { supported: false, offlineReady: false, updateReady: false, installable: false, installed: false };
+/**
+ * supported: a service worker is registered (production build, secure context).
+ * updateReady: a new version is downloaded and waiting. downloading: a new version is being downloaded.
+ * checking: a check the player asked for is running. lastCheck: how that check ended: null, 'latest', 'offline',
+ * 'failed'.
+ * @type {{ supported: boolean, offlineReady: boolean, updateReady: boolean, downloading: boolean, checking: boolean,
+ *   lastCheck: null | 'latest' | 'offline' | 'failed', installable: boolean, installed: boolean }}
+ */
+let state = {
+  supported: false, offlineReady: false, updateReady: false, downloading: false, checking: false, lastCheck: null,
+  installable: false, installed: false,
+};
 const listeners = new Set();
 function setState(patch) {
   state = { ...state, ...patch };
@@ -118,11 +131,17 @@ export async function promptInstall() {
 
 /** @type {((reload?: boolean) => Promise<void>) | null} */
 let updateSW = null;
+/** @type {ServiceWorkerRegistration | null} */
+let registration = null;
 let initDone = false;
+let applying = false;
+let lastCheckAt = 0;
 
 /** Switch to the downloaded version now (reloads the page). Returns false when there is nothing to apply. */
 export function applyUpdate() {
   if (!state.updateReady || !updateSW) return false;
+  if (applying) return true;
+  applying = true;
   try {
     sessionStorage.setItem(RELOAD_KEY, '1');
   } catch {}
@@ -148,21 +167,70 @@ export function markOfflineReadySeen() {
   setState({ offlineReady: false });
 }
 
+/**
+ * Look for a new version now (the "Check now" button). Resolves with 'ready' (one is already downloaded: use
+ * applyUpdate), 'downloading' (one was found or is on its way; updateReady follows when it is in), 'latest',
+ * 'offline', 'failed' or 'unsupported'.
+ */
+export async function checkForUpdates() {
+  const reg = registration;
+  if (!reg) return 'unsupported';
+  if (state.updateReady) return 'ready';
+  if (reg.installing && reg.active) return 'downloading';
+  if (navigator.onLine === false) {
+    setState({ lastCheck: 'offline' });
+    return 'offline';
+  }
+  if (state.checking) return 'checking';
+  setState({ checking: true, lastCheck: null });
+  lastCheckAt = Date.now();
+  try {
+    await reg.update(); // resolves once the server's copy was compared: a new one is installing by then
+  } catch {
+    setState({ checking: false, lastCheck: navigator.onLine === false ? 'offline' : 'failed' });
+    return state.lastCheck;
+  }
+  const found = !!(reg.installing || reg.waiting);
+  setState({ checking: false, lastCheck: found ? null : 'latest' });
+  return found ? (state.updateReady ? 'ready' : 'downloading') : 'latest';
+}
+
+/** Background check: quiet, and at most once a minute. */
+function autoCheck(reg, force = false) {
+  if (navigator.onLine === false) return; // offline: nothing to fetch, try again when we are back
+  if (reg.installing || state.updateReady || state.checking) return;
+  const now = Date.now();
+  if (!force && now - lastCheckAt < CHECK_MIN_GAP_MS) return;
+  lastCheckAt = now;
+  reg.update().catch(() => {}); // network hiccup: the next trigger retries
+}
+
 function watchForUpdates(reg) {
-  let last = 0;
-  const check = () => {
-    if (navigator.onLine === false) return; // offline: nothing to fetch, try again when we are back
-    if (reg.installing || state.updateReady) return;
-    const now = Date.now();
-    if (now - last < CHECK_MIN_GAP_MS) return;
-    last = now;
-    reg.update().catch(() => {}); // network hiccup: the next trigger retries
-  };
+  const check = () => autoCheck(reg);
   setInterval(check, CHECK_EVERY_MS);
   window.addEventListener('online', check);
+  window.addEventListener('focus', check); // an installed app's window on a laptop stays "visible" behind others
+  window.addEventListener('pageshow', (e) => { if (e.persisted) check(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') check();
   });
+}
+
+/** Keep `downloading` true while a NEW version (not the very first install) is being fetched. */
+function watchDownloads(reg) {
+  const onFound = () => {
+    const sw = reg.installing;
+    if (!sw || !reg.active) return; // first install: that is the "ready offline" download, not an update
+    setState({ downloading: true });
+    const onState = () => {
+      if (sw.state === 'redundant') setState({ downloading: false }); // failed or replaced: a later check retries
+      else if (sw.state === 'installed') setTimeout(() => { if (!state.updateReady) setState({ downloading: false }); }, 3000);
+      if (sw.state === 'redundant' || sw.state === 'installed') sw.removeEventListener('statechange', onState);
+    };
+    sw.addEventListener('statechange', onState);
+  };
+  reg.addEventListener('updatefound', onFound);
+  onFound();
 }
 
 async function removeServiceWorkers() {
@@ -200,11 +268,17 @@ export function initPWA() {
       updateSW = registerSW({
         immediate: true,
         onRegisteredSW(_url, reg) {
-          if (reg) watchForUpdates(reg);
+          if (!reg) return;
+          registration = reg;
+          watchDownloads(reg);
+          watchForUpdates(reg);
+          // Ask the server right away: an installed app is mostly started cold, and the browser's own check on
+          // opening a page can come late or not at all, so without this a new version would never be noticed.
+          if (hadController) autoCheck(reg, true);
         },
         // A new version finished downloading in the background and is waiting.
         onNeedRefresh() {
-          setState({ updateReady: true });
+          setState({ updateReady: true, downloading: false, lastCheck: null });
           // Found right at launch (downloaded during an earlier session): switch before the player does anything.
           if (hadController && !reloadedForUpdate && !interacted && performance.now() - launchedAt < LAUNCH_WINDOW_MS) applyUpdate();
         },

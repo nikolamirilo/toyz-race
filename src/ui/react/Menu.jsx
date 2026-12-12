@@ -1,13 +1,14 @@
 // Menu screens. State and actions live in the menu model (menuModel.js); each screen builds its focus-list
 // descriptors on render and hands them to the shared Nav from a layout effect.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtTime, isTouch } from '../util.js';
 import { STEER_MODES } from '../storage.js';
 import { tiltSupported } from '../touch.js';
 import { MULTIPLAYER, APP_VERSION } from '../../flags.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, range, isOffline } from './menuModel.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
+import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
 const STAT_ROWS = [
@@ -341,6 +342,33 @@ function TrackSelect({ m, kit }) {
 }
 
 // ================================================================ options
+/**
+ * "Updates" row: an installed app has no reload button, so this is where the player looks for a new version and
+ * switches to it. Only there when a service worker runs (production build on https / localhost).
+ */
+function updateRow(kit, pwa) {
+  if (!pwa.supported) return null;
+  const value = pwa.updateReady ? 'Update & restart'
+    : pwa.downloading ? 'Downloading…'
+      : pwa.checking ? 'Checking…'
+        : pwa.lastCheck === 'latest' ? 'Up to date'
+          : pwa.lastCheck === 'offline' ? 'Offline'
+            : pwa.lastCheck === 'failed' ? 'Try again'
+              : 'Check now';
+  return kit.action('update', 'Updates', {
+    sub: 'Version ' + APP_VERSION,
+    value,
+    hot: pwa.updateReady,
+    busy: !pwa.updateReady && (pwa.downloading || pwa.checking),
+    cls: 'tr-update',
+    act: () => {
+      const now = pwaStore.get();
+      if (now.updateReady) applyUpdate();
+      else if (!now.downloading && !now.checking) checkForUpdates();
+    },
+  });
+}
+
 const STEER_LABEL = { buttons: 'Buttons', slider: 'Slider', tilt: 'Tilt' };
 
 function Options({ m, kit, bump }) {
@@ -365,6 +393,7 @@ function Options({ m, kit, bump }) {
     });
   };
   const steerMode = () => store.getSettings().steerMode;
+  const pwa = useSyncExternalStore(pwaStore.subscribe, pwaStore.get, pwaStore.get);
   const items = [
     kit.slider('master', 'Master volume', { get: () => settings.masterVolume, set: set('masterVolume') }),
     kit.slider('music', 'Music volume', { get: () => settings.musicVolume, set: set('musicVolume') }),
@@ -393,6 +422,7 @@ function Options({ m, kit, bump }) {
     touchOnly(kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' })),
     kit.text('name', 'Driver name', { get: () => settings.playerName, set: m.setPlayerName }),
     pg && 'unlockAll' in pg ? kit.selector('unlock', 'Unlock all paints', { options: onOff, get: () => !!pg.unlockAll, set: (v) => { try { pg.unlockAll = !!v; } catch (e) { /* read-only */ } }, cls: 'tr-unlockall' }) : null,
+    updateRow(kit, pwa),
   ].filter(Boolean);
   const back = kit.button('back', 'Back', null, () => m.backs.options(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.options(); };

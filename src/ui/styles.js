@@ -112,6 +112,11 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-row.tr-focus .tr-slider-knob{background:var(--yellow)}
 .tr-val{min-width:2.6em; text-align:right; font-family:var(--display); font-weight:900; font-style:italic; font-variant-numeric:tabular-nums}
 .tr-rowr{display:flex; align-items:center; gap:.8em}
+.tr-row-act .tr-row-l small{display:block; margin-top:.15em; font-family:inherit; font-size:.72em; font-weight:700; font-style:normal; text-transform:none; letter-spacing:0; color:var(--muted); opacity:.8}
+.tr-act{flex:none; padding:.32em .8em .28em; border-radius:.6em; border:.14em solid var(--line); font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.85em; letter-spacing:.04em; white-space:nowrap; color:var(--cream)}
+.tr-act.hot{background:var(--yellow); color:var(--ink); border-color:var(--ink); box-shadow:0 .16em 0 var(--ink)}
+.tr-act.busy{opacity:.65}
+.tr-row-act.tr-focus .tr-act:not(.hot){border-color:var(--yellow); color:var(--yellow)}
 .tr-input{width:11em; font:inherit; font-family:var(--display); font-weight:900; font-style:italic; font-size:1.05em; color:var(--cream); text-align:center; background:rgba(0,0,0,.35); border:.14em solid var(--line); border-radius:.5em; padding:.28em .5em; outline:none; user-select:text; -webkit-user-select:text}
 .tr-input:focus{border-color:var(--yellow); background:rgba(0,0,0,.6); box-shadow:0 0 0 .16em rgba(255,208,46,.35)}
 

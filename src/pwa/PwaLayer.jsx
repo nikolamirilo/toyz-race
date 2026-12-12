@@ -1,8 +1,9 @@
 // PWA notices, top-right on the title / main menu only (never during a race):
 //   - "Install Toyz Race" (Chromium install dialog, or iOS "Share → Add to Home Screen" instructions)
 //   - "Ready to play offline" once the first download of the game files has finished
-//   - "Update ready" when a new version downloaded in the background, with Restart / Later
+//   - "New version ready" when a new version downloaded in the background, with Update & restart / Later
 // A waiting update is also applied on its own while the app is hidden on one of these menu screens.
+// Options has the same button for good, plus "Check now" (UpdateRow in src/ui/react/Menu.jsx).
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { pwaStore, canShowInstall, promptInstall, applyUpdate, markOfflineReadySeen } from './register.js';
@@ -12,7 +13,7 @@ const SAFE_SCREENS = ['title', 'main'];
 
 const CSS = `
 .tr-pwa{position:absolute; top:calc(.9em + var(--sat)); right:calc(.9em + var(--sar)); z-index:40; display:flex; flex-direction:column; align-items:flex-end; gap:.5em;
-  max-width:min(26em, 60%); pointer-events:none; font-weight:800; font-size:.92em}
+  max-width:min(36em, 70%); pointer-events:none; font-weight:800; font-size:.92em}
 .tr-pwa > *{pointer-events:auto; animation:tr-pwa-in .28s ease-out both}
 .tr-pwa button{font:inherit; color:inherit; background:none; border:0; margin:0; cursor:pointer; touch-action:manipulation}
 .tr-pwa-pill{display:inline-flex; align-items:center; color:var(--ink); background:linear-gradient(180deg,#ffd02e,#ffb224); border:.16em solid var(--ink); border-radius:999px; box-shadow:.14em .18em 0 var(--ink)}
@@ -29,7 +30,7 @@ const CSS = `
   -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); box-shadow:0 .4em 1.2em rgba(0,0,0,.35)}
 .tr-pwa-card small{display:block; font-weight:600; color:var(--muted)}
 .tr-pwa-card .tr-pwa-ic{flex:none; font-size:1.3em}
-.tr-pwa-card .tr-pwa-btn{padding:.4em .85em; border-radius:.6em; background:var(--yellow); color:var(--ink); border:.14em solid var(--ink); box-shadow:0 .16em 0 var(--ink); font-family:var(--display); font-style:italic; text-transform:uppercase; letter-spacing:.03em}
+.tr-pwa-card .tr-pwa-btn{flex:none; white-space:nowrap; padding:.4em .85em; border-radius:.6em; background:var(--yellow); color:var(--ink); border:.14em solid var(--ink); box-shadow:0 .16em 0 var(--ink); font-family:var(--display); font-style:italic; text-transform:uppercase; letter-spacing:.03em}
 .tr-pwa-card .tr-pwa-btn.alt{background:transparent; color:var(--muted); border-color:transparent; box-shadow:none}
 .tr-pwa button:focus-visible{outline:.14em solid var(--cream); outline-offset:.1em}
 @keyframes tr-pwa-in{from{opacity:0; transform:translateY(-.6em)} to{opacity:1; transform:none}}
@@ -103,7 +104,7 @@ export function PwaLayer({ menu, overlays }) {
         <div className="tr-pwa-card" role="status" {...shield}>
           <span className="tr-pwa-ic" aria-hidden="true">✨</span>
           <span>New version ready<small>Downloaded in the background</small></span>
-          <button type="button" className="tr-pwa-btn" onClick={applyUpdate}>Restart</button>
+          <button type="button" className="tr-pwa-btn" onClick={applyUpdate}>Update &amp; restart</button>
           <button type="button" className="tr-pwa-btn alt" onClick={() => setLater(true)}>Later</button>
         </div>
       ) : null}
