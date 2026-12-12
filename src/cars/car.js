@@ -1,7 +1,7 @@
 // Toyz Race — arcade car physics ("2.5D": XZ motion, ground height from the track, lateral walls).
 import * as THREE from 'three';
 import { getCarDef } from './defs.js';
-import { createCarMesh } from './mesh.js';
+import { createCarMesh, TAIL_IDLE, TAIL_BRAKE } from './mesh.js';
 
 export const GRAVITY = 30;
 export const BOOST_TOP = 1.35;      // top speed multiplier while boosting
@@ -190,6 +190,8 @@ export class Car {
     this._body = ud.body; this._wheels = ud.wheels; this._pivots = ud.steerPivots;
     this._antenna = ud.antenna; this._radii = ud.wheelRadii;
     this._antBaseX = this._antenna ? this._antenna.rotation.x : 0;
+    this._tail = ud.tailMat || null; this._brake = 0;
+    this._blob = ud.blob || null;
     this._rollGain = this.def.type === 'monster' ? 1.7 : this.def.type === 'formula' || this.def.type === 'kart' ? 0.55 : 1;
     this._syncMesh();
   }
@@ -867,6 +869,11 @@ export class Car {
     this._antZv += (-140 * this._antZ - 7 * this._antZv + clamp(latAcc, -70, 70) * 0.6) * dt;
     this._antZ = clamp(this._antZ + this._antZv * dt, -0.7, 0.7);
 
+    // brake lights flare on the brakes (or the handbrake), then fade back
+    const c = this.controls;
+    const braking = this.onGround && ((c.throttle < -0.05 && vf > 0.8) || (handbrake && Math.abs(vf) > 1));
+    this._brake += ((braking ? 1 : 0) - this._brake) * ease(braking ? 30 : 8, dt);
+
     // wheels
     this._wheelSpin += vf * dt;
     if (!(handbrake && this.onGround)) this._rearSpin += vf * dt;
@@ -909,6 +916,20 @@ export class Car {
     if (this._antenna) {
       this._antenna.rotation.x = this._antBaseX + this._antX;
       this._antenna.rotation.z = this._antZ;
+    }
+    if (this._tail) this._tail.emissiveIntensity = TAIL_IDLE + (TAIL_BRAKE - TAIL_IDLE) * this._brake;
+    const blob = this._blob;
+    if (blob) {
+      // stay on the ground under the car, shrink and fade out with height; hidden during air tricks
+      const sy = m.scale.y > 0.01 ? m.scale.y : 1;
+      const h = Math.max(0, this.pos.y - this._groundY);
+      blob.visible = !tr && h < 3;
+      if (blob.visible) {
+        blob.position.y = 0.015 - h / sy;
+        const k = 1 - Math.min(0.7, h * 0.3);
+        blob.scale.x = blob.userData.sx * k;
+        blob.scale.z = blob.userData.sz * k;
+      }
     }
   }
 }
