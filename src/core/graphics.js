@@ -1,94 +1,111 @@
-import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+// Renderer + post-processing. three.js WebGPURenderer: WebGPU where the browser has it, otherwise its WebGL 2 backend
+// (same code path, chosen at init). Post-processing is a TSL node graph: scene pass -> bloom -> colour grade
+// (radial speed blur, saturation lift, vignette, in linear space) -> tone mapping + sRGB output.
+import * as THREE from 'three/webgpu';
+import { pass, uniform, screenUV, smoothstep, vec3, vec4, mix, luminance, Fn, If } from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-// Vignette + saturation lift + a radial "speed" blur, applied in linear space before tone mapping.
-const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, vignette: { value: 0.32 }, saturation: { value: 1.1 }, speed: { value: 0 } },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float vignette; uniform float saturation; uniform float speed;
-    varying vec2 vUv;
-    void main() {
-      vec4 c = texture2D(tDiffuse, vUv);
-      vec2 dir = vUv - vec2(0.5);
-      float d = length(dir);
-      if (speed > 0.004) {
-        // streak the edges of the picture toward the centre: the middle (the car) stays sharp
-        vec2 k = dir * (speed * 0.035 * smoothstep(0.3, 0.75, d));
-        vec3 acc = c.rgb;
-        acc += texture2D(tDiffuse, vUv - k).rgb;
-        acc += texture2D(tDiffuse, vUv - k * 2.0).rgb;
-        acc += texture2D(tDiffuse, vUv - k * 3.0).rgb;
-        acc += texture2D(tDiffuse, vUv - k * 4.0).rgb;
-        c.rgb = acc * 0.2;
-      }
-      float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-      c.rgb = mix(vec3(l), c.rgb, saturation);
-      c.rgb *= 1.0 - vignette * smoothstep(0.38, 0.85, d);
-      gl_FragColor = c;
-    }`,
-};
+/**
+ * Which backend to ask for: `?renderer=webgl` (or localStorage 'toyzrace.renderer' = 'webgl') forces the WebGL 2
+ * backend, for comparing the two or working around a driver bug. Anything else lets three.js pick WebGPU first.
+ */
+export function preferredBackend() {
+  try {
+    const q = new URLSearchParams(location.search).get('renderer');
+    const v = (q || localStorage.getItem('toyzrace.renderer') || '').toLowerCase();
+    return v === 'webgl' ? 'webgl' : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+/** The game's renderer. Call `await renderer.init()` before the first frame. */
+export function createRenderer(canvas) {
+  const renderer = new THREE.WebGPURenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+    forceWebGL: preferredBackend() === 'webgl',
+  });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  return renderer;
+}
+
+/** 'webgpu' | 'webgl' once the renderer is initialised, else null. */
+export function backendName(renderer) {
+  const b = renderer && renderer.backend;
+  if (!b || !renderer._initialized) return null;
+  return b.isWebGPUBackend ? 'webgpu' : 'webgl';
+}
 
 export function createGraphics(renderer, scene, camera) {
-  // Soft image-based lighting so paint, glass and glossy floors pick up reflections.
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new RoomEnvironment();
-  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-  scene.environmentIntensity = 0.3;
-  pmrem.dispose();
-
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  let composer = null;
-  let bloom = null;
-  let grade = null;
-  let speed = 0;
+  let pipeline = null;
+  let scenePass = null;
   let quality = 'medium';
-  let width = 1, height = 1;
   const warming = []; // [{ group, frames }] objects parked in the scene until their shaders and textures are on the GPU
 
+  // grade settings (uniforms: changing them never rebuilds the pipeline)
+  const uSpeed = uniform(0);
+  const uVignette = uniform(0.32);
+  const uSaturation = uniform(1.1);
+
   function build() {
-    if (composer) { composer.dispose(); composer = null; grade = null; }
+    if (pipeline) { pipeline.dispose(); pipeline = null; }
+    if (scenePass) { scenePass.dispose(); scenePass = null; }
     if (quality === 'low') return;
-    const target = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
-      samples: quality === 'high' ? 4 : 2,
-    });
-    composer = new EffectComposer(renderer, target);
-    composer.addPass(new RenderPass(scene, camera));
-    bloom = new UnrealBloomPass(new THREE.Vector2(width / 2, height / 2), 0.32, 0.55, 0.9);
-    composer.addPass(bloom);
-    grade = new ShaderPass(GradeShader);
-    grade.uniforms.speed.value = speed;
-    composer.addPass(grade);
-    composer.addPass(new OutputPass());
-    composer.setPixelRatio(renderer.getPixelRatio());
-    composer.setSize(width, height);
+    scenePass = pass(scene, camera, { samples: 4 });
+    const color = scenePass.getTextureNode('output');
+    const glow = bloom(color, 0.32, 0.55, 0.9);
+
+    const graded = Fn(() => {
+      const uv = screenUV;
+      const dir = uv.sub(0.5);
+      const d = dir.length();
+      const c = vec3(color.sample(uv).rgb).toVar();
+      If(uSpeed.greaterThan(0.004), () => {
+        // streak the edges of the picture toward the centre: the middle (the car) stays sharp
+        const k = dir.mul(uSpeed.mul(0.035).mul(smoothstep(0.3, 0.75, d)));
+        const acc = c.add(color.sample(uv.sub(k)).rgb)
+          .add(color.sample(uv.sub(k.mul(2))).rgb)
+          .add(color.sample(uv.sub(k.mul(3))).rgb)
+          .add(color.sample(uv.sub(k.mul(4))).rgb);
+        c.assign(acc.mul(0.2));
+      });
+      c.addAssign(glow.rgb);
+      c.assign(mix(vec3(luminance(c)), c, uSaturation));
+      c.mulAssign(smoothstep(0.38, 0.85, d).mul(uVignette).oneMinus());
+      return vec4(c, 1);
+    })();
+
+    pipeline = new THREE.RenderPipeline(renderer, graded);
   }
 
   return {
+    /** Once `renderer.init()` has resolved: soft image-based lighting, so paint, glass and glossy floors reflect. */
+    init() {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environmentIntensity = 0.3;
+      pmrem.dispose();
+    },
     setQuality(q) {
       const next = q === 'low' || q === 'high' ? q : 'medium';
-      if (next === quality && (composer || next === 'low')) return;
+      if (next === quality && (pipeline || next === 'low')) return;
       quality = next;
       build();
     },
-    resize(w, h) {
-      width = Math.max(1, w); height = Math.max(1, h);
-      if (composer) {
-        composer.setPixelRatio(renderer.getPixelRatio());
-        composer.setSize(width, height);
-      } else if (quality !== 'low') build();
+    /** The pipeline follows the renderer's size and pixel ratio by itself. */
+    resize() {
+      if (!pipeline && quality !== 'low') build();
     },
     /** Sharper ground textures at grazing angles. */
     prepareTrack(track) {
-      const aniso = Math.min(8, maxAniso);
+      const aniso = Math.min(8, renderer.getMaxAnisotropy ? renderer.getMaxAnisotropy() : 8);
       track.group.traverse((o) => {
         if (!o.material) return;
         for (const m of [].concat(o.material)) {
@@ -101,10 +118,11 @@ export function createGraphics(renderer, scene, camera) {
     },
     /** 0..1: radial blur at the edges of the picture (only with post-processing; see speedfx.js for the streaks). */
     setSpeed(v) {
-      speed = v > 0 ? (v > 1 ? 1 : v) : 0;
-      if (grade) grade.uniforms.speed.value = speed;
+      const speed = v > 0 ? (v > 1 ? 1 : v) : 0;
+      uSpeed.value = speed;
     },
-    get postFx() { return !!composer; },
+    get postFx() { return !!pipeline; },
+    get backend() { return backendName(renderer); },
     /**
      * Shader / texture warm-up. `group` holds one instance of everything that may appear later (item meshes, effect
      * sprites...). It is parked in the scene, out of sight but never culled, for two frames: the programs are built
@@ -120,7 +138,7 @@ export function createGraphics(renderer, scene, camera) {
       warming.push({ group, frames: 2 });
     },
     render(dt) {
-      if (composer) composer.render(dt);
+      if (pipeline) pipeline.render();
       else renderer.render(scene, camera);
       for (let i = warming.length - 1; i >= 0; i--) {
         const w = warming[i];

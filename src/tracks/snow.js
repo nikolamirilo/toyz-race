@@ -1,5 +1,7 @@
 // Track 5 — "Frosty Flurry": the garden after a snow day. Icy road, snowmen, candy canes and falling snow.
 import * as THREE from 'three';
+import { PointsNodeMaterial } from 'three/webgpu';
+import { instancedDynamicBufferAttribute, float } from 'three/tsl';
 import { jitter } from './util.js';
 import { bands, rock } from './props.js';
 
@@ -167,9 +169,15 @@ function decorate(ctx) {
   // ---- falling snow ----
   const N = 1800, H = 90, pos = new Float32Array(N * 3);
   for (let i = 0; i < N; i++) { pos[i * 3] = cx + r.range(-240, 240); pos[i * 3 + 1] = r() * H; pos[i * 3 + 2] = cz + r.range(-190, 190); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const flakes = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.1, transparent: true, opacity: 0.9, depthWrite: false }));
+  // one instanced camera-facing quad per flake (WebGPU draws point primitives at 1 px only); same size maths as
+  // PointsMaterial's size attenuation, so a flake is 1.1 units across as before
+  const posAttr = new THREE.InstancedBufferAttribute(pos, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const flakeMat = new PointsNodeMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true });
+  flakeMat.positionNode = instancedDynamicBufferAttribute(posAttr);
+  flakeMat.sizeNode = float(1.1);
+  const flakes = new THREE.Sprite(flakeMat);
+  flakes.count = N;
   flakes.name = 'snowfall';
   flakes.frustumCulled = false;
   ctx.add(flakes);
@@ -180,6 +188,6 @@ function decorate(ctx) {
       pos[i * 3 + 1] = y;
       pos[i * 3] += Math.sin(t * 0.7 + i) * dt * 1.5;
     }
-    g.attributes.position.needsUpdate = true;
+    posAttr.needsUpdate = true;
   });
 }

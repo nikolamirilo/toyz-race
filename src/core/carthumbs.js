@@ -1,7 +1,8 @@
 // Little 3D portraits of the cars for the car-select tiles. Rendered on demand by a small renderer of its own
 // (alpha, tone mapped like the game), copied onto a 2D canvas over a soft shadow and kept as data URLs.
 // The renderer is thrown away a moment after the last portrait, so it never holds a WebGL context for long.
-import * as THREE from 'three';
+// `three-webgl` (a vite alias, see vite.config.js) is three.js's classic build: the only place that needs WebGLRenderer.
+import * as THREE from 'three-webgl';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const W = 240, H = 136;

@@ -480,15 +480,13 @@ export class RaceCore {
     add(() => (typeof this.weapons.warmGroup === 'function' ? this.weapons.warmGroup() : null));
     add(() => (typeof this.powers.warmGroup === 'function' ? this.powers.warmGroup() : null));
     add(() => (this.pickups && typeof this.pickups.warmGroup === 'function' ? this.pickups.warmGroup() : null));
-    // the two particle materials (boost flames, sparks, wind streaks / smoke, dust, puffs)
-    const pg = (this._warmGeo = new THREE.BufferGeometry());
-    pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
-    pg.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(4), 4));
-    pg.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(1), 1));
+    // the two particle materials (boost flames, sparks, wind streaks / smoke, dust, puffs): one instanced sprite each,
+    // the same object type the particle systems draw with, so the warmed pipeline is the one used in the race
     for (const ps of [this.fx, this.smoke]) {
-      const pts = new THREE.Points(pg, ps.material);
-      pts.frustumCulled = false;
-      g.add(pts);
+      const spr = new THREE.Sprite(ps.material);
+      spr.count = 1;
+      spr.frustumCulled = false;
+      g.add(spr);
     }
     return (this._warm = g);
   }
@@ -1687,8 +1685,7 @@ export class RaceCore {
     this.powers.dispose();
     if (this._warm) {
       if (this._warm.parent) this._warm.parent.remove(this._warm);
-      this._warm.clear();
-      this._warmGeo.dispose();
+      this._warm.clear(); // the warm-up sprites share the particle materials and the global sprite quad: nothing to free
       this._warm = null;
     }
     this._lastUser.clear();

@@ -2,13 +2,12 @@ import * as THREE from 'three';
 import { TRACKS, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh, setCarDetail, refreshCarMaterials } from './cars/index.js';
-import { createCarThumbs } from './core/carthumbs.js';
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
 import { createInput } from './core/input.js';
 import { GameCamera } from './core/camera.js';
-import { createGraphics } from './core/graphics.js';
+import { createGraphics, createRenderer } from './core/graphics.js';
 import { createNet } from './net/index.js';
 import { MULTIPLAYER } from './flags.js';
 import { createNameTags } from './core/nametags.js';
@@ -30,20 +29,21 @@ const TIER_COLORS = [TRAIL_COLORS.boost, TRAIL_COLORS.tier1, TRAIL_COLORS.tier2,
 // every car shows its signature power on the select screen
 for (const c of CARS) c.power = powerFor(c.id);
 // 3D portraits for the car-select tiles (made when a tile first needs one)
-const carThumbs = createCarThumbs(createCarMesh);
-for (const c of CARS) c.thumb = (color, accent) => carThumbs.get(c.id, color, accent);
+// They use a short-lived WebGL renderer of their own (a synchronous read-back), so that module and three.js's
+// WebGLRenderer live in a chunk of their own, fetched right after boot. Until it arrives a tile shows its SVG car.
+let carThumbs = null;
+for (const c of CARS) c.thumb = (color, accent) => (carThumbs ? carThumbs.get(c.id, color, accent) : null);
+function loadCarThumbs() {
+  import('./core/carthumbs.js').then((m) => { carThumbs = m.createCarThumbs(createCarMesh); }, () => {});
+}
 
 const stage = initStage();
 initPWA(); // offline cache + background updates; the notices are part of the UI (src/pwa/PwaLayer.jsx)
 
 // ---------------------------------------------------------------- renderer
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// WebGPU where available, WebGL 2 otherwise (see core/graphics.js). Nothing renders before `renderer.init()` resolves.
+const renderer = createRenderer(canvas);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1500);
@@ -1123,6 +1123,9 @@ setInterval(() => {
 }, 33);
 
 // ---------------------------------------------------------------- boot
+function boot() {
+gfx.init();
+loadCarThumbs();
 resize();
 applySettings(ui.getSettings());
 if (!game.quality) { game.quality = 'medium'; applyQuality('medium'); }
@@ -1131,6 +1134,12 @@ const joinCode = (new URLSearchParams(location.search).get('join') || '').toUppe
 if (MULTIPLAYER && joinCode.length === 4) { game.preview.screen = 'mp'; ui.showMenu('mp', { joinCode }); } else ui.showMenu('title');
 audio.startMusic('menu');
 requestAnimationFrame(frame);
+}
+renderer.init().then(boot, (e) => {
+  // neither WebGPU nor WebGL 2: say so instead of a black screen
+  console.error(e);
+  document.body.insertAdjacentHTML('beforeend', '<p style="position:fixed;inset:40% 1em auto;text-align:center;color:#fff;font:600 1.1em system-ui">This browser cannot run 3D graphics (WebGPU or WebGL 2 is needed).</p>');
+});
 
 // Debug handle for automated testing.
 window.__game = { game, net, mp, gfx, perf, progress, ghosts, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera, startRace, toMenu, TRACKS, CARS, ITEMS };
