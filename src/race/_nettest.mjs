@@ -87,7 +87,7 @@ class Session {
     race.on('raceOver', (st) => { sim.over = st; });
     race.on('lap', (car) => { if (car === race.player) sim.lapEvt = true; });
     race.on('net', (msg, toId) => this.send(id, toId, msg));
-    if (id !== 'H') sim.ai = new AIDriver(race.player, { skill: 0.8 });
+    if (id !== 'H' && !race.spectating) sim.ai = new AIDriver(race.player, { skill: 0.8 });
     this.sims.push(sim);
     return sim;
   }
@@ -96,7 +96,9 @@ class Session {
 
   send(from, toId, msg) {
     const text = JSON.stringify(msg);
-    const targets = from === 'H' ? (toId == null ? ['A', 'B'] : [toId]) : ['H'];
+    // the relay broadcasts to everybody in the room, spectators included
+    const everyone = ['A', 'B', ...this.sims.map((x) => x.id).filter((x) => x !== 'H' && x !== 'A' && x !== 'B')];
+    const targets = from === 'H' ? (toId == null ? everyone : [toId]) : ['H'];
     for (const to of targets) {
       this.stats.sent++;
       if (from === 'H') this.stats.bytesDown += text.length; else this.stats.bytesUp += text.length;
@@ -162,6 +164,10 @@ class Session {
       pc = { throttle: c.throttle, steer: c.steer, handbrake: c.handbrake, fire: s.fire };
       if (s.override) pc = { ...pc, ...s.override };
       s.fire = false;
+    } else if (race.spectating) {
+      // a spectator has no car: whatever it presses must not matter
+      pc = { throttle: 1, steer: 0.5, handbrake: false, fire: s.fire || s.frames % 7 === 0, special: s.frames % 11 === 0 };
+      s.fire = false;
     } else {
       // the host "human" is a stand-in too
       if (!s.hostAi) s.hostAi = new AIDriver(race.player, { skill: 0.8 });
@@ -173,7 +179,7 @@ class Session {
     race.update(dt, pc);
     s.frames++;
     if (s.frames % 20 === 0) this.checkFinite(s);
-    if (s.id === 'H') this.afterHost(s, dt); else this.afterClient(s, dt);
+    if (s.id === 'H') this.afterHost(s, dt); else if (!race.spectating) this.afterClient(s, dt);
   }
 
   checkFinite(s) {
@@ -889,6 +895,57 @@ section('E. signature powers: a client spends its meter, everybody sees it, its 
   ok(!!H.useSpecial(H.player), `host: ${powH.name} started`);
   ok(until(() => evCount('A', 'special', (car) => car === A.cars[iH]) === 1 && evCount('B', 'special', (car) => car === B.cars[iH]) === 1, 3),
     "A and B: 'special' for the host's car");
+  ok(S.nan === 0, 'no NaN');
+  S.dispose();
+}
+
+// ============================================================================== F. spectator joins mid-race
+section('F. a spectator joins mid-race (garden, 2 laps, 2 humans + 2 bots + 1 spectator)');
+{
+  const S = new Session({ trackId: 'garden', laps: 2, bots: 2, seed: 21 });
+  const H = S.host.race;
+  const rosterBefore = JSON.stringify(H.getRoster());
+  const up = { s: 0, f: 0, p: 0, k: 0, H: 0 }, down = { q: 0, w: 0 };
+  const send = S.send.bind(S);
+  S.send = (from, toId, msg) => {
+    if (from === 'X' && msg && msg.t in up) up[msg.t]++;
+    if (from === 'H' && toId === 'X' && msg && msg.t === 'q') down.q++;
+    return send(from, toId, msg);
+  };
+  // race running for a while, then the spectator arrives with the host's roster (it is not in it)
+  S.run((s) => H.state === 'racing' && H.time > 8, 120);
+  ok(H.state === 'racing' && H.time > 8, 'race is running when the spectator arrives');
+  S.pending.push({ at: S.T, id: 'X', base: 1 / 60 });
+  S.run((s) => !!s.sim('X'), 1);
+  const sx = S.sim('X'), X = sx.race;
+  ok(X.spectating && X.netRole === 'client', 'client not in the roster is a spectator');
+  ok(X.cars.length === H.cars.length && X.cars.every((c) => c.puppet && !c.isPlayer), 'spectator: every car is a puppet, none is "the player"');
+  ok(X.player === X.cars[0], "spectator starts on car 0 (the host's car)");
+  S.run(() => X.state === 'racing' && Math.abs(X.time - H.time) < 0.1, 5);
+  ok(X.state === 'racing', 'spectator skips straight to racing (no countdown of its own)');
+  ok(Math.abs(X.time - H.time) < 0.1, `spectator clock follows the host (${(X.time - H.time).toFixed(3)} s)`);
+  S.run(() => false, 3);
+  let err = 0, n = 0;
+  X.cars.forEach((c, i) => { err += Math.hypot(c.pos.x - H.cars[i].pos.x, c.pos.z - H.cars[i].pos.z); n++; });
+  ok(err / n < 3, `spectator's puppets follow the host's cars (mean ${(err / n).toFixed(2)} units)`);
+  ok(up.s === 0 && up.f === 0 && up.k === 0 && up.H === 0, `spectator never sends car state, fire, power or power-hit messages (s=${up.s}, f=${up.f}, k=${up.k}, H=${up.H})`);
+  ok(up.p > 0 && down.q > 0, `host answers the spectator's clock pings (pings ${up.p}, pongs ${down.q})`);
+  ok(JSON.stringify(H.getRoster()) === rosterBefore, 'host roster is unchanged by the spectator');
+
+  // switching the watched car walks the grid and wraps around
+  const seen = new Set([X.player]);
+  for (let i = 0; i < X.cars.length; i++) seen.add(X.spectate(1));
+  ok(seen.size === X.cars.length && X.player === X.cars[0], 'spectate(+1) visits every car and wraps');
+  const grid = X.getRoster().map((r) => X.cars[r.index]);
+  const at = grid.indexOf(X.player);
+  X.spectate(-1);
+  ok(X.player === grid[(at - 1 + grid.length) % grid.length], 'spectate(-1) goes to the previous car on the grid');
+  ok(S.sim('A').race.spectate(1) === null && H.spectate(1) === null && !S.sim('A').race.spectating && !H.spectating, 'racers and the host cannot spectate');
+
+  S.run((s) => s.sims.every((x) => x.over), 300);
+  ok(!!sx.over, "spectator gets 'raceOver' with the host's standings");
+  compareStandings(H, X, 'final standings identical: host vs spectator');
+  ok(X.standings().every((e) => !e.isPlayer), 'nobody is "you" in the spectator\'s standings');
   ok(S.nan === 0, 'no NaN');
   S.dispose();
 }

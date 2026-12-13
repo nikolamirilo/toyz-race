@@ -20,9 +20,10 @@ import { Menu } from './Menu.jsx';
 import { Hud } from './Hud.jsx';
 import { Touch } from './Touch.jsx';
 import { createOverlays, Pause, Results } from './Overlays.jsx';
+import { createChat, MpLayer } from './Chat.jsx';
 import { PwaLayer } from '../../pwa/PwaLayer.jsx';
 
-function App({ hub, menu, overlays, kit, bump, onMount }) {
+function App({ hub, menu, overlays, chat, kit, bump, onMount }) {
   useStore(hub);
   const hudRef = useRef(null);
   const fxRef = useRef(null);
@@ -34,6 +35,8 @@ function App({ hub, menu, overlays, kit, bump, onMount }) {
       <Hud nodeRef={hudRef} fxRef={fxRef} />
       {/* on-screen controls (phones): above the HUD, below pause / results */}
       <Touch nodeRef={touchRef} />
+      {/* multiplayer chat + spectator bar: over the HUD and the lobby, under pause / results */}
+      <MpLayer chat={chat} menu={menu} touch={isTouch()} />
       <Pause pause={overlays.pause} kit={kit} />
       <Results results={overlays.results} kit={kit} />
       <PwaLayer menu={menu} overlays={overlays} />
@@ -75,6 +78,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   const { pause, results } = overlays;
   const sound = (n) => { if (handlers.onUiSound) handlers.onUiSound(n); };
   const kit = makeKit({ sound, bump });
+  const chat = createChat({ handlers, bump: () => sync(bump) });
 
   let hud = null;
   const onMount = ({ hud: hudNode, fx, touch }) => {
@@ -83,9 +87,10 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   };
 
   const reactRoot = createRoot(root);
-  flushSync(() => reactRoot.render(<App hub={hub} menu={menu} overlays={overlays} kit={kit} bump={bump} onMount={onMount} />));
+  flushSync(() => reactRoot.render(<App hub={hub} menu={menu} overlays={overlays} chat={chat} kit={kit} bump={bump} onMount={onMount} />));
 
-  const syncTouch = () => touchc.setActive(hud.visible && isTouch() && !menu.visible && !pause.visible && !results.visible);
+  // a spectator has no car to drive: no on-screen controls
+  const syncTouch = () => touchc.setActive(hud.visible && isTouch() && !menu.visible && !pause.visible && !results.visible && !chat.spectating);
   // src/core/stage.js toggles html.tr-touch: follow it (touch-only rows, link labels, on-screen controls)
   const classWatch = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => { syncTouch(); sync(bump); }) : null;
   if (classWatch) classWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
@@ -100,6 +105,14 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   const activeLayer = () => (results.visible ? results : pause.visible ? pause : menu.visible ? menu : null);
 
   function onKeyDown(e) {
+    // The chat input owns the keyboard while it has the focus; T opens it over the lobby or a race.
+    const canOpen = !pause.visible && !results.visible && (menu.visible ? menu.current === 'lobby' : hud.visible);
+    const typed = chat.handleKey(e, canOpen);
+    if (typed) {
+      if (typed === true) e.preventDefault();
+      e.stopPropagation(); // keep the keys away from the menus and the game
+      return;
+    }
     const layer = activeLayer();
     if (!layer) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -151,6 +164,15 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
       });
       syncTouch();
     },
+    // ---- multiplayer chat (session only, nothing is stored) and spectator bar
+    /** { placement: 'lobby' | 'race' } shows the chat there; null hides it (lines are kept until clearChat) */
+    setChat(opts) { sync(() => chat.set(opts)); },
+    /** { name, text, self?, system? } — text is shown as plain text, at most 200 characters */
+    addChat(line) { sync(() => chat.add(line)); },
+    /** forget every chat line (leaving the room) */
+    clearChat() { sync(chat.clear); },
+    /** { name } of the car a spectator watches (◀ ▶ call handlers.onSpectate(-1 | 1)), or null */
+    setSpectating(info) { sync(() => chat.setSpectating(info)); syncTouch(); },
     showHUD() { hud.show(); syncTouch(); },
     hideHUD() { hud.hide(); syncTouch(); touchc.setCountdown(false); },
     /**
@@ -213,7 +235,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
 
     // ---- extras beyond the contract
     /** true while menu / pause / results owns the keyboard */
-    isCapturingInput() { return !!activeLayer(); },
+    isCapturingInput() { return !!activeLayer() || chat.typing(); },
     /** current menu screen name or null: 'title' | 'main' | 'car' | 'track' | 'options' | 'controls' | 'mp' | 'lobby' */
     getMenuScreen() { return menu.visible ? menu.current : null; },
     /** remembered menu selections: { mode, carId, trackId, laps, opponents, difficulty } */

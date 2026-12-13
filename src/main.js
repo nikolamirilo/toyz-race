@@ -67,7 +67,8 @@ const perf = createPerf({
     gfx.resize();
   },
 });
-const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 8, difficulty: 1, bots: 7 }, peerIds: [] };
+const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 8, difficulty: 1, bots: 7 }, peerIds: [], names: {}, chatAt: 0 };
+const CHAT_MAX = 200; // characters per chat message
 
 const input = createInput();
 const audio = createAudio();
@@ -218,6 +219,7 @@ function isCarScreen() {
 // ---------------------------------------------------------------- race flow
 function endRace() {
   nameTags.clear();
+  ui.setSpectating(null);
   ghosts.end();
   speedLines.hide();
   gfx.setSpeed(0);
@@ -268,8 +270,9 @@ function startRace(config) {
   if (race.prewarm) { try { gfx.warm(race.prewarm()); } catch (e) { console.warn(e); } }
   perf.reset();
   wireRace(race);
-  nameTags.set((race.states || race.cars.map((car) => ({ car }))).filter((st) => st.car !== race.player)
-    .map((st) => ({ car: st.car, name: st.car.name, human: !!config.net && !!st.human })));
+  setNameTags(race);
+  if (MULTIPLAYER && networked) ui.setChat({ placement: 'race' });
+  if (race.spectating) ui.setSpectating({ name: race.player.name });
   game.state = 'racing';
   input.capture = true;
   input.clear();
@@ -283,6 +286,24 @@ function startRace(config) {
   if (audio.setMusicIntensity) audio.setMusicIntensity(1);
   // Prime transforms so the first rendered frame is correct.
   race.update(0.0001, controls);
+}
+
+/** name tags over every car but the one the camera follows (the local car, or the watched one when spectating) */
+function setNameTags(race) {
+  nameTags.set((race.states || race.cars.map((car) => ({ car }))).filter((st) => st.car !== race.player)
+    .map((st) => ({ car: st.car, name: st.car.name, human: !!game.config.net && !!st.human })));
+}
+
+/** spectator (joined mid-race): follow the next / previous car on the grid */
+function spectate(dir) {
+  const race = game.race;
+  if (!race || !race.spectating || game.state !== 'racing') return;
+  const car = race.spectate(dir);
+  if (!car) return;
+  setNameTags(race);
+  gameCam.snap();
+  ui.setSpectating({ name: car.name });
+  audio.play('ui-move');
 }
 
 function distVolume(car) {
@@ -645,6 +666,7 @@ function startChampionshipRound() {
 
 function toMenu(screen = 'title', opts) {
   endRace();
+  ui.setChat(null);
   game.overlay = false;
   game.championship = null;
   game.state = 'menu';
@@ -683,9 +705,21 @@ function showLobby() {
   gameCam.resetFly();
   const settings = (net.room && net.room.settings) || mp.settings;
   mp.settings = settings;
-  ui.showLobby({ code: net.code, joinUrls: mp.joinUrls || [], isHost: net.isHost, players: lobbyPlayers(), settings, status: null });
+  ui.showLobby({ code: net.code, joinUrls: mp.joinUrls || [], isHost: net.isHost, players: lobbyPlayers(), settings, status: lobbyStatus() });
+  ui.setChat({ placement: 'lobby' });
   onPreview({ screen: 'lobby', trackId: settings.trackId });
   net.joinUrls().then((urls) => { mp.joinUrls = urls; ui.updateLobby({ joinUrls: urls }); }).catch(() => {});
+}
+
+/** lobby status line: ping, and a note for somebody who joined while the others are still racing */
+function lobbyStatus(ms) {
+  const ping = ms != null ? `ping ${Math.round(ms)} ms` : '';
+  if (!net.isHost && net.room && net.room.locked) return ['Race in progress — you race in the next one', ping].filter(Boolean).join(' · ');
+  return ping ? `Connected · ${ping}` : null;
+}
+
+function chatSystem(text) {
+  ui.addChat({ text, system: true });
 }
 
 function mpEnter(promise) {
@@ -694,8 +728,11 @@ function mpEnter(promise) {
   promise.then(() => {
     mp.active = true;
     mp.peerIds = net.peers.map((p) => p.id);
+    mp.names = Object.fromEntries(net.peers.map((p) => [p.id, p.name]));
+    ui.clearChat();
     if (net.isHost) net.setRoomState({ settings: mp.settings, locked: false });
     showLobby();
+    chatSystem(net.isHost ? `Room ${net.code} is open. Chat is only for this session and is not saved.` : 'Chat is only for this session and is not saved.');
   }).catch((e) => {
     mp.active = false;
     ui.showMpError((e && e.message) || 'Could not connect');
@@ -706,6 +743,8 @@ function mpLeave() {
   if (!MULTIPLAYER) return;
   if (!mp.active && !net.connected) return;
   mp.active = false;
+  ui.setChat(null);
+  ui.clearChat();
   try { net.leave(); } catch (e) { /* already closed */ }
 }
 
@@ -724,7 +763,25 @@ function mpStart(settings) {
   };
   net.setRoomState({ settings: mp.settings, locked: true });
   startRace(cfg);
-  net.send('start', { trackId: cfg.trackId, laps: cfg.laps, difficulty: cfg.difficulty, roster: game.race.getRoster() });
+  net.send('start', startMsg());
+}
+
+/** host: the 'start' message for the running race. Somebody who is not in its roster spectates it. */
+function startMsg() {
+  const cfg = game.config;
+  return { trackId: cfg.trackId, laps: cfg.laps, difficulty: cfg.difficulty, roster: game.race.getRoster() };
+}
+
+function sendChat(text) {
+  if (!MULTIPLAYER || !mp.active || !net.connected) return;
+  const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX);
+  if (!clean) return;
+  const now = performance.now();
+  if (now - mp.chatAt < 400) return; // no flooding
+  mp.chatAt = now;
+  net.send('chat', { text: clean });
+  const me = net.peers.find((p) => p.id === net.id);
+  ui.addChat({ name: (me && me.name) || 'You', text: clean, self: true });
 }
 
 // All multiplayer glue below is dropped from the bundle when the flag is off.
@@ -734,13 +791,21 @@ if (MULTIPLAYER) {
     if (type === 'r') {
       if (game.race && game.race.netReceive) game.race.netReceive(data, fromId);
     } else if (type === 'start' && !net.isHost && data && Array.isArray(data.roster)) {
+      // not in the roster = joined while this race was running: watch it as a spectator
       const mine = data.roster.find((r) => r.netId === net.id);
-      if (!mine) return;
+      if (!mine && game.state !== 'menu') return; // already racing / on the results: a stray copy
       startRace({
-        mode: 'race', trackId: data.trackId, laps: data.laps, difficulty: data.difficulty, carId: mine.carId,
-        playerName: mine.name, opponents: data.roster.length - 1,
+        mode: 'race', trackId: data.trackId, laps: data.laps, difficulty: data.difficulty, carId: mine ? mine.carId : CARS[0].id,
+        playerName: mine ? mine.name : 'Spectator', opponents: data.roster.length - 1,
         net: { role: 'client', localId: net.id, roster: data.roster },
       });
+      if (!mine) ui.flashMessage('SPECTATING', 1400);
+    } else if (type === 'chat' && data && typeof data.text === 'string') {
+      // the sender's name comes from the relay's peer list, never from the message itself
+      const text = data.text.replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX);
+      if (!text) return;
+      ui.addChat({ name: (net.peers.find((p) => p.id === fromId) || {}).name || mp.names[fromId] || 'Player', text });
+      audio.play('ui-move');
     } else if (type === 'lobby' && !net.isHost) {
       showLobby();
     }
@@ -751,7 +816,16 @@ if (MULTIPLAYER) {
     if (net.isHost && game.race && game.race.dropRemote) {
       for (const id of mp.peerIds) if (!ids.includes(id)) game.race.dropRemote(id);
     }
+    const racing = net.isHost && game.state === 'racing' && game.race && game.race.netRole === 'host';
+    for (const p of net.peers) {
+      if (mp.peerIds.includes(p.id) || p.id === net.id) continue;
+      // joined while the race is running: send it the race; it is not in the roster, so it spectates
+      if (racing) net.send('start', startMsg(), p.id);
+      chatSystem(`${p.name || 'A player'} joined${net.room && net.room.locked ? ' (spectating until the next race)' : ''}`);
+    }
+    for (const id of mp.peerIds) if (!ids.includes(id) && id !== net.id) chatSystem(`${mp.names[id] || 'A player'} left`);
     mp.peerIds = ids;
+    for (const p of net.peers) mp.names[p.id] = p.name;
     ui.updateLobby({ players: lobbyPlayers() });
   });
   net.on('room', (room) => {
@@ -761,10 +835,11 @@ if (MULTIPLAYER) {
     ui.updateLobby({ settings: room.settings });
     if (game.state === 'menu' && ui.isLobbyVisible()) onPreview({ screen: 'lobby', trackId: room.settings.trackId });
   });
-  net.on('ping', (ms) => { if (mp.active) ui.updateLobby({ status: `Connected · ping ${Math.round(ms)} ms` }); });
+  net.on('ping', (ms) => { if (mp.active) ui.updateLobby({ status: lobbyStatus(ms) }); });
   net.on('close', (info) => {
     if (!mp.active) return;
     mp.active = false;
+    ui.clearChat();
     toMenu('mp');
     ui.showMpError(`Disconnected: ${(info && info.reason) || 'connection lost'}`);
   });
@@ -849,6 +924,8 @@ const ui = createUI(document.getElementById('ui-root'), {
       onPreview({ screen: 'lobby', trackId: mp.settings.trackId });
     },
     onMpStart(settings) { mpStart(settings || mp.settings); },
+    onChatSend(text) { sendChat(text); },
+    onSpectate(dir) { spectate(dir); },
     onMpLobby() {
       if (!MULTIPLAYER || !mp.active) { toMenu('main'); return; }
       if (net.isHost) { net.setRoomState({ locked: false }); net.send('lobby', {}); }
@@ -881,6 +958,10 @@ input.onPress((code) => {
     if (code === 'Escape' || code === 'KeyP') pause();
     else if (code === 'KeyC') cycleCamera();
     else if (code === 'KeyR') resetPlayer();
+    else if (game.race && game.race.spectating) {
+      if (code === 'ArrowLeft' || code === 'KeyA') spectate(-1);
+      else if (code === 'ArrowRight' || code === 'KeyD') spectate(1);
+    }
   }
 });
 window.addEventListener('pointerdown', () => audio.unlock(), { once: false });
@@ -894,7 +975,7 @@ function cycleCamera() {
 
 function resetPlayer() {
   const race = game.race;
-  if (!race || race.state !== 'racing') return;
+  if (!race || race.state !== 'racing' || race.spectating) return;
   const car = race.player;
   const s = game.track.sample(car.trackT, undefined, car.branch);
   car.placeAt(s.pos.clone(), Math.atan2(s.tangent.x, s.tangent.z), game.track);

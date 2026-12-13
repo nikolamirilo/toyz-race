@@ -526,6 +526,38 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-hum{display:inline-block; margin-left:.7em; padding:.2em .5em .14em; border-radius:.4em; background:var(--teal); color:var(--ink); font-family:var(--display); font-weight:900; font-style:italic; font-size:.58em; letter-spacing:.1em; vertical-align:.2em}
 .tr-table tr.me .tr-hum{background:var(--ink); color:var(--yellow)}
 
+/* ------------------------------------------------------------------ multiplayer: session chat + spectator bar */
+.tr-chat{position:absolute; display:flex; flex-direction:column; gap:.4em; width:25em; pointer-events:none; z-index:1}
+.tr-chat.off{display:none}
+.tr-chat.lobby{right:calc(2.4em + var(--sar)); bottom:calc(3.6em + var(--sab)); padding:.7em; background:var(--panel); border:.14em solid var(--ink); border-radius:.9em; box-shadow:0 .25em 0 var(--ink)}
+.tr-chat.race{left:calc(1.4em + var(--sal)); bottom:calc(16.8em + var(--sab)); width:24em}
+.tr-chat-log{display:flex; flex-direction:column; justify-content:flex-end; gap:.2em; font-size:.92em; line-height:1.3; overflow:hidden}
+.tr-chat.lobby .tr-chat-log{height:10.6em}
+.tr-chat-l{overflow-wrap:anywhere; text-shadow:0 .08em .2em rgba(0,0,0,.9)}
+.tr-chat-l b{color:var(--teal); margin-right:.4em; font-weight:800}
+.tr-chat-l b::after{content:":"}
+.tr-chat-l.self b{color:var(--yellow)}
+.tr-chat-l.sys{color:var(--muted); font-style:italic; font-size:.92em}
+.tr-chat.race .tr-chat-l{align-self:flex-start; padding:.16em .55em; background:rgba(11,15,34,.62); border-radius:.45em; animation:tr-chat-fade 10s linear both}
+.tr-chat.race.open .tr-chat-l{animation:none; opacity:1}
+.tr-chat.race.open .tr-chat-log{max-height:14em}
+@keyframes tr-chat-fade{0%{opacity:0; transform:translateX(-.6em)}3%{opacity:1; transform:none}85%{opacity:1}100%{opacity:0}}
+.tr-chat-bar{display:flex; gap:.4em; pointer-events:auto}
+.tr-chat.race:not(.open) .tr-chat-bar{display:none}
+.tr-chat-in{flex:1; min-width:0; font:inherit; font-size:.95em; color:var(--cream); background:rgba(0,0,0,.45); border:.14em solid var(--line); border-radius:.5em; padding:.38em .6em; outline:none; user-select:text; -webkit-user-select:text}
+.tr-chat-in:focus{border-color:var(--yellow); background:rgba(0,0,0,.65); box-shadow:0 0 0 .16em rgba(255,208,46,.35)}
+.tr-chat-in::placeholder{color:rgba(255,255,255,.4)}
+.tr-chat-send{flex:none; font:inherit; font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.8em; letter-spacing:.04em; color:var(--ink); background:var(--yellow); border:.16em solid var(--ink); border-radius:.55em; padding:0 .9em; cursor:pointer; box-shadow:0 .14em 0 var(--ink)}
+.tr-chat-open{align-self:flex-start; display:flex; align-items:center; gap:.45em; pointer-events:auto; cursor:pointer; font:inherit; font-size:.9em; color:var(--cream); background:rgba(11,15,34,.62); border:.14em solid var(--ink); border-radius:.6em; padding:.25em .5em}
+.tr-chat-open .tr-key{font-size:.85em; height:1.55em; min-width:1.55em}
+.tr-spec{position:absolute; left:50%; bottom:calc(1.4em + var(--sab)); transform:translateX(-50%); display:flex; align-items:center; gap:.6em; pointer-events:auto}
+.tr-spec-mid{display:flex; flex-direction:column; align-items:center; gap:.1em; min-width:13em; padding:.35em 1.1em .4em; background:rgba(11,15,34,.78); border:.14em solid var(--ink); border-radius:.7em; transform:skewX(-8deg)}
+.tr-spec-mid small{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; letter-spacing:.18em; font-size:.72em; color:var(--pink)}
+.tr-spec-mid b{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.35em; color:var(--cream); max-width:12em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tr-spec-mid em{font-style:normal; font-size:.72em; font-weight:700; color:var(--muted); letter-spacing:.04em}
+.tr-spec-arrow{display:grid; place-items:center; width:2.6em; height:2.6em; font-size:1em; color:var(--ink); background:var(--yellow); border:.16em solid var(--ink); border-radius:50%; box-shadow:0 .16em 0 var(--ink); cursor:pointer}
+.tr-spec-arrow:active{transform:translateY(.1em); box-shadow:0 .06em 0 var(--ink)}
+
 /* ================================================================== progression: locks, paints, powers, medals, modes */
 .tr-lock{width:.8em; height:.88em; flex:none; vertical-align:-.08em}
 .tr-medal{display:inline-grid; place-items:center; flex:none; width:1.5em; height:1.5em; border-radius:50%; border:.13em solid var(--ink); font-style:normal; font-size:.9em; line-height:1; color:rgba(11,15,34,.75); box-shadow:inset 0 -.14em 0 rgba(0,0,0,.22), inset 0 .12em 0 rgba(255,255,255,.5), 0 .1em 0 var(--ink); text-shadow:0 .05em 0 rgba(255,255,255,.5)}
@@ -721,6 +753,17 @@ html.tr-touch .tr-input{min-height:34px}
 html.tr-touch .tr-lb-link{min-height:44px}
 html.tr-touch .tr-lb-link:nth-child(n+3){display:none}
 html.tr-touch .tr-cartile, html.tr-touch .tr-trktile{min-height:44px}
+/* race chat: top centre under the item box (the bottom corners belong to the thumbs, the phone keyboard covers the bottom half) */
+html.tr-touch .tr-chat.race{left:50%; bottom:auto; top:calc(6.4em + var(--sat)); width:24em; transform:translateX(-50%); align-items:center}
+html.tr-touch .tr-chat.race .tr-chat-l{align-self:center}
+html.tr-touch .tr-chat.race .tr-chat-bar{width:100%}
+html.tr-touch .tr-chat.race .tr-chat-open{align-self:center}
+html.tr-touch .tr-chat.race:not(.open) .tr-chat-l:nth-last-child(n+4){display:none}
+html.tr-touch .tr-spec{bottom:calc(4.8em + var(--sab))}
+html.tr-touch .tr-chat-open{min-width:44px; min-height:44px; justify-content:center}
+html.tr-touch .tr-chat-in{min-height:40px}
+html.tr-touch .tr-chat-send{min-height:40px}
+html.tr-touch .tr-spec-arrow{width:max(44px,2.6em); height:max(44px,2.6em)}
 /* HUD: the bottom corners belong to the thumbs */
 html.tr-touch .tr-h-times{top:calc(var(--tb) + 1.2em + var(--sat))}
 html.tr-touch .tr-h-item{pointer-events:auto; touch-action:none; cursor:pointer; min-height:44px}
@@ -873,6 +916,8 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-lobby .tr-sel b{min-width:0}
   .tr-lb-guest{gap:.4em}
   .tr-lb-foot{gap:.5em}
+  .tr-chat.lobby{left:calc(1.2em + var(--sal)); right:auto; bottom:calc(.8em + var(--sab)); width:calc((min(100% - 2.4em - var(--sal) - var(--sar), 66em) - .8em) * .528); padding:.45em .55em; gap:.3em}
+  .tr-chat.lobby .tr-chat-log{height:3.8em; font-size:.85em}
 
   /* HUD */
   .tr-h-pos{left:calc(1em + var(--sal)); top:calc(.6em + var(--sat)); gap:.35em}

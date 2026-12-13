@@ -168,7 +168,7 @@ await test('full room: 9th member rejected', async () => {
   await again.waitClose();
 });
 
-await test('setRoomState is host-only; locked room rejects joins; unlock re-opens', async () => {
+await test('setRoomState is host-only; a locked room (race running) still takes joins with the state', async () => {
   const h = await hostRoom(port);
   const a = await joinRoom(port, h.code, 'A');
   a.send({ t: 'room', patch: { locked: true, hacked: 1 } });
@@ -179,15 +179,17 @@ await test('setRoomState is host-only; locked room rejects joins; unlock re-open
   const want = { settings: { laps: 3 }, locked: true };
   assert.deepEqual((await a.next((m) => m.t === 'room' && m.room.locked)).room, want);
   assert.deepEqual((await h.next((m) => m.t === 'room' && m.room.locked)).room, want);
+  // a late joiner gets in and sees `locked` in its welcome, so the game can make it a spectator
   const c = await joinRoom(port, h.code, 'Late');
-  assert.equal(c.error.code, 'locked');
-  assert.match(c.error.message, /started/i);
+  assert.ok(!c.error);
+  assert.deepEqual(c.welcome.room, want);
   h.send({ t: 'room', patch: { locked: false } });
   await a.next((m) => m.t === 'room' && m.room.locked === false);
-  const d = await joinRoom(port, h.code, 'Late');
+  const d = await joinRoom(port, h.code, 'Later');
   assert.ok(!d.error);
   assert.deepEqual(d.welcome.room, { settings: { laps: 3 }, locked: false });
   h.ws.close();
+  await c.waitClose();
   await d.waitClose();
 });
 
@@ -402,12 +404,14 @@ await test('host / join / peers / meta / room / messages between three clients',
   for (const u of urls) assert.match(u, new RegExp(`^http://[\\d.]+:${C.port}/\\?join=${code}$`));
   assert.equal(urls[urls.length - 1], `${base}/?join=${code}`);
 
-  // locked room
+  // locked room (race running): a late joiner still gets in and sees the lock
   const late = mk();
   h.setRoomState({ locked: true });
   await once(a, 'room', (r) => r.locked === true);
-  await assert.rejects(late.join(code, { name: 'Late' }), /already started/i);
-  assert.equal(late.connected, false);
+  await late.join(code, { name: 'Late' });
+  assert.equal(late.connected, true);
+  assert.equal(late.room.locked, true);
+  late.leave();
   h.setRoomState({ locked: false });
   await once(a, 'room', (r) => r.locked === false);
 
