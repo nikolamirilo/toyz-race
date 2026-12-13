@@ -13,7 +13,6 @@ export function createHeadlessUI() {
     getSelection: () => ({ mode: store.sel.mode, carId: store.sel.carId, trackId: store.sel.trackId, laps: store.sel.laps || 8, opponents: store.sel.opponents, difficulty: store.sel.difficulty, paintId: null }),
     getSettings: () => store.getSettings(),
     setCameraView: noop,
-    requestTilt: () => Promise.resolve('unsupported'),
     touch: { active: false, throttle: 0, steer: 0, handbrake: false, fire: false, gas: false, special: false },
     records: store.records,
     isCapturingInput: () => false,

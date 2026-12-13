@@ -315,14 +315,12 @@ ui.screenFx(name, ms);   // full-screen overlays: 'mud' (splats that slide off),
 All per-frame writes stay direct DOM writes guarded by cached values (see hud.js).
 
 ### 5.2 Touch controls and settings (upgrade 3)
-- `settings.steerMode: 'buttons' | 'slider' | 'tilt'` (default `'slider'` on touch). Slider: the left thumb drags
-  anywhere in the left pad, steering is analog (-1..1) with a visible knob that springs back. Tilt:
-  `deviceorientation` (ask iOS permission from a tap; fall back to the slider when refused), analog, with a
-  `tiltSensitivity` setting. `ui.touch.steer` becomes a float in -1..1 (+1 = left).
+- Steering is two buttons, LEFT and RIGHT: `ui.touch.steer` is -1 | 0 | 1 (+1 = left), 0 (straight) unless one is
+  held. (An analog slider and tilt steering were tried and removed: the slider made it hard to drive straight.)
 - `ui.touch.gas` (bool: the gas pedal is physically held — auto-gas does not count), `ui.touch.special` (bool, held).
 - A POWER button (glows when `meterReady`), shown only when `meter` is not null. In the air the Drift button is the
   trick button (label swaps to "Trick" while `data.airborne` is true).
-- New settings (Options screen + `ui.getSettings()`): `steerMode`, `tiltSensitivity` (0..1), `haptics` (bool,
+- New settings (Options screen + `ui.getSettings()`): `haptics` (bool,
   default true), `ghost` (bool, default true), `motionFx` (bool, default true: speed lines / slow motion / hit-stop).
 
 ### 5.3 Menus, results, progression (upgrade 10)

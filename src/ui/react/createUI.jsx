@@ -70,9 +70,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   };
 
   let touchc = null;
-  /** iOS motion permission, from a tap: 'granted' | 'denied' | 'unsupported' */
-  const requestTilt = () => (touchc ? touchc.requestTilt() : Promise.resolve('unsupported'));
-  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress, requestTilt });
+  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress });
   const overlays = createOverlays({ handlers, bump });
   const { pause, results } = overlays;
   const sound = (n) => { if (handlers.onUiSound) handlers.onUiSound(n); };
@@ -181,8 +179,6 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     popup(text, opts) { hud.popup(text, opts); },
     /** full-screen overlay for `ms`: 'mud' (splats that slide off) | 'jam' (glitch) | 'flash' | 'squash' */
     screenFx(name, ms) { hud.screenFx(name, ms); },
-    /** ask for the motion sensor from a tap (iOS): Promise<'granted' | 'denied' | 'unsupported'> */
-    requestTilt,
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */
     showPause(opts) {
       if (!pause.visible) sync(() => pause.show(opts));
@@ -207,7 +203,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     },
     /**
      * On-screen touch controls, polled by the integrator every frame (stable object, never replaced):
-     * { active: bool — controls are on screen, throttle: -1|0|1, steer: float -1..1 (+1 = left; analog with the slider / tilt),
+     * { active: bool — controls are on screen, throttle: -1|0|1, steer: -1|0|1 (+1 = left),
      *   handbrake: bool, fire: bool (held), gas: bool — the gas pedal is physically held, special: bool (POWER held) }
      * With the "Auto accelerate" option on, throttle is 1 unless BRAKE is held (-1); `gas` never counts auto-gas.
      * Top-edge buttons call handlers.onPauseRequest() / onCameraRequest() / onResetRequest().

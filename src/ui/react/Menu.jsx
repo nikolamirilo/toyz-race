@@ -3,8 +3,6 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtTime, isTouch } from '../util.js';
-import { STEER_MODES } from '../storage.js';
-import { tiltSupported } from '../touch.js';
 import { MULTIPLAYER, APP_VERSION } from '../../flags.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
@@ -376,8 +374,6 @@ function updateRow(kit, pwa) {
   });
 }
 
-const STEER_LABEL = { buttons: 'Buttons', slider: 'Slider', tilt: 'Tilt' };
-
 function Options({ m, kit, bump }) {
   const { settings, store } = m;
   const pg = m.progress;
@@ -385,21 +381,6 @@ function Options({ m, kit, bump }) {
   const set = (key) => (v) => { settings[key] = v; m.emitSettings(); };
   const onOff = () => [{ value: false, label: 'Off' }, { value: true, label: 'On' }];
   const touchOnly = (it) => { it.skip = () => !isTouch(); return it; };
-  const [tiltMsg, setTiltMsg] = useState('');
-  const pickSteer = (v) => {
-    set('steerMode')(v);
-    setTiltMsg('');
-    if (v !== 'tilt' || !m.requestTilt) return;
-    // must run inside the tap (iOS asks for motion access here)
-    const r = m.requestTilt();
-    if (r && r.then) r.then((res) => {
-      if (res === 'granted' || store.getSettings().steerMode !== 'tilt') return;
-      settings.steerMode = 'slider';
-      m.emitSettings();
-      setTiltMsg(res === 'denied' ? 'Motion access was refused, so steering is back on the slider.' : 'This device has no tilt sensor: steering is back on the slider.');
-    });
-  };
-  const steerMode = () => store.getSettings().steerMode;
   const pwa = useSyncExternalStore(pwaStore.subscribe, pwaStore.get, pwaStore.get);
   const items = [
     kit.slider('master', 'Master volume', { get: () => settings.masterVolume, set: set('masterVolume') }),
@@ -419,13 +400,6 @@ function Options({ m, kit, bump }) {
     kit.selector('motion', 'Speed effects', { options: onOff, get: () => store.getSettings().motionFx, set: (v) => set('motionFx')(!!v) }),
     kit.selector('ghost', 'Time trial ghost', { options: onOff, get: () => store.getSettings().ghost, set: (v) => set('ghost')(!!v) }),
     kit.selector('haptics', 'Vibration', { options: onOff, get: () => store.getSettings().haptics, set: (v) => set('haptics')(!!v) }),
-    touchOnly(kit.selector('steer', 'Steering', {
-      options: () => STEER_MODES.filter((x) => x !== 'tilt' || tiltSupported()).map((x) => ({ value: x, label: STEER_LABEL[x] || x })),
-      get: steerMode,
-      set: pickSteer,
-      cls: 'tr-if-touch',
-    })),
-    touchOnly(kit.slider('tilt', 'Tilt sensitivity', { get: () => store.getSettings().tiltSensitivity, set: set('tiltSensitivity'), cls: 'tr-if-touch', hidden: steerMode() !== 'tilt' })),
     touchOnly(kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' })),
     kit.text('name', 'Driver name', { get: () => settings.playerName, set: m.setPlayerName }),
     pg && 'unlockAll' in pg ? kit.selector('unlock', 'Unlock all paints', { options: onOff, get: () => !!pg.unlockAll, set: (v) => { try { pg.unlockAll = !!v; } catch (e) { /* read-only */ } }, cls: 'tr-unlockall' }) : null,
@@ -443,7 +417,7 @@ function Options({ m, kit, bump }) {
         <div className="tr-card"><div className="tr-rows" style={{ gridTemplateRows: 'repeat(' + Math.ceil(shown / 2) + ', auto)' }}>
           {items.map((it, i) => <Item key={it.id} it={it} i={i} nav={m.nav} sound={m.sound} bump={bump} />)}
         </div></div>
-        {tiltMsg ? <div className="tr-note warn">{tiltMsg}</div> : pg && pg.unlockAll ? <div className="tr-note">Every paint job is unlocked for this device. Medals and records are still earned the normal way.</div> : null}
+        {pg && pg.unlockAll ? <div className="tr-note">Every paint job is unlocked for this device. Medals and records are still earned the normal way.</div> : null}
         <div className="tr-foot-row"><Item it={back} i={items.length} nav={m.nav} /></div>
       </div>
       <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Adjust'], [['ESC'], 'Back']]} />
