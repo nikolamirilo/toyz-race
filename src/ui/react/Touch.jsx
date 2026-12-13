@@ -4,9 +4,11 @@
 import { memo } from 'react';
 
 /** @param {{ flip?: boolean }} props */
+// steering arrow: a solid chevron with a faint trailing one, so it reads as "this way" at a glance
 const Arrow = ({ flip }) => (
   <svg viewBox="0 0 40 40" aria-hidden="true" style={flip ? { transform: 'scaleX(-1)' } : undefined}>
-    <path d="M25 7 L11 20 L25 33" fill="none" stroke="currentColor" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M31 9 L20 20 L31 31" fill="none" stroke="currentColor" strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" opacity=".38" />
+    <path d="M21 7 L8 20 L21 33" fill="none" stroke="currentColor" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 // gas: stacked chevrons pointing up the pedal; brake: the dashboard brake symbol; drift: a tyre leaving skid marks
@@ -53,18 +55,9 @@ export const Touch = memo(/** @param {{ nodeRef: any }} props */ function Touch(
         <div className="tr-tc-sm" data-act="onCameraRequest" role="button" aria-label="Change camera"><CameraIcon /></div>
         <div className="tr-tc-sm" data-act="onPauseRequest" role="button" aria-label="Pause"><PauseIcon /></div>
       </div>
-      {/* steerMode 'buttons' */}
-      <div className="tr-tc-btn tr-tc-l" data-tc="left" role="button" aria-label="Steer left"><Arrow /></div>
-      <div className="tr-tc-btn tr-tc-r" data-tc="right" role="button" aria-label="Steer right"><Arrow flip /></div>
-      {/* steerMode 'slider' (and 'tilt' until the sensor answers): drag anywhere in the pad, the rail slides under the thumb */}
-      <div className="tr-tc-pad" role="slider" aria-label="Steering" aria-valuemin={-1} aria-valuemax={1} aria-valuenow={0}>
-        <div className="tr-tc-rail">
-          <Arrow /><span className="tr-tc-knob"><i /></span><Arrow flip />
-        </div>
-        <div className="tr-tc-tilthint">Tap to switch on tilt steering</div>
-      </div>
-      {/* steerMode 'tilt', sensor live: a bubble level instead of the pad */}
-      <div className="tr-tc-tilt"><span><i /></span><small>Tilt to steer</small></div>
+      {/* steering: hold LEFT or RIGHT; with neither held the car goes straight */}
+      <div className="tr-tc-btn tr-tc-steer tr-tc-l" data-tc="left" role="button" aria-label="Steer left"><Arrow /></div>
+      <div className="tr-tc-btn tr-tc-steer tr-tc-r" data-tc="right" role="button" aria-label="Steer right"><Arrow flip /></div>
       <div className="tr-tc-btn tr-tc-power" data-tc="special" role="button" aria-label="Use signature power"><i>★</i><small>Power</small></div>
       <div className="tr-tc-btn tr-tc-drift" data-tc="drift" role="button" aria-label="Handbrake / trick"><DriftIcon /><b className="tr-tc-dl">Drift</b><b className="tr-tc-tl">Trick</b></div>
       <div className="tr-tc-btn tr-tc-item empty" data-tc="fire" role="button" aria-label="Use item"><i /><small>Item</small><em>x2</em></div>

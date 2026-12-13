@@ -101,7 +101,7 @@ export class RaceCore {
     this.deps = deps;
     this.scene = scene;
     this.track = track;
-    // multiplayer role (a network race is always a plain 'race': no new modes, original items, no meter, no hazards)
+    // multiplayer role (a network race is always a plain 'race': no new modes, original items, no hazards)
     const netCfg = opts.net && (opts.net.role === 'host' || opts.net.role === 'client') && mode !== 'timetrial' ? opts.net : null;
     this.mode = mode === 'timetrial' ? 'timetrial' : netCfg ? 'race' : mode === 'elimination' || mode === 'stunt' ? mode : 'race';
     this.stuntTime = Math.max(1, +opts.stuntTime || 120);
@@ -156,7 +156,7 @@ export class RaceCore {
 
     // --- feature switches
     this._lapsEnd = this.mode === 'race' || this.mode === 'timetrial';      // do laps finish the race?
-    this.meterOn = !this.netRole && this.mode !== 'timetrial';              // style meter + signature powers
+    this.meterOn = this.mode !== 'timetrial';                               // style meter + signature powers (multiplayer too)
     this._levels = !this.netRole;                                            // a second crate upgrades the held item
     this._hazardsOn = !this.netRole && this.mode !== 'timetrial';
     this._pool = this.netRole ? ORIGINAL_ITEMS : null;                       // item roulette limits (null = everything)
@@ -322,6 +322,7 @@ export class RaceCore {
       eliminated: false, elimPos: 0, elimTime: null,
       // multiplayer
       human: false, netId: null, pup: null, pupN: 0, tp: 0, wh: 0, px: 0, pz: 0, teleported: false, fireReq: 0, fireSeen: 0,
+      specialReq: 0, specialSeen: 0, pwNetUntil: -1, blinkOk: -1,
     };
     this.stunts.init(st);
     this.states.push(st);
@@ -448,7 +449,7 @@ export class RaceCore {
       itemLevel: st.item && st.itemLevel > 1 ? 2 : 1,
       meter: st.meter,
       meterReady: st.meterReady,
-      special: this.meterOn ? powerFor(car.def && car.def.id) : null,   // null: no meter in this race (time trial, multiplayer)
+      special: this.meterOn ? powerFor(car.def && car.def.id) : null,   // null: no meter in this race (time trial)
       draft: st.draft,
       score: st.score,
       combo: st.combo,
@@ -648,7 +649,11 @@ export class RaceCore {
       if (st.pup) {
         // remote human: dead-reckon from the owner's last state packet
         st.pup.advance(st.car, net.wall, dt);
-        if (st.pup.snapped) { st.tp = (st.tp + 1) & 15; st.teleported = true; } else st.teleported = false;
+        if (st.pup.snapped) {
+          st.tp = (st.tp + 1) & 15;
+          st.teleported = true;
+          if (st.blinkOk > this.time) st.jumpOk = true; // its owner blinked up the road: real progress
+        } else st.teleported = false;
       } else if (st.ai) {
         if ('playerProgressDelta' in st.ai) st.ai.playerProgressDelta = st.progress - ref; // laps, + = AI ahead of the player
         st.ai.update(dt, track, live);
@@ -698,6 +703,10 @@ export class RaceCore {
       } else if (st.fireReq) { // remote human asked to use the item: valid only if it holds one
         st.fireReq = 0;
         if (st.pup && !st.finished) this._fire(st);
+      }
+      if (st.specialReq) { // remote human started its signature power on its own machine
+        st.specialReq = 0;
+        if (st.pup) this._remoteSpecial(st);
       }
     }
 
@@ -1451,6 +1460,65 @@ export class RaceCore {
     st.meterHeld = 0;
     this._emit('special', st.car, power);
     return power;
+  }
+
+  /**
+   * host: a remote human's own machine started its signature power (it spent its own meter). Run the visual copy on
+   * the puppet, accept the hits it reports for a while, and tell every client.
+   */
+  _remoteSpecial(st) {
+    if (this.state === 'countdown' || st.finished || st.eliminated) return;
+    const power = powerFor(st.car.def && st.car.def.id);
+    if (power && power.id) this._used(st, power.id);
+    st.pwNetUntil = this.time + 6; // every power lasts at most 5 s, fire patches burn a little longer
+    this.powers.use(st, null, true);
+    this._emit('special', st.car, power);
+  }
+
+  /**
+   * A signature power `by` is running hits car `o`. Offline / host: applied here (a remote human's car gets it through
+   * the network, see _hit). Client: only our own car's power counts, and the host applies it. Visual copies of
+   * other machines' powers hit nobody.
+   */
+  _powerHit(by, o, id, spin, hop, ix, iz) {
+    if (!by || !o || o === by || by.pup) return 0;
+    if (this._replica) {
+      if (by === this._pst && this._net.localSim) this._net.powerHit(o, 0, [spin, hop, ix, iz]);
+      return 0;
+    }
+    return this._hit(o, id, spin, hop, ix, iz, 0, by);
+  }
+
+  /** like _powerHit, for a slow-down (mud / smoke); `splat` throws mud on the victim's screen */
+  _powerSlow(by, o, id, time, factor, splat) {
+    if (!by || !o || o === by || by.pup) return 0;
+    if (this._replica) {
+      if (by === this._pst && this._net.localSim) this._net.powerHit(o, 1, [time, factor, splat ? 1 : 0]);
+      return 0;
+    }
+    return this._applySlow(by, o, id, time, factor, splat);
+  }
+
+  _applySlow(by, o, id, time, factor, splat) {
+    const r = this._slowHit(o, id, time, factor, false, by);
+    if (r === 1 && splat) {
+      if (o.pup && this._net) this._net.mud(o);
+      else this._emit('mud', o.car);
+    }
+    return r;
+  }
+
+  /** host: a hit reported by the machine that runs `by`'s power (race/net.js 'H'); numbers come from the network */
+  _netPowerHit(by, o, kind, a) {
+    if (!by || !o || o === by || !(this.time < by.pwNetUntil) || o.eliminated) return;
+    const id = powerFor(by.car.def && by.car.def.id).id;
+    const n = (i, lo, hi) => { const v = +a[i]; return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0; };
+    if (kind === 1) {
+      const time = n(0, 0, MAX_SLOW_TIME), factor = n(1, 0.4, 1);
+      if (time > 0 && factor < 1) this._applySlow(by, o, id, time, factor, !!a[2]);
+    } else {
+      this._hit(o, id, n(0, 0, 1.2), n(1, 0, 8), n(2, -15, 15), n(3, -15, 15), 0, by);
+    }
   }
 
   _aiSpecial(st, dt) {

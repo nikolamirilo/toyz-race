@@ -640,12 +640,20 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tc-btn small{font-family:var(--body); font-style:normal; font-weight:800; font-size:.6em; line-height:1; letter-spacing:.12em; text-transform:uppercase; opacity:.8}
 .tr-tc-btn svg{width:2.9em; height:2.9em; display:block; overflow:visible; filter:drop-shadow(0 .1em .1em rgba(0,0,0,.45))}
 .tr-tc-btn.on{transform:scale(.95); border-color:#fff; box-shadow:inset 0 .12em 0 rgba(255,255,255,.4), 0 0 1.3em var(--glow,rgba(255,246,224,.55))}
-/* steering: two big squircles under the left thumb */
-.tr-tc-l,.tr-tc-r{bottom:calc(1em + var(--sab)); width:8.6em; height:8.6em; --glow:rgba(255,208,46,.75)}
-.tr-tc-l{left:calc(1em + var(--sal))}
-.tr-tc-r{left:calc(10.2em + var(--sal))}
-.tr-tc-l svg,.tr-tc-r svg{width:3.9em; height:3.9em}
-.tr-tc-l.on,.tr-tc-r.on{background:linear-gradient(180deg,rgba(255,224,110,.95),rgba(255,176,30,.95)); color:var(--ink)}
+/* steering: a split rocker under the left thumb, LEFT and RIGHT. Nothing held = straight ahead.
+   Pressing one lights it up and nudges its arrow the way the car is turning. */
+.tr-tc-steer{bottom:calc(1em + var(--sab)); width:8.8em; height:8.8em; --glow:rgba(255,208,46,.8); overflow:hidden;
+  background:linear-gradient(180deg,rgba(52,62,118,.62),rgba(11,15,34,.7)); border-color:rgba(255,246,224,.55)}
+.tr-tc-steer::before{content:""; position:absolute; inset:.5em; border-radius:inherit; pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,0) 55%); border:.1em solid rgba(255,246,224,.14)}
+.tr-tc-l{left:calc(1em + var(--sal)); border-radius:3.2em 1.1em 1.1em 3.2em}
+.tr-tc-r{left:calc(10.1em + var(--sal)); border-radius:1.1em 3.2em 3.2em 1.1em}
+.tr-tc-steer svg{width:4.4em; height:4.4em; transition:translate .08s ease-out}
+.tr-tc-steer.on{background:linear-gradient(180deg,rgba(255,232,128,.97),rgba(255,172,24,.97)); color:var(--ink)}
+.tr-tc-steer.on::before{background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,0) 60%); border-color:rgba(255,255,255,.5)}
+.tr-tc-steer.on svg{filter:none}
+.tr-tc-l.on svg{translate:-.35em 0}
+.tr-tc-r.on svg{translate:.35em 0}
 /* pedals: the gas is the biggest target and sits where the right thumb rests, the brake is one thumb-roll to its left.
    Both are hinged at the bottom like real pedals: pressing tips them away. */
 .tr-tc-gas,.tr-tc-brake{justify-content:flex-end; padding-bottom:.9em; overflow:hidden; transform-origin:50% 100%; transform:perspective(26em) rotateX(7deg)}
@@ -673,29 +681,6 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tc-item.empty i{display:none}
 .tr-tc-item.empty small{font-size:.8em}
 /* analog steering: the pad is the whole bottom-left corner, the rail shows where straight ahead is */
-.tr-tc-pad{display:none; position:absolute; left:0; bottom:0; width:calc(23em + var(--sal)); height:calc(15em + var(--sab)); pointer-events:auto; touch-action:none}
-.tr-tc.m-slider .tr-tc-pad,.tr-tc.m-tilt:not(.tilt-live) .tr-tc-pad{display:block}
-.tr-tc.m-slider .tr-tc-l,.tr-tc.m-slider .tr-tc-r,.tr-tc.m-tilt .tr-tc-l,.tr-tc.m-tilt .tr-tc-r{display:none}
-.tr-tc-pad > *{pointer-events:none}
-.tr-tc-rail{position:absolute; left:calc(1.2em + var(--sal)); bottom:calc(2em + var(--sab)); width:16.5em; height:5em; border-radius:2.5em; display:flex; align-items:center; justify-content:space-between; padding:0 .8em; color:rgba(255,246,224,.6);
-  background:linear-gradient(180deg,rgba(40,48,92,.5),rgba(11,15,34,.58)); border:.13em solid rgba(255,246,224,.5); box-shadow:inset 0 .12em 0 rgba(255,255,255,.22),0 .3em .7em rgba(0,0,0,.35)}
-.tr-tc-rail.spring{transition:transform .22s cubic-bezier(.2,.9,.3,1.2)}
-.tr-tc-rail svg{width:2em; height:2em; display:block}
-.tr-tc-knob{position:absolute; left:50%; top:50%; width:6em; height:6em; margin:-3em 0 0 -3em; border-radius:50%; display:grid; place-items:center;
-  background:radial-gradient(circle at 50% 32%,rgba(255,246,224,.9),rgba(190,198,230,.82)); border:.15em solid var(--ink); box-shadow:inset 0 -.3em .5em rgba(11,15,34,.25),0 .3em .6em rgba(0,0,0,.4)}
-.tr-tc-knob.spring{transition:transform .2s cubic-bezier(.3,1.8,.5,1)}
-.tr-tc-knob i{width:2.2em; height:2.2em; border-radius:50%; border:.3em solid rgba(11,15,34,.55); border-left-color:transparent; border-right-color:transparent}
-.tr-tc-pad.on .tr-tc-knob{background:radial-gradient(circle at 50% 32%,rgba(255,232,130,.98),rgba(255,176,30,.96)); box-shadow:inset 0 -.3em .5em rgba(11,15,34,.2),0 0 1.3em rgba(255,208,46,.75)}
-.tr-tc-pad.on .tr-tc-rail{border-color:#fff}
-.tr-tc-tilthint{display:none; position:absolute; left:calc(1.4em + var(--sal)); bottom:calc(8.4em + var(--sab)); padding:.3em .8em .24em; border-radius:.5em; background:rgba(11,15,34,.78); border:.13em solid var(--yellow); color:var(--yellow); font-size:.78em; letter-spacing:.06em; white-space:nowrap; animation:tr-pulse 1.3s ease-in-out infinite}
-.tr-tc.m-tilt:not(.tilt-live):not(.tilt-denied) .tr-tc-tilthint{display:block}
-.tr-tc-tilt{display:none; position:absolute; left:calc(1.4em + var(--sal)); bottom:calc(1.4em + var(--sab)); flex-direction:column; align-items:center; gap:.35em}
-.tr-tc.m-tilt.tilt-live .tr-tc-tilt{display:flex}
-.tr-tc-tilt span{position:relative; width:12em; height:1.7em; border-radius:.85em; background:rgba(11,15,34,.6); border:.13em solid rgba(255,246,224,.5)}
-.tr-tc-tilt span::before{content:""; position:absolute; left:50%; top:15%; bottom:15%; width:.14em; margin-left:-.07em; background:rgba(255,246,224,.5)}
-.tr-tc-tilt i{position:absolute; left:50%; top:50%; width:1.3em; height:1.3em; margin:-.65em 0 0 -.65em; border-radius:50%; background:var(--yellow); border:.12em solid var(--ink)}
-.tr-tc-tilt small{font-family:var(--body); font-style:normal; font-weight:800; font-size:.62em; letter-spacing:.14em; text-transform:uppercase; opacity:.8; text-shadow:0 .08em .2em rgba(0,0,0,.8)}
-/* POWER: on the thumb arc above Drift; only while the style meter exists, glows when it is full */
 .tr-tc-power{display:none; right:calc(11em + var(--sar)); bottom:calc(17em + var(--sab)); width:5.6em; height:5.6em; border-radius:50%; gap:.02em; --glow:rgba(255,61,119,.95);
   background:rgba(11,15,34,.34); border-color:rgba(255,246,224,.28); color:rgba(255,246,224,.5); box-shadow:none}
 .tr-tc.has-power .tr-tc-power{display:flex}

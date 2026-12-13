@@ -755,7 +755,8 @@ if (MULTIPLAYER) {
     ui.updateLobby({ players: lobbyPlayers() });
   });
   net.on('room', (room) => {
-    if (!mp.active || !room || !room.settings) return;
+    // the host made these settings: its own echo would only roll the lobby back to an older pick
+    if (!mp.active || net.isHost || !room || !room.settings) return;
     mp.settings = room.settings;
     ui.updateLobby({ settings: room.settings });
     if (game.state === 'menu' && ui.isLobbyVisible()) onPreview({ screen: 'lobby', trackId: room.settings.trackId });

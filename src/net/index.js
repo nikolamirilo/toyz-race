@@ -288,7 +288,9 @@ export function createNet(opts = {}) {
             emit('peers', net.peers);
             break;
           case 'room':
-            net.room = m.room || {};
+            // The host is the only writer and already holds what it sent (setRoomState is optimistic). Its echo can
+            // be older than the host's latest pick (two quick clicks), so the host keeps its own copy.
+            if (!net.isHost) net.room = m.room || {};
             emit('room', net.room);
             break;
           case 'welcome':

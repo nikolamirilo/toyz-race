@@ -236,10 +236,9 @@ function layoutStage() {
 addEventListener('resize', layoutStage);
 layoutStage(); // before createUI, like initStage() in main.js
 
-// ?steer=buttons|slider|tilt  ?auto=0|1 : preset the touch settings before the UI reads them
-if (qs.has('steer') || qs.has('auto')) {
+// ?auto=0|1 : preset the touch settings before the UI reads them
+if (qs.has('auto')) {
   const st = JSON.parse(localStorage.getItem('toyzrace.settings') || '{}');
-  if (qs.has('steer')) st.steerMode = qs.get('steer');
   if (qs.has('auto')) st.autoGas = qs.get('auto') === '1';
   localStorage.setItem('toyzrace.settings', JSON.stringify(st));
 }
@@ -401,9 +400,6 @@ B('popup bonus', () => ui.popup('HOOP!', { kind: 'bonus', points: 500 }));
 B('popup warn', () => ui.popup('COMBO LOST', { kind: 'warn' }));
 ['mud', 'jam', 'flash', 'squash'].forEach((n) => B('fx: ' + n, () => ui.screenFx(n)));
 B('fx: mud 5 s', () => ui.screenFx('mud', 5000));
-H('new: touch');
-['buttons', 'slider', 'tilt'].forEach((m) => B('steer: ' + m, () => { const st = JSON.parse(localStorage.getItem('toyzrace.settings') || '{}'); st.steerMode = m; localStorage.setItem('toyzrace.settings', JSON.stringify(st)); location.reload(); }));
-B('fake tilt events', () => { let k = 0; clearInterval(window.__tilt); window.__tilt = setInterval(() => { k += 0.05; const e = new Event('deviceorientation'); e.beta = Math.sin(k) * 25; e.gamma = -70; e.alpha = 0; dispatchEvent(e); }, 33); });
 H('new: results');
 B('results medal', () => demo.resultsMedal());
 B('results TT medal', () => demo.resultsTTMedal());

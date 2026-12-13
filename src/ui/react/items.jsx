@@ -21,8 +21,8 @@ export function makeKit({ sound, bump }) {
       return { kind: 'action', id, label, sub, value, hot, busy, hidden, cls, enter: act };
     },
 
-    /** Left/right value row. options(): [{ value, label }] */
-    selector(id, label, { options, get, set, hidden = false, cls }) {
+    /** Left/right value row. options(): [{ value, label }]. wrap: left on the first / right on the last goes round. */
+    selector(id, label, { options, get, set, hidden = false, cls, wrap = false }) {
       const arrL = { current: null };
       const arrR = { current: null };
       const idx = () => {
@@ -43,9 +43,9 @@ export function makeKit({ sound, bump }) {
         return true;
       };
       return {
-        kind: 'selector', id, label, cls, hidden, options, idx, arrL, arrR, step,
-        left: () => step(-1),
-        right: () => step(1),
+        kind: 'selector', id, label, cls, hidden, options, idx, arrL, arrR, step, wrap,
+        left: () => step(-1, wrap),
+        right: () => step(1, wrap),
         click: () => step(1, true),
       };
     },
@@ -109,9 +109,9 @@ export function SelectorRow({ it, nav, i }) {
     <div className={cx('tr-row', it.cls, b.focused && 'tr-focus')} style={it.hidden ? { display: 'none' } : undefined} onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
       <span className="tr-row-l">{it.label}</span>
       <span className="tr-sel">
-        <i ref={it.arrL} className={cx('tr-arr l', k <= 0 && 'off')} onClick={(e) => { e.stopPropagation(); it.step(-1); }}>◀</i>
+        <i ref={it.arrL} className={cx('tr-arr l', !it.wrap && k <= 0 && 'off')} onClick={(e) => { e.stopPropagation(); it.left(); }}>◀</i>
         <b>{o[k] ? o[k].label : ''}</b>
-        <i ref={it.arrR} className={cx('tr-arr r', k >= o.length - 1 && 'off')} onClick={(e) => { e.stopPropagation(); it.step(1); }}>▶</i>
+        <i ref={it.arrR} className={cx('tr-arr r', !it.wrap && k >= o.length - 1 && 'off')} onClick={(e) => { e.stopPropagation(); it.right(); }}>▶</i>
       </span>
     </div>
   );

@@ -34,8 +34,8 @@ says "changes". Read CONTRACT.md first, then your own section here, then the sec
 - Keep the existing node test scripts green and extend them for what you add
   (`src/cars/_verify.mjs`, `src/tracks/_verify.mjs`, `src/race/_test.mjs [--real]`, `src/race/_nettest.mjs`).
 - **Multiplayer** (build flag, off by default) must keep working exactly as it does today, with the ORIGINAL feature
-  set: in a network race (`race.netRole`) there are only the 9 original items at level 1, no style meter / signature
-  powers, no moving hazards, modes `race` only. Car-local mechanics (drift boost, tricks, slipstream for the locally
+  set: in a network race (`race.netRole`) there are only the 9 original items at level 1, no moving hazards, modes
+  `race` only. (Since v1.5 the style meter and signature powers are on in multiplayer too: CONTRACT-NET section 2.) Car-local mechanics (drift boost, tricks, slipstream for the locally
   simulated cars, hoops, surfaces, ramps) work as in single player. Do not change the wire format except by adding
   optional trailing fields.
 - Final report (short): what you built, files touched, how you verified it (commands + results), any deviation from
@@ -315,14 +315,12 @@ ui.screenFx(name, ms);   // full-screen overlays: 'mud' (splats that slide off),
 All per-frame writes stay direct DOM writes guarded by cached values (see hud.js).
 
 ### 5.2 Touch controls and settings (upgrade 3)
-- `settings.steerMode: 'buttons' | 'slider' | 'tilt'` (default `'slider'` on touch). Slider: the left thumb drags
-  anywhere in the left pad, steering is analog (-1..1) with a visible knob that springs back. Tilt:
-  `deviceorientation` (ask iOS permission from a tap; fall back to the slider when refused), analog, with a
-  `tiltSensitivity` setting. `ui.touch.steer` becomes a float in -1..1 (+1 = left).
+- Steering is two buttons, LEFT and RIGHT: `ui.touch.steer` is -1 | 0 | 1 (+1 = left), 0 (straight) unless one is
+  held. (An analog slider and tilt steering were tried and removed: the slider made it hard to drive straight.)
 - `ui.touch.gas` (bool: the gas pedal is physically held — auto-gas does not count), `ui.touch.special` (bool, held).
 - A POWER button (glows when `meterReady`), shown only when `meter` is not null. In the air the Drift button is the
   trick button (label swaps to "Trick" while `data.airborne` is true).
-- New settings (Options screen + `ui.getSettings()`): `steerMode`, `tiltSensitivity` (0..1), `haptics` (bool,
+- New settings (Options screen + `ui.getSettings()`): `haptics` (bool,
   default true), `ghost` (bool, default true), `motionFx` (bool, default true: speed lines / slow motion / hit-stop).
 
 ### 5.3 Menus, results, progression (upgrade 10)
@@ -380,7 +378,8 @@ All ten upgrades are in. Where the result differs from the text above:
 - **Ramps:** one `mega` (toyshop); the other five tracks get a `table` (no straight long enough for a boosted mega flight).
 - **Medals:** gold lap = hard-AI solo lap of the Amateur cars (`src/core/progress.js` `LAP_GOLD`); Stunt Park targets are
   per track (autopilot scores differ 4x between tracks).
-- **Multiplayer:** original feature set as specified (9 items, level 1, no meter, no hazards, mode `race`).
+- **Multiplayer:** original items as specified (9 items, level 1, no hazards, mode `race`), plus the style meter and
+  signature powers (see CONTRACT-NET section 2).
 - **Garage (v1.4):** 16 cars, all open from the start (`UNLOCKS` is empty; paints are still earned, and the Options
   toggle is now "Unlock all paints"). The eight added cars are original supercar-style designs (no real makes, names or
   badges): Picnic Rocket (roadster), Neon Noodle (drift coupe), Silver Sonnet (GT), Iron Lunchbox (armoured wedge

@@ -37,7 +37,7 @@ Blender → glTF → `npm run models` → `public/models/*.glb` → `placeModel(
 | Run | `npm run dev` / `npm run serve` | relay on Cloudflare (`cloud/`), game on Vercel with `VITE_RELAY_URL` |
 | Code | `server/relay.js` (Node, `ws`) | `cloud/src/worker.js` (Cloudflare Worker + one Durable Object per room) |
 | Reach | same Wi-Fi | anyone on the internet |
-| Page | http | https (needed for phone tilt and wake lock) |
+| Page | http | https (needed for wake lock) |
 
 Both speak one protocol; one client build talks to either. Details: [cloud/README.md](../cloud/README.md),
 [CONTRACT-NET.md](./CONTRACT-NET.md).

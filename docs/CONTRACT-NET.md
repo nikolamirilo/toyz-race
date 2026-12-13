@@ -114,6 +114,13 @@ In multiplayer the race is over for everybody at once: host emits/forwards 'race
 (or 20 s after the first human finished — remaining cars get estimated times), still also per the existing rule that the
 local finished car goes on autopilot.
 
+Style meter + signature powers (on in multiplayer): every machine fills the meter of the cars it simulates (a client
+its own car; the host its own car and the bots). The POWER button runs the power on that machine for real (boost,
+hops, blink move the real car) and tells the host (`{ t:'k', k }`, counter also in every state packet). The host
+broadcasts a `'k'` event and every other machine runs a *visual* copy on the puppet (aura, rings, fire) that moves no
+car and hits nobody. Hits of a client's power are reported to the host (`{ t:'H', i, k, a }`), which accepts them for
+~6 s after that car's `'k'` and applies them through the normal hit path (shield, immunity, `'x'` to remote owners).
+
 ## 3. Lobby UI — owner: ui agent. Files: `src/ui/*`.
 
 Main menu gets a "Multiplayer" entry (after Single Race). Flow:
@@ -134,7 +141,9 @@ Lobby screen (keeps the right half reasonably clear; integrator shows the select
 `onPreview({ screen: 'lobby', trackId })`): big room code, copyable join link(s) (click to copy), player list (name, car,
 host crown, "you" tag, empty slots shown as "Bot" up to the bots setting), and
 - host: track selector, laps (1–30, default 8), difficulty (Easy … Extreme), bots, "Start race" (enabled always; solo + bots allowed), "Change car", "Leave".
-  Every change → `handlers.onMpSettings(settings)`. Start → `handlers.onMpStart(settings)`.
+  Every change → `handlers.onMpSettings(settings)`. Start → `handlers.onMpStart(settings)`. The track selector wraps
+  round both ways. The host never applies the relay's echo of its own room settings (it can be older than the host's
+  latest pick).
 - client: read-only view of the host's settings, "Waiting for host…", "Change car", "Leave".
 "Change car" → car select → `handlers.onMpCar({ carId })` → back to lobby. "Leave"/Esc → `handlers.onMpLeave()` (UI goes back to main menu).
 

@@ -64,7 +64,7 @@ export const range = (a, b) => {
   return o;
 };
 
-export function createMenuModel({ tracks, cars, items, handlers, store, bump, progress = null, requestTilt = null }) {
+export function createMenuModel({ tracks, cars, items, handlers, store, bump, progress = null }) {
   const { settings, sel, records } = store;
   const h = handlers || {};
   const sound = (n) => { if (h.onUiSound) h.onUiSound(n); };
@@ -99,7 +99,6 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     index: {}, // remembered focus per screen
     refs: { codeInput: null },
     progress: pg,
-    requestTilt,
     paintCur: -1, // highlighted swatch on the car screen (-1: follow the selected paint)
     nudge: 0, // bumps when a locked car / paint was asked for (replays the "locked" shake)
     mp: {
