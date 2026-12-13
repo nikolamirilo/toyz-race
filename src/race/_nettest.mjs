@@ -381,27 +381,29 @@ section(`A. full 2-lap race on ${TRACK_A}: 3 humans + 4 bots, latency ${LAT_MIN 
     const hi = H.info(H.cars[R.cars.indexOf(R.player)]), ci = R.info(R.player);
     ok(Math.abs(hi.finishTime - ci.finishTime) < 0.002 && Math.abs(hi.bestLap - ci.bestLap) < 0.002 && hi.position === ci.position, n + ': info() matches the host');
   }
+  console.log(`   signature powers used: host ${(S.ev.H.special || []).length}, A ${(S.ev.A.special || []).length}, B ${(S.ev.B.special || []).length}`);
   // events
   for (const id of ['A', 'B']) {
     const e = S.ev[id], h = S.ev.H;
     const names = ['countdown', 'go', 'lap', 'finalLap', 'finish', 'raceOver', 'pickup', 'fire', 'boost'];
     ok(names.every((n) => e[n] && e[n].length), id + ': events fired: ' + names.map((n) => n + '=' + (e[n] ? e[n].length : 0)).join(' ') + ` hit=${(e.hit || []).length} crash=${(e.crash || []).length}`);
     ok(e.countdown.length === 3 && e.countdown.map((a) => a[0]).join() === '3,2,1' && e.go.length === 1, id + ': countdown 3,2,1 + go');
-    for (const n of ['lap', 'finalLap', 'finish', 'pickup', 'fire', 'hit', 'block', 'tow']) {
+    for (const n of ['lap', 'finalLap', 'finish', 'pickup', 'fire', 'hit', 'block', 'tow', 'special']) {
       ok((e[n] || []).length === (h[n] || []).length, `${id}: same number of '${n}' events as the host (${(e[n] || []).length} vs ${(h[n] || []).length})`);
     }
     ok(e.raceOver.length === 1, id + ": 'raceOver' exactly once");
   }
-  // --- a network race keeps the ORIGINAL feature set (CONTRACT-FEEL section 0); car-local mechanics stay local
+  // --- a network race keeps the ORIGINAL items (CONTRACT-FEEL section 0) plus the style meter and signature powers;
+  //     car-local mechanics stay local
   const ORIGINAL = ['rocket', 'turbo', 'glue', 'pulse', 'marble', 'shield', 'zaptow', 'shockcloud', 'pogo'];
   for (const [n, R] of [['H', H], ['A', A], ['B', B]]) {
     const e = S.ev[n];
-    ok(R.mode === 'race' && R.meterOn === false && R.info(R.player).special === null && R.states.every((s) => s.meter === 0 && s.itemLevel === 1 && !s.eliminated),
-      n + ': plain race, no style meter, every item at level 1');
+    ok(R.mode === 'race' && R.meterOn === true && R.info(R.player).special !== null && R.states.every((s) => s.itemLevel === 1 && !s.eliminated),
+      n + ': plain race with the style meter, every item at level 1');
     ok((e.pickup || []).length > 0 && (e.pickup || []).every((a) => ORIGINAL.includes(a[1].id) && a[2] === 1) && (e.fire || []).every((a) => ORIGINAL.includes(a[1].id) && a[2] === 1),
       n + ': only the nine original items, at level 1 (' + [...new Set((e.pickup || []).map((a) => a[1].id))].join(' ') + ')');
-    ok(!(e.special || []).length && !(e.meterFull || []).length && !(e.hazard || []).length && !(e.eliminated || []).length && !(e.elimWarn || []).length && R._hazards === null,
-      n + ': no special / meterFull / hazard / elimination events, hazards off');
+    ok(!(e.hazard || []).length && !(e.eliminated || []).length && !(e.elimWarn || []).length && R._hazards === null,
+      n + ': no hazard / elimination events, hazards off');
     const local = (car) => { const st = R.states[R.cars.indexOf(car)]; return !!st && !st.pup; };
     const mine = ['stunt', 'driftTier', 'driftBoost', 'draft', 'startBoost', 'hoop', 'rescue'];
     ok(mine.every((k) => (e[k] || []).every((a) => local(a[0]))),
@@ -822,6 +824,71 @@ section('C. first human home -> 20 s for the rest (beach, 1 lap); client that ne
   const me = A.standings().find((e) => e.isPlayer);
   ok(me && me.estimated && me.finished && me.finishTime > H.info(H.player).finishTime, 'unfinished client gets an estimated time behind the winner');
   ok(A.state === 'finished', 'client state is finished');
+  ok(S.nan === 0, 'no NaN');
+  S.dispose();
+}
+
+// ============================================================================== E. signature powers
+section('E. signature powers: a client spends its meter, everybody sees it, its hits go through the host');
+{
+  const S = new Session({ trackId: 'kitchen', laps: 4, bots: 2, seed: 9 });
+  const H = S.host.race;
+  S.run((s) => s.sims.length === 3 && s.sims.every((x) => x.race.state === 'racing'), 30);
+  const sa = S.sim('A');
+  const A = sa.race, B = S.sim('B').race;
+  const hA = H.states.find((s) => s.netId === 'A'), hB = H.states.find((s) => s.netId === 'B');
+  const iA = hA.index, iB = hB.index, iH = H._pst.index;
+  for (const st of H.states) if (st.ai) st.ai = { update() {}, wantsToFire: false, skill: 0 }, st.car.controls.throttle = 0;
+  H.states.forEach((st) => { if (st.ai) { st.meter = 0; st.meterReady = false; } });
+  const evCount = (id, name, pred = () => true) => (S.ev[id][name] || []).filter((a) => pred(...a)).length;
+  const until = (pred, sec) => { const t = S.T + sec; return S.run((s) => pred() || s.T >= t, sec + 5) && pred(); };
+  const clearImmune = () => { for (const R of [H, A, B]) for (const st of R.states) { st.hitImmune = 0; st.slowImmune = 0; } };
+  let mudB = 0;
+  B.on('mud', (car) => { if (car === B.player) mudB++; });
+
+  ok(H.meterOn && A.meterOn && B.meterOn && A.info(A.player).special && A.info(A.player).special.id, 'the style meter and the POWER button are on in a network race');
+
+  // --- 1. client A spends a full meter
+  const powA = A.info(A.player).special;
+  ok(A.fillMeter(A.player) && A.info(A.player).meterReady, 'A: meter full');
+  const spA = evCount('A', 'special');
+  sa.override = { special: true };
+  until(() => evCount('A', 'special') > spA, 2);
+  sa.override = null;
+  S.run((s) => true, 0.05);
+  ok(evCount('A', 'special') === spA + 1 && A._pst.meter === 0 && !A._pst.meterReady, `A: ${powA.name} started on A's own machine, meter spent`);
+  ok(until(() => evCount('H', 'special', (car) => car === H.cars[iA]) === 1, 3), "host: 'special' for A's car");
+  ok(until(() => evCount('B', 'special', (car) => car === B.cars[iA]) === 1, 3), "B: 'special' for A's car (visual copy)");
+  ok(hA.pwNetUntil > H.time, 'host: accepts hits from A\'s power for a while');
+  ok(evCount('A', 'special') === spA + 1, 'A: its own power is not started a second time by the echo');
+
+  // --- 2. A's power hits B: the host applies it, B's own machine spins its real car
+  clearImmune();
+  const hitsB = evCount('H', 'hit', (car) => car === H.cars[iB]);
+  A._powerHit(A._pst, A.states[iB], powA.id, 0.9, 2, 3, 0);
+  ok(until(() => evCount('H', 'hit', (car) => car === H.cars[iB]) === hitsB + 1, 3), 'host: the hit reported by A lands on B');
+  ok(until(() => B.player.spinTime > 0, 3), 'B: its own car spins');
+  ok(until(() => evCount('B', 'hit', (car, id) => car === B.player && id === powA.id) === 1, 3), `B: 'hit' event carries the power id (${powA.id})`);
+
+  // --- 3. a slow-down with mud: B's speed cap and the mud on B's screen
+  clearImmune();
+  A._powerSlow(A._pst, A.states[iB], powA.id, 1.5, 0.7, true);
+  ok(until(() => mudB === 1 && B._pst.slowTime > 0, 3), 'B: slowed by A\'s power, mud on B\'s screen');
+
+  // --- 4. the host refuses hits from a car with no power running
+  clearImmune();
+  const hitsA = evCount('H', 'hit', (car) => car === H.cars[iA]);
+  B._powerHit(B._pst, B.states[iA], 'zoomies', 1.2, 5, 15, 15);
+  S.run((s) => false, 1);
+  ok(evCount('H', 'hit', (car) => car === H.cars[iA]) === hitsA, 'host: ignores power hits from a car whose power is not running');
+  ok(A._powerHit(A.states[iH], A.states[iB], 'zoomies', 1, 0, 0, 0) === 0, 'client: a visual copy of someone else\'s power hits nobody');
+
+  // --- 5. the host's own power reaches both clients
+  const powH = H.info(H.player).special;
+  H.fillMeter(H.player);
+  ok(!!H.useSpecial(H.player), `host: ${powH.name} started`);
+  ok(until(() => evCount('A', 'special', (car) => car === A.cars[iH]) === 1 && evCount('B', 'special', (car) => car === B.cars[iH]) === 1, 3),
+    "A and B: 'special' for the host's car");
   ok(S.nan === 0, 'no NaN');
   S.dispose();
 }

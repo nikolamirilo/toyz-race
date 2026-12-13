@@ -1436,7 +1436,7 @@ section('feel: elimination mode');
 }
 
 // ------------------------------------------------------------------ F12. multiplayer keeps the original feature set
-section('feel: a network race is original-only');
+section('feel: a network race: original items, no hazards, with the style meter and powers');
 {
   const calls = [];
   const f = feel({ mode: 'elimination', opponents: 2, net: { role: 'host', localId: 'H', remotes: [] } }, (track) => {
@@ -1447,7 +1447,7 @@ section('feel: a network race is original-only');
   const used = fakePowers(f.race);
   ok(f.race.netRole === 'host' && f.race.mode === 'race' && f.race.cars.length === 3, 'net + mode elimination -> a plain race');
   ok(calls.join() === 'false' && f.race._hazards === null, 'hazards disabled (track.setHazardsEnabled(false))');
-  ok(f.race.meterOn === false && f.race.info(f.car).special === null && f.race.info(f.car).elimIn === null && f.race.info(f.car).timeLeft === null, 'no style meter / power');
+  ok(f.race.meterOn === true && f.race.info(f.car).special !== null && f.race.info(f.car).elimIn === null && f.race.info(f.car).timeLeft === null, 'style meter + power on, no elimination / stunt timer');
   runCountdown(f.race);
   const ids = new Set();
   for (let i = 0; i < 600; i++) { f.st.item = null; f.race._givePickup(f.st, i % 3 ? null : f.race.pickups.spots[f.race.pickups.spots.length - 1]); ids.add(f.st.item.id); ok(f.st.itemLevel === 1, 'level 1'); }
@@ -1458,14 +1458,13 @@ section('feel: a network race is original-only');
   f.race.useItem(f.car);
   ok(uses.join() === '1' && f.ev('fire').pop()[3] === 1, 'items are always level 1');
   f.car.next = { driftBoost: 3 }; f.race.update(DT, null);
-  ok(f.ev('driftBoost').length === 1 && f.st.meter === 0, 'car-local drift events still work, the meter does not fill');
-  ok(f.race.fillMeter(f.car) === false, 'fillMeter refused');
-  f.st.meter = 1; f.st.meterReady = true;
+  ok(f.ev('driftBoost').length === 1 && f.st.meter > 0, 'car-local drift events still work and fill the meter');
+  ok(f.race.fillMeter(f.car) === true && f.st.meterReady, 'fillMeter works');
   f.race.update(DT, { special: true });
-  ok(used.length === 0 && f.ev('special').length === 0, 'special input ignored');
+  ok(used.length === 1 && f.ev('special').length === 1 && f.st.meter === 0, 'the POWER button spends the meter');
   f.race.dispose();
   const tt = feel({ mode: 'stunt', net: { role: 'client', localId: 'x', roster: [] } });
-  ok(tt.race.mode === 'race' && tt.race.netRole === 'client' && tt.race.meterOn === false, 'client: same');
+  ok(tt.race.mode === 'race' && tt.race.netRole === 'client' && tt.race.meterOn === true, 'client: same');
   tt.race.dispose();
 }
 

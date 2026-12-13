@@ -5,9 +5,13 @@
 // Messages (plain JSON, emitted through race.on('net', (msg, toId)) and fed back with race.netReceive(msg, fromId)):
 //
 //  client -> host
-//   { t:'s', n, c, s:[car state], f }  own car, 30 Hz. n = packet counter, c = sender's estimate of the host clock,
-//                                      f = fire-request counter (host fires when it grows — survives packet loss)
+//   { t:'s', n, c, s:[car state], f, k }  own car, 30 Hz. n = packet counter, c = sender's estimate of the host clock,
+//                                      f = fire-request counter (host fires when it grows — survives packet loss),
+//                                      k = signature-power counter (grows when the client started its power)
 //   { t:'f', f }                       fire request, sent immediately on the key edge (same counter)
+//   { t:'k', k }                       signature power started on the client (it spent its own meter; same counter)
+//   { t:'H', i, k, a }                 the client's running power hit car i: k = 0 hit [spin, hop, ix, iz],
+//                                      k = 1 slow-down [time, factor, splat]. The host checks and applies it.
 //   { t:'p', k }                       clock ping (k = client clock)
 //  host -> client
 //   { t:'q', k, c }                    pong (targeted): c = host clock
@@ -17,8 +21,9 @@
 //     o:[final standings] once the race is over }                                              snapshot, 20 Hz
 //   { t:'e', e:[[seq, kind, ...]] }    events, sent immediately (also repeated in snapshots for ~0.7 s; dedup by seq)
 //        kinds: 'l' lap [car, lap, lapTime, isBest, lapStart]   'f' finish [car, position, finishTime]
-//               'p' pickup [car, item]   'u' item used [car, item]   'h' hit [car, item]   'b' shield block [car, item]
-//               'e' explosion [x, y, z]
+//               'p' pickup [car, item]   'u' item used [car, item]   'h' hit [car, item, id?]   'b' shield block [car, item, id?]
+//               'e' explosion [x, y, z]   'k' signature power started [car]   'm' mud on our screen [car] (targeted)
+//               (id in 'h' / 'b': the power id when a signature power did it and item is -1)
 //               'x' effect on a remote human's own car [car, item, spin, launchVy, ix, iz, slow, boost,
 //                   slowTime, slowFactor, kick]  (sent targeted to the owner; only the owner applies it;
 //                   slowTime/slowFactor = top speed capped at factor x own for that long, kick = forward impulse
@@ -29,6 +34,7 @@
 import * as THREE from 'three';
 import { ITEMS, ITEM_TUNING, MAX_SLOW_TIME } from './items.js';
 import { encodeCar, validState, r1, r2, r3 } from './puppet.js';
+import { POWERS, powerFor } from './powers.js';
 
 export const SNAP_DT = 1 / 20;     // host snapshot interval
 export const SEND_DT = 1 / 30;     // client own-car state interval
@@ -43,6 +49,12 @@ const num = (v) => (fin(v) ? v : 0);
 const tnum = (v) => (v == null || !fin(v) ? -1 : r3(v));
 const itemIndex = (item) => (item ? ITEMS.indexOf(item) : -1);
 const itemIdIndex = (id) => ITEMS.findIndex((it) => it.id === id);
+const POWER_IDS = new Set(Object.keys(POWERS).map((k) => POWERS[k].id).concat(['surge']));
+/** 'h' / 'b' events: the item index, plus the power id when a signature power did it */
+const hitEvent = (kind, st, id) => {
+  const i = itemIdIndex(id);
+  return i < 0 && POWER_IDS.has(id) ? [kind, st.index, i, id] : [kind, st.index, i];
+};
 
 // ======================================================================================================== host
 export class HostNet {
@@ -95,8 +107,9 @@ export class HostNet {
       case 'finish': { const st = r._byCar.get(a); if (st) this._event(['f', st.index, b | 0, tnum(st.finishTime)]); break; }
       case 'pickup': { const st = r._byCar.get(a); if (st) this._event(['p', st.index, itemIndex(b)]); break; }
       case 'fire': { const st = r._byCar.get(a); if (st) this._event(['u', st.index, itemIndex(b)]); break; }
-      case 'hit': { const st = r._byCar.get(a); if (st) this._event(['h', st.index, itemIdIndex(b)]); break; }
-      case 'block': { const st = r._byCar.get(a); if (st) this._event(['b', st.index, itemIdIndex(b)]); break; }
+      case 'hit': { const st = r._byCar.get(a); if (st) this._event(hitEvent('h', st, b)); break; }
+      case 'block': { const st = r._byCar.get(a); if (st) this._event(hitEvent('b', st, b)); break; }
+      case 'special': { const st = r._byCar.get(a); if (st) this._event(['k', st.index]); break; }
       case 'explode': if (a) this._event(['e', r2(a.x), r2(a.y), r2(a.z)]); break;
       case 'tow': { const st = r._byCar.get(a), tg = r._byCar.get(b); if (st && tg) this._event(['t', st.index, tg.index, r2(c || 0)]); break; }
       default:
@@ -109,6 +122,11 @@ export class HostNet {
     st.pup.hold = 0.35; // keep our visual copy until the owner's state reflects it
     this._event(['x', st.index, itemIdIndex(itemId), r2(spin || 0), r2(launchVy || 0), r2(ix || 0), r2(iz || 0), r3(slow || 0), r2(boost || 0),
       r2(slowTime || 0), r2(slowFactor || 0), r2(kick || 0)], st.netId);
+  }
+
+  /** a power's mud landed on a remote human: throw it on that player's screen */
+  mud(st) {
+    if (st.pup && st.netId != null) this._event(['m', st.index], st.netId);
   }
 
   // ---- outgoing
@@ -183,9 +201,16 @@ export class HostNet {
         if (stamp <= st.pup.lastT) stamp = st.pup.lastT + 0.001;
         st.pup.push(stamp, msg.s);
         this._fireCount(st, msg.f);
+        this._specialCount(st, msg.k);
         break;
       }
       case 'f': this._fireCount(st, msg.f); break;
+      case 'k': this._specialCount(st, msg.k); break;
+      case 'H': {
+        const o = fin(msg.i) ? this.race.states[msg.i | 0] : null;
+        if (o && Array.isArray(msg.a) && msg.a.length <= 4) this.race._netPowerHit(st, o, msg.k === 1 ? 1 : 0, msg.a);
+        break;
+      }
       case 'p': if (fin(msg.k)) this.race._emit('net', { t: 'q', k: msg.k, c: r3(this.wall) }, from); break;
       default: // unknown types are ignored
     }
@@ -195,6 +220,12 @@ export class HostNet {
     if (!fin(f)) return;
     f |= 0;
     if (f > st.fireSeen) { st.fireSeen = f; st.fireReq = 1; }
+  }
+
+  _specialCount(st, k) {
+    if (!fin(k)) return;
+    k |= 0;
+    if (k > st.specialSeen) { st.specialSeen = k; st.specialReq = 1; }
   }
 }
 
@@ -226,6 +257,7 @@ export class ClientNet {
     this.sendAcc = SEND_DT;
     this.n = 0;
     this.fireN = 0;
+    this.specialN = 0;             // signature powers started here (counter, like fireN)
     this.snapN = 0;
     this.seen = new Set();
     this.maxSeq = 0;
@@ -321,8 +353,21 @@ export class ClientNet {
     }
     r._prevFire = fire;
 
+    // --- signature power: our own car, our own meter — run it here and tell the host
+    const special = !!(pc && pc.special);
+    if (special && !r._prevSpecial && sim && !pst.ai && r._special(pst)) {
+      this.specialN++;
+      r._emit('net', { t: 'k', k: this.specialN }, null);
+    }
+    r._prevSpecial = special;
+
     r._updateFx(dt);
     this._send(dt);
+  }
+
+  /** our running power hit car `o` (see race._powerHit): the host decides and applies it */
+  powerHit(o, kind, a) {
+    this.race._emit('net', { t: 'H', i: o.index, k: kind, a: a.map((v) => r2(+v || 0)) }, null);
   }
 
   _send(dt) {
@@ -338,7 +383,7 @@ export class ClientNet {
       this.sendAcc -= SEND_DT;
       if (this.sendAcc > SEND_DT) this.sendAcc = 0;
       const pst = r._pst;
-      r._emit('net', { t: 's', n: ++this.n, c: r3(this.wallNow), s: encodeCar(pst.car, pst.tp, pst.wh), f: this.fireN }, null);
+      r._emit('net', { t: 's', n: ++this.n, c: r3(this.wallNow), s: encodeCar(pst.car, pst.tp, pst.wh), f: this.fireN, k: this.specialN }, null);
       pst.wh = 0;
     }
   }
@@ -347,7 +392,7 @@ export class ClientNet {
   receive(msg, from) {
     if (!msg || typeof msg !== 'object') return;
     // world state only comes from the host: other clients' packets (if the transport broadcasts them) are ignored
-    if (msg.t === 's' || msg.t === 'f' || msg.t === 'p') return;
+    if (msg.t === 's' || msg.t === 'f' || msg.t === 'p' || msg.t === 'k' || msg.t === 'H') return;
     if (from != null) {
       if (this.hostId == null) { if (msg.t === 'w') this.hostId = from; }
       else if (from !== this.hostId) return;
@@ -517,7 +562,7 @@ export class ClientNet {
       }
       case 'h': {
         const item = ITEMS[e[3]];
-        const id = item ? item.id : 'rocket';
+        const id = item ? item.id : POWER_IDS.has(e[4]) ? e[4] : 'rocket';
         if (id === 'shockcloud') r.weapons._shrink(st, ITEM_TUNING.shockcloud.time); // zapped small
         r._hitFx(st, id);
         r._emit('hit', car, id);
@@ -527,9 +572,17 @@ export class ClientNet {
         const item = ITEMS[e[3]];
         st.shieldTime = 0;
         r._blockFx(st);
-        r._emit('block', car, item ? item.id : 'rocket');
+        r._emit('block', car, item ? item.id : POWER_IDS.has(e[4]) ? e[4] : 'rocket');
         break;
       }
+      case 'k': {
+        // somebody else's signature power: a visual copy on their car (our own one is already running here)
+        if (st === r._pst) return;
+        r.powers.use(st, null, true);
+        r._emit('special', car, powerFor(car.def && car.def.id));
+        break;
+      }
+      case 'm': if (st === r._pst) r._emit('mud', car); break;
       case 't': {
         const tg = fin(e[3]) ? S[e[3] | 0] : null, time = num(e[4]);
         if (!tg || tg === st || !(time > 0)) return;

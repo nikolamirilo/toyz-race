@@ -588,12 +588,13 @@ function Lobby({ m, kit }) {
     skip: () => !mp.lobby.joinUrls.length,
   };
   const hostRows = [
-    kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => st.trackId, set: (v) => m.lobbyChange('trackId', v) }),
-    kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: () => st.laps, set: (v) => m.lobbyChange('laps', v) }),
-    kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => st.difficulty, set: (v) => m.lobbyChange('difficulty', v) }),
+    // read the live settings (not this render's copy): a lobby update can replace the object between two clicks
+    kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => mp.lobby.settings.trackId, set: (v) => m.lobbyChange('trackId', v), wrap: true }),
+    kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: () => mp.lobby.settings.laps, set: (v) => m.lobbyChange('laps', v) }),
+    kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => mp.lobby.settings.difficulty, set: (v) => m.lobbyChange('difficulty', v) }),
     kit.selector('bots', 'Bots', {
       options: () => range(0, MAX_SEATS - 1).map((o) => ({ value: o.value, label: o.value ? 'Up to ' + o.value : 'None' })),
-      get: () => st.bots,
+      get: () => mp.lobby.settings.bots,
       set: (v) => m.lobbyChange('bots', v),
     }),
   ];

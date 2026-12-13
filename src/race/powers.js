@@ -24,6 +24,11 @@
 // is passed as `by` for the style credit). Landings of the hop powers emit 'land' (car, powerId).
 // Per-car fields: st.powerTime (s left, 0 = none), st.powerId (string | null), st.powMass (mass request, composed
 // with Jumbo Juice in Weapons._updateStatus). Car inputs written: boostMul, gripMul (back to 1 when the power ends).
+//
+// Multiplayer: the machine that simulates the car runs its power for real (boost, hops, blink); every other machine
+// runs it as a `visual` copy on the puppet (aura, particles, rings, fire) that moves no car and hits nobody.
+// Victims always go through race._powerHit / race._powerSlow, which apply the hit here (host, offline) or send it
+// to the host (a client's own car).
 import * as THREE from 'three';
 
 export const POWERS = {
@@ -163,7 +168,7 @@ export class Powers {
     if (!s) {
       if (st.powerTime === undefined) this._initState(st);
       s = this.slots[st.index] = {
-        st, def: null, id: '', t: 0, t0: 0, phase: 0, n: 0, acc: 0, acc2: 0, tick: 0, lx: 0, lz: 0, dur: 0,
+        st, def: null, id: '', kind: '', vis: false, t: 0, t0: 0, phase: 0, n: 0, acc: 0, acc2: 0, tick: 0, lx: 0, lz: 0, dur: 0,
         aura: null, auraMat: null, blade: null, cone: null,
       };
     }
@@ -181,13 +186,20 @@ export class Powers {
    * spend the full meter: start that car's power. Returns true if it started (false: already running, spun out,
    * not racing). `forceId` (tests / cheats): a power id to run instead of the car's own.
    */
-  use(st, forceId) {
+  use(st, forceId, visual) {
     const race = this.race;
-    if (!st || !st.car || race.state === 'countdown' || race._replica) return false;
+    if (!st || !st.car || race.state === 'countdown') return false;
     const car = st.car;
-    if (out(st) || st.pup || car.frozen || car.spinTime > 0) return false;
+    visual = !!visual;
+    if (out(st)) return false;
+    if (!visual && (race._replica ? st !== race._pst : st.pup)) return false; // only the car's own machine runs it for real
+    if (!visual && (car.frozen || car.spinTime > 0)) return false;
     const s = this._slot(st);
-    if (s.def) return false;
+    if (s.def) {
+      if (!visual) return false;
+      this._end(s); // a copy still running (late end): the owner has started a new one
+    }
+    s.vis = visual;
     const def = forceId ? BY_ID[forceId] : powerFor(car.def && car.def.id);
     if (!def) return false;
     const P = PT[def.id];
@@ -200,18 +212,18 @@ export class Powers {
     st.pwWait = -1;
     const p = car.pos;
     switch (kind) {
-      case 'zoomies': this._aura(s, P.color || 0xff7ad9); this._boost(car, P); race.fx.burst(p.x, p.y + 0.5, p.z, 26, 9, 0.5, 0.5, 0.08, 1.0, 0.5, 0.85, 1, 0, 2, 0.5, race.random); break;
-      case 'surge': this._aura(s, 0x9fd8ff); this._boost(car, P); break;
-      case 'needledart': this._aura(s, P.color || 0xffffff); this._boost(car, P); this._attach(s, 'cone'); break;
-      case 'crumbplough': this._aura(s, P.color || 0xffa126); this._boost(car, P); st.powMass = P.mass; this._attach(s, 'blade'); break;
-      case 'scorchmarks': this._aura(s, 0xff5a1a); this._boost(car, P); s.lx = p.x; s.lz = p.z; break;
+      case 'zoomies': this._aura(s, P.color || 0xff7ad9); this._boost(car, P, visual); race.fx.burst(p.x, p.y + 0.5, p.z, 26, 9, 0.5, 0.5, 0.08, 1.0, 0.5, 0.85, 1, 0, 2, 0.5, race.random); break;
+      case 'surge': this._aura(s, 0x9fd8ff); this._boost(car, P, visual); break;
+      case 'needledart': this._aura(s, P.color || 0xffffff); this._boost(car, P, visual); this._attach(s, 'cone'); break;
+      case 'crumbplough': this._aura(s, P.color || 0xffa126); this._boost(car, P, visual); if (!visual) st.powMass = P.mass; this._attach(s, 'blade'); break;
+      case 'scorchmarks': this._aura(s, 0xff5a1a); this._boost(car, P, visual); s.lx = p.x; s.lz = p.z; break;
       case 'mudfling': break;
       case 'tripleskip': this._hop(s, P.launch, P.kick); break;
       case 'grumpystomp': this._hop(s, P.launch, P.kick); break;
       case 'sparkblink': this._blink(s); this._aura(s, P.color || 0x22e6ff); break;
-      case 'redline': this._aura(s, P.color); this._boost(car, P); st.hitImmune = Math.max(st.hitImmune || 0, P.time); break;
+      case 'redline': this._aura(s, P.color); this._boost(car, P, visual); st.hitImmune = Math.max(st.hitImmune || 0, P.time); break;
       case 'pulse':
-        this._aura(s, P.color); this._boost(car, P);
+        this._aura(s, P.color); this._boost(car, P, visual);
         this._shock(st, P.radius, def.id, P.spin, P.hop, P.impulse, P.color);
         if (this.race.weapons && this.race.weapons.shockRing) this.race.weapons.shockRing(p.x, p.y + 0.3, p.z, P.radius * 0.55, 0xffffff, 0.3);
         break;
@@ -220,7 +232,8 @@ export class Powers {
     return true;
   }
 
-  _boost(car, P) {
+  _boost(car, P, visual) {
+    if (visual) return; // a puppet: its owner boosts the real car
     car.boostMul = P.boostMul;
     if (!(car.boostTime >= P.time)) car.boostTime = P.time;
     if (P.grip) car.gripMul = P.grip;
@@ -250,8 +263,10 @@ export class Powers {
 
   _hop(s, vy, kick) {
     const car = s.st.car, race = this.race, p = car.pos;
-    car.launch(vy);
-    if (kick) car.applyImpulse(_v.set(Math.sin(car.heading) * kick, 0, Math.cos(car.heading) * kick));
+    if (!s.vis) {
+      car.launch(vy);
+      if (kick) car.applyImpulse(_v.set(Math.sin(car.heading) * kick, 0, Math.cos(car.heading) * kick));
+    }
     s.phase = 1; s.t0 = s.t;
     race.fx.burst(p.x, p.y + 0.2, p.z, 16, 7, 0.35, 0.45, 0.08, 1.0, 0.8, 0.3, 1, 14, 1, 0.2, race.random);
     race.smoke.burst(p.x, p.y + 0.2, p.z, 6, 3, 0.6, 0.6, 1.8, 0.85, 0.85, 0.85, 0.35, 0, 1.5, 0.2, race.random);
@@ -275,7 +290,7 @@ export class Powers {
       const d = Math.hypot(dx, dz);
       if (d > radius + (o.car.radius || 1) || Math.abs(cp.y - p.y) > 2.5) continue;
       const inv = d > 1e-3 ? 1 / d : 0;
-      race._hit(o, id, spin, hop, dx * inv * impulse, dz * inv * impulse, 0, st);
+      race._powerHit(st, o, id, spin, hop, dx * inv * impulse, dz * inv * impulse);
     }
   }
 
@@ -300,9 +315,11 @@ export class Powers {
       case 'zoomies': case 'surge': case 'needledart': case 'crumbplough': case 'scorchmarks': case 'redline': case 'pulse': {
         if (rem <= 0) { this._end(s); return; }
         // the boost runs for the whole power, at this power's strength
-        car.boostMul = P.boostMul;
-        if (!(car.boostTime >= rem)) car.boostTime = rem;
-        if (P.grip) car.gripMul = P.grip;
+        if (!s.vis) {
+          car.boostMul = P.boostMul;
+          if (!(car.boostTime >= rem)) car.boostTime = rem;
+          if (P.grip) car.gripMul = P.grip;
+        }
         if (kind === 'redline') {
           if (!(st.hitImmune >= rem)) st.hitImmune = rem;
           s.acc += dt * 50;
@@ -332,7 +349,7 @@ export class Powers {
           }
           this._touch(st, s.id, 0, P.hop, P.flick, 0.3);
         } else if (kind === 'crumbplough') {
-          st.powMass = P.mass;
+          if (!s.vis) st.powMass = P.mass;
           if (!(st.hitImmune >= rem)) st.hitImmune = rem;
           this._follow(s.blade, car, 1 + 0.04 * Math.sin(time * 30), 1);
           this._touch(st, s.id, 0, P.hop, P.shove, P.reach);
@@ -376,10 +393,9 @@ export class Powers {
             const cp = o.car.pos, dx = cp.x - p.x, dz = cp.z - p.z;
             const back = -(dx * fx_ + dz * fz_), side = dx * fz_ - dz * fx_;
             if (back < 1.5 || back > P.range || Math.abs(side) > P.width + back * P.fan || Math.abs(cp.y - p.y) > 3) continue;
-            if (race._slowHit(o, s.id, P.slowTime, P.slow, false, st) === 1) {
+            if (race._powerSlow(st, o, s.id, P.slowTime, P.slow, P.splat !== false) === 1) {
               if (P.grey) race.smoke.burst(cp.x, cp.y + 0.7, cp.z, 14, 5, 0.6, 0.5, 1.2, P.grey, P.grey, P.grey, 0.8, 8, 1, 0.5, rnd);
               else race.smoke.burst(cp.x, cp.y + 0.7, cp.z, 14, 5, 0.6, 0.5, 1.2, 0.36, 0.22, 0.1, 0.95, 8, 1, 0.5, rnd);
-              if (P.splat !== false) race._emit('mud', o.car);
             }
           }
         }
@@ -389,18 +405,18 @@ export class Powers {
         rem = P.max - s.t;
         if (s.phase === 1) {
           if (car.onGround === false) s.phase = 2;
-          else if (s.t - s.t0 > 0.3) { this._end(s); return; } // never left the ground
+          else if (s.t - s.t0 > (s.vis ? 1 : 0.3)) { this._end(s); return; } // never left the ground (a puppet's lift-off shows late)
         } else if (car.onGround !== false && s.t - s.t0 > 0.15) {
           if (kind === 'grumpystomp') {
             this._shock(st, P.radius, s.id, P.spin, P.hop, P.impulse, P.color || 0xb6ff3b);
-            if (!(car.boostTime >= P.boost)) car.boostTime = P.boost;
+            if (!s.vis && !(car.boostTime >= P.boost)) car.boostTime = P.boost;
             this._end(s); return;
           }
           s.n++;
           const last = s.n >= 3;
           this._shock(st, last ? P.lastRadius : P.radius, s.id, 0, P.hop, P.nudge, last ? 0xff7b1c : 0xffd76a);
           if (last || car.spinTime > 0) {
-            if (last && !(car.boostTime >= P.boost)) car.boostTime = P.boost;
+            if (last && !s.vis && !(car.boostTime >= P.boost)) car.boostTime = P.boost;
             this._end(s); return;
           }
           this._hop(s, s.n === 2 ? P.last : P.launch, P.kick * 0.5);
@@ -449,22 +465,22 @@ export class Powers {
       const along = dx * fx_ + dz * fz_, side = dx * fz_ - dz * fx_; // side > 0: on the left
       if (along < -0.4 || along > ra + ro + reach || Math.abs(side) > (ra + ro) * 0.85 + 0.3 || Math.abs(cp.y - p.y) > 2) continue;
       const sg = side >= 0 ? 1 : -1;
-      race._hit(o, id, spin, hop, (fz_ * sg * 0.75 + fx_ * 0.6) * impulse, (-fx_ * sg * 0.75 + fz_ * 0.6) * impulse, 0, st);
+      race._powerHit(st, o, id, spin, hop, (fz_ * sg * 0.75 + fx_ * 0.6) * impulse, (-fx_ * sg * 0.75 + fz_ * 0.6) * impulse);
     }
   }
 
   _end(s) {
     const st = s.st, car = st.car, id = s.kind || s.id;
-    if (id === 'zoomies' || id === 'surge' || id === 'needledart' || id === 'crumbplough' || id === 'scorchmarks' || id === 'redline' || id === 'pulse') {
+    if (!s.vis && (id === 'zoomies' || id === 'surge' || id === 'needledart' || id === 'crumbplough' || id === 'scorchmarks' || id === 'redline' || id === 'pulse')) {
       car.boostMul = 1;
       if (PT[s.id].grip) car.gripMul = 1;
     }
-    if (id === 'crumbplough') st.powMass = 1;
+    if (id === 'crumbplough' && !s.vis) st.powMass = 1;
     const root = this.race.root;
     if (s.aura) { s.aura.visible = false; root.remove(s.aura); }
     if (s.blade) { s.blade.visible = false; root.remove(s.blade); }
     if (s.cone) { s.cone.visible = false; root.remove(s.cone); }
-    s.def = null; s.id = ''; s.kind = '';
+    s.def = null; s.id = ''; s.kind = ''; s.vis = false;
     st.powerTime = 0;
     st.powerId = null;
   }
@@ -514,7 +530,7 @@ export class Powers {
         const o = S[j];
         if (o === pa.owner || o.hitImmune > 0 || o.car.onGround === false || o.car.noCollide === true) continue;
         const cp = o.car.pos, dx = cp.x - pa.x, dz = cp.z - pa.z, rr = P.radius + 0.35;
-        if (dx * dx + dz * dz < rr * rr && Math.abs(cp.y - pa.y) < 1.5) race._hit(o, 'scorchmarks', P.spin, 0, 0, 0, 0, pa.owner);
+        if (dx * dx + dz * dz < rr * rr && Math.abs(cp.y - pa.y) < 1.5) race._powerHit(pa.owner, o, 'scorchmarks', P.spin, 0, 0, 0);
       }
     }
   }
@@ -522,6 +538,14 @@ export class Powers {
   // ------------------------------------------------------------------ spark blink
   _blink(s) {
     const st = s.st, car = st.car, race = this.race, track = race.track, P = PT[s.id] || PT.sparkblink, rnd = race.random;
+    if (s.vis) {
+      // a puppet: its owner moves the car (the next state packets show the jump); leave the afterimage behind
+      this._ghost(car.pos.x, car.pos.y, car.pos.z, car.heading, st.sclX || 1);
+      race.fx.burst(car.pos.x, car.pos.y + 0.5, car.pos.z, 22, 9, 0.4, 0.5, 0.06, 0.3, 0.9, 1, 1, 0, 2, 0.5, rnd);
+      if (race.weapons && race.weapons.shockRing) race.weapons.shockRing(car.pos.x, car.pos.y + 0.2, car.pos.z, 3, 0x22e6ff, 0.35);
+      st.blinkOk = race.time + 1.5; // host: the jump in this car's progress is real
+      return;
+    }
     const len = track.length || 500, S = race.states;
     const pr = track.project(car.pos, Number.isFinite(car.trackT) ? car.trackT : undefined);
     const t0 = pr && Number.isFinite(pr.t) ? pr.t : car.trackT || 0;
@@ -586,6 +610,7 @@ export class Powers {
     if (st.progress > st.maxProgress) st.maxProgress = st.progress;
     st.jumpTime = 0;
     st.px = x; st.pz = z;
+    if (race._net) st.tp = (st.tp + 1) & 15; // the other machines snap their copy instead of sliding it up the road
     if (!(car.boostTime >= P.boost)) car.boostTime = P.boost;
     race.fx.burst(x, y + above + 0.5, z, 26, 10, 0.45, 0.55, 0.06, 0.5, 1, 1, 1, 0, 2, 0.5, rnd);
     const W = race.weapons;
