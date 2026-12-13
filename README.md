@@ -31,7 +31,7 @@ and the cars and tracks are built in code, so the game needs nothing from the ne
 - **14 items**, such as Fizz Rocket, Goo Blob, Bubble Shield and Paper Glider. There is also a style meter you fill
   with drifts and stunts.
 - **AI opponents** at several difficulty levels, up to 12 cars per race.
-- **Input**: keyboard, gamepad, and touch on phones and tablets (on-screen controls or tilt).
+- **Input**: keyboard, gamepad, and on-screen touch controls on phones and tablets.
 - **Installable PWA** with offline play and background updates that never interrupt a race.
 - **Online multiplayer** (optional build): host a room, share a 4-letter code or a link, and empty grid slots fill
   with bots.
@@ -193,7 +193,7 @@ Both relays speak the same protocol, so one client build works with either.
 | Code | `server/relay.js` (Node, `ws`) | `cloud/src/worker.js` (Worker + one Durable Object per room) |
 | Runs with | `npm run dev:mp`, `preview:mp` or `serve:mp`, on the same port as the game | Cloudflare, separate from the game |
 | Reach | Same network | Anyone on the internet |
-| Page | http | https (needed for phone tilt and screen wake lock) |
+| Page | http | https (needed for screen wake lock on phones) |
 
 The client connects to `VITE_RELAY_URL` if it is set, otherwise to the page's own origin.
 
@@ -256,7 +256,7 @@ More detail: [cloud/README.md](cloud/README.md).
 | Action | Keyboard | Touch |
 | --- | --- | --- |
 | Accelerate / brake and reverse | `W` / `S` or `↑` / `↓` | Gas / brake buttons |
-| Steer | `A` / `D` or `←` / `→` | Buttons, slider or phone tilt (chosen in settings) |
+| Steer | `A` / `D` or `←` / `→` | Left / right buttons |
 | Handbrake / drift | `Shift` or `B` | Drift button |
 | Use item | `Space`, `X` or `Ctrl` | Item button |
 | Special power (full style meter) | `E`, `F` or `Enter` | Special button |
