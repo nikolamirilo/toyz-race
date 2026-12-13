@@ -51,8 +51,9 @@ command. Also `server/standalone.js` (`npm run serve`) that serves `dist/` + the
 the game. `vite.config.js` must set `server.host: true` and `preview.host: true` (LAN access), port 5173 strict.
 The plugin also answers `GET /mp/info` → `{ addresses: ["192.168.1.20", ...], port }` (non-internal IPv4s).
 
-Rooms: 4-letter codes (unambiguous alphabet), max 8 members, first member is host; host leaving closes the room;
-a room that has `locked: true` (race running) rejects new joins with a clear error. Heartbeat/ping to drop dead sockets.
+Rooms: 4-letter codes (unambiguous alphabet), max 8 members, first member is host; host leaving closes the room.
+The host sets `locked: true` while a race runs; the relay still takes joins then (the game makes a late joiner a
+spectator, see section 4) and only refuses unknown or full rooms. Heartbeat/ping to drop dead sockets.
 The server only relays; it never interprets game messages.
 
 Hosted relay: `cloud/` runs the same protocol on Cloudflare Workers, one Durable Object per room (see `cloud/README.md`).
@@ -65,7 +66,7 @@ first frame; the LAN relay ignores the query. Its `/mp/info` answers `{ addresse
 ```js
 export function createNet(); // -> net
 net.host({ name, meta })            // Promise<{ code }>            creates a room, you are host
-net.join(code, { name, meta })      // Promise<{ code }>            rejects with Error(message) (unknown room, full, locked)
+net.join(code, { name, meta })      // Promise<{ code }>            rejects with Error(message) (unknown room, full)
 net.leave()
 net.connected; net.isHost; net.id; net.code;
 net.peers                            // [{ id, name, isHost, meta }] INCLUDING yourself, host first, join order
@@ -96,7 +97,14 @@ race.on('net', (msg, toId)); // something to transmit: toId null = everyone (hos
 race.netReceive(msg, fromId);// feed a received message
 race.dropRemote(netId);      // host: that human left -> their car becomes a bot (AIDriver) seamlessly
 race.netRole;                // 'host' | 'client' | null
+race.spectating;             // client built from a roster without its own id (joined mid-race): no car of its own
+race.spectate(dir);          // spectators only: watch the next (+1) / previous (-1) car in grid order; race.player
+                             // follows (camera, HUD, sounds). Returns the watched car, or null when not spectating.
 ```
+
+A spectator's replica Race simulates nothing of its own: every car is a puppet, it ignores the controls it is given,
+sends no car state and no fire requests (only clock pings, which the host answers for any peer), and its 'raceOver'
+comes with the host's final standings (nobody is `isPlayer`). It starts on car 0 (the host's car).
 
 Everything else about `Race` keeps the existing contract (`cars`, `player`, `state`, `time`, `update(dt, playerControls)`,
 `info(car)`, `standings()`, events, `dispose()`), on host AND client, so the integrator's code is role-agnostic:
@@ -151,3 +159,37 @@ Results in multiplayer: `ui.showResults({ ..., multiplayer: { isHost } })` → h
 single button "Back to lobby" → `handlers.onMpLobby()` (integrator then calls showLobby again). Pause overlay in
 multiplayer: integrator calls `ui.showPause({ multiplayer: true })` → title "MENU" (the race does not stop), buttons
 Resume / Leave race (→ `onQuit`), no Restart.
+
+## 4. Session chat and spectators — owner: integrator (`src/main.js`) + ui (`src/ui/react/Chat.jsx`).
+
+**Chat** rides on the relay's plain message relay: `net.send('chat', { text })` to everybody else, received as
+`'message'` with type `'chat'`. The relay never stores messages, and the game keeps them only in memory: they are
+dropped when you leave the room (`ui.clearChat()`), so a chat lives exactly as long as the session. Rules:
+- text is whitespace-collapsed and cut to 200 characters on both ends; empty lines are dropped; one message per 400 ms;
+- the sender's name is taken from the relay's peer list (`fromId`), never from the message;
+- lines are rendered as plain text (React), never as HTML;
+- the game adds system lines: room open, "X joined" (with "spectating until the next race" while locked), "X left".
+
+```js
+ui.setChat({ placement: 'lobby' | 'race' } | null) // lobby: panel with an always-visible input; race: the last lines
+                                                   // fade out, T (or the chat button) opens the input; null hides it
+ui.addChat({ name, text, self, system });          // one line
+ui.clearChat();                                    // forget every line
+handlers.onChatSend(text)                          // the user sent a line (UI already trimmed it)
+```
+
+While the chat input has the focus it owns the keyboard: no key reaches the menus or the game (driving keys, Esc /
+P pause, C, R, M). Enter sends (and, in a race, closes the input); Esc closes it.
+
+**Spectators.** When a peer joins while the host is racing, the host sends that peer the race's `'start'` message
+(same shape as the broadcast one). The peer is not in its roster, so it builds a spectator Race (section 2). The
+host's roster and cars do not change. Somebody who joins while the host is on the results screen waits in the lobby
+("Race in progress — you race in the next one") and is a normal player from the next race on.
+
+```js
+ui.setSpectating({ name } | null)   // bar at the bottom: "Spectating <name>" with ◀ ▶ (→ handlers.onSpectate(-1 | 1));
+                                    // the touch controls are hidden while it is shown
+```
+
+Keys while spectating: ← / A and → / D switch the watched car; R does nothing (no car to reset).
+

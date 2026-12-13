@@ -12,7 +12,9 @@
 //     { t:'leave' }
 //   server -> client
 //     { t:'welcome', id, code, isHost, peers, room }
-//     { t:'error', code:'unknown'|'full'|'locked'|'bad', message }   (join/host failed; socket is closed after)
+//     { t:'error', code:'unknown'|'full'|'bad', message }   (join/host failed; socket is closed after)
+//                                              A room with `locked: true` (race running) still takes joins: the game
+//                                              makes a late joiner a spectator until the next race.
 //     { t:'peers', peers }                     [{ id, name, isHost, meta }] host first, join order
 //     { t:'room', room }
 //     { t:'msg', type, data, from }
@@ -186,7 +188,6 @@ export function attachRelay(httpServer, opts = {}) {
         const code = String(msg.code ?? '').trim().toUpperCase();
         const r = rooms.get(code);
         if (!r) return reject(m.ws, 'unknown', `Room ${code || '????'} not found. Check the code and try again.`);
-        if (r.state.locked === true) return reject(m.ws, 'locked', 'That race has already started. Try again when it is over.');
         if (r.members.length >= maxMembers) return reject(m.ws, 'full', `Room ${code} is full (${maxMembers} players max).`);
         enter(m, r, msg);
         return;

@@ -18,7 +18,7 @@ export type ClientFrame =
   | { t: 'host'; name?: string; meta?: Record<string, unknown> }
   | { t: 'join'; code: string; name?: string; meta?: Record<string, unknown> }
   | { t: 'meta'; patch: Record<string, unknown> }
-  /** host only; `locked: true` makes the room refuse new joins */
+  /** host only; `locked: true` means a race is running (joins are still taken: the game makes newcomers spectators) */
   | { t: 'room'; patch: RoomState }
   /** to everyone else, or only to peer `to` */
   | { t: 'msg'; type: string; data?: unknown; to?: string }
@@ -27,6 +27,7 @@ export type ClientFrame =
   | { t: 'ping'; n: number }
   | { t: 'leave' };
 
+/** 'locked' is only sent by relays older than spectator mode, which refused joins during a race */
 export type JoinErrorCode = 'unknown' | 'full' | 'locked' | 'bad';
 
 // server -> client

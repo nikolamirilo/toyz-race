@@ -144,7 +144,7 @@ await test('meta and room patches; only the host may patch the room', async () =
   for (const x of [h, a, b]) x.c.ws.close();
 });
 
-await test('unknown, malformed, locked and full rooms are refused with 4002', async () => {
+await test('unknown, malformed and full rooms are refused with 4002; a locked room still takes joins', async () => {
   const u = await join('ZZZZ');
   assert.equal(u.m.t, 'error');
   assert.equal(u.m.code, 'unknown');
@@ -157,12 +157,13 @@ await test('unknown, malformed, locked and full rooms are refused with 4002', as
   const h = await host('H');
   h.c.send({ t: 'room', patch: { locked: true } });
   await sleep(100);
-  const l = await join(h.w.code);
-  assert.equal(l.m.code, 'locked');
+  const l = await join(h.w.code, 'Late');
+  assert.equal(l.m.t, 'welcome');
+  assert.equal(l.m.room.locked, true);
   h.c.send({ t: 'room', patch: { locked: false } });
   await sleep(100);
-  const guests = [];
-  for (let i = 0; i < 7; i++) {
+  const guests = [l];
+  for (let i = 0; i < 6; i++) {
     const g = await join(h.w.code, 'G' + i);
     assert.equal(g.m.t, 'welcome', `guest ${i}`);
     guests.push(g);

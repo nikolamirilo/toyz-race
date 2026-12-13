@@ -373,6 +373,26 @@ export class RaceCore {
     }));
   }
 
+  /** client that joined mid-race (not in the roster): watching another car, no car of its own */
+  get spectating() {
+    return !!(this._net && this._net.role === 'client' && !this._net.localSim);
+  }
+
+  /**
+   * Spectators only: watch the next (+1) or previous (-1) car in grid order. `race.player` follows, so the camera,
+   * HUD and sounds of the integrator move with it. Returns the watched car, or null when not spectating.
+   */
+  spectate(dir = 1) {
+    if (!this.spectating) return null;
+    const order = this.states.slice().sort((a, b) => a.gridSlot - b.gridSlot);
+    if (order.length < 2) return this.player;
+    const at = Math.max(0, order.indexOf(this._pst));
+    const st = order[(at + (dir < 0 ? -1 : 1) + order.length) % order.length];
+    this._pst = st;
+    this.player = st.car;
+    return st.car;
+  }
+
   /** feed a message received from the network (never throws on malformed input) */
   netReceive(msg, fromId) {
     if (this._disposed || !this._net) return;
@@ -812,7 +832,7 @@ export class RaceCore {
     st.wrongWay = false;
     this._finishedCount = Math.max(this._finishedCount + 1, position | 0);
     this._emit('finish', st.car, position > 0 ? position : this._finishedCount);
-    if (st === this._pst) this._finishFx(st);
+    if (st === this._pst && !this.spectating) this._finishFx(st); // a spectator's watched car finishing ends nothing
   }
 
   _finishFx(st) {

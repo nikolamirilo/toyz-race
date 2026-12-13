@@ -291,7 +291,7 @@ export class Room extends DurableObject {
         const code = String(msg.code ?? '').trim().toUpperCase();
         const members = this.members();
         if (code !== this.code || members.length === 0) return this.reject(ws, 'unknown', `Room ${code || '????'} not found. Check the code and try again.`);
-        if (this.state.locked === true) return this.reject(ws, 'locked', 'That race has already started. Try again when it is over.');
+        // A running race (state.locked) still takes joins: the game makes the newcomer a spectator.
         if (members.length >= MAX_MEMBERS) return this.reject(ws, 'full', `Room ${code} is full (${MAX_MEMBERS} players max).`);
         this.enter(ws, m, msg);
         return;

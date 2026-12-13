@@ -185,6 +185,12 @@ export class HostNet {
   // ---- incoming
   receive(msg, from) {
     if (!msg || typeof msg !== 'object') return;
+    // clock pings are answered for anyone in the room: a spectator (joined mid-race, no car) syncs its clock too
+    if (msg.t === 'p') {
+      this.waiting.delete(from); // a racer's first ping counts as checking in
+      if (fin(msg.k) && from != null) this.race._emit('net', { t: 'q', k: msg.k, c: r3(this.wall) }, from);
+      return;
+    }
     const st = this.byId.get(from);
     if (!st) return; // unknown / dropped peer
     this.waiting.delete(from);
@@ -211,7 +217,6 @@ export class HostNet {
         if (o && Array.isArray(msg.a) && msg.a.length <= 4) this.race._netPowerHit(st, o, msg.k === 1 ? 1 : 0, msg.a);
         break;
       }
-      case 'p': if (fin(msg.k)) this.race._emit('net', { t: 'q', k: msg.k, c: r3(this.wall) }, from); break;
       default: // unknown types are ignored
     }
   }
