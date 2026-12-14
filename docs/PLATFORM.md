@@ -22,6 +22,17 @@ What the game is built on, and the rules each layer brings. Short on purpose; ea
 - Do not rely on compute shaders or storage buffers: the WebGL 2 fallback cannot run them.
 - Points draw 1 px under WebGPU. Sized particles are instanced sprites with `PointsNodeMaterial`
   (`src/race/particles.js`, snow in `src/tracks/snow.js`).
+- Quality levels per device (`applyQuality` in `src/main.js`): desktop Low / Medium / High map straight to the
+  pipeline; phones get bloom only on High, the colour grade alone (`'lite'`: saturation + vignette, one cheap pass) on
+  Medium, and no post-processing on Low. Phones also draw no shadow-map shadows from cars, only the contact shadow.
+- Cars: only the body and the wheels cast shadows (`userData.shadowPart`); small parts do not. All car wheels are drawn
+  as a few `InstancedMesh`es (`src/cars/wheelbatch.js`): the wheel meshes stay in each car for Car to spin and steer,
+  hidden, and their world matrices are copied into the instances every frame.
+- Shader prewarm: `gfx.precompile()` after a track or a race's cars are added draws the next frame with frustum culling
+  off, so every object's pipeline (and shadow pass) is built at load time. Do not swap this for
+  `renderer.compileAsync` with the post-processing target set: when it finishes, three restores that target and the
+  picture stops reaching the canvas.
+- Frame-rate limit (Options): `src/core/framecap.js` draws on every n-th screen refresh, so frame times stay even.
 - Car thumbnails need synchronous pixel readback, so `src/core/carthumbs.js` keeps a small `WebGLRenderer`
   (import from `three-webgl`) and is loaded lazily, after the first frame.
 

@@ -30,8 +30,9 @@ for (const def of CARS) {
     const p = o.geometry.attributes.position;
     tris += (o.geometry.index ? o.geometry.index.count : p.count) / 3;
     for (let i = 0; i < p.array.length; i++) if (!Number.isFinite(p.array[i])) nan = true;
-    if (!o.castShadow) shadow = false;
-    if (!o.material.isMeshStandardMaterial) shadow = false;
+    // the body (paint / metal / trim) and the wheels cast shadows; small parts and the contact shadow do not
+    if (o.userData.shadowPart && !o.castShadow) shadow = false;
+    if (o.name !== 'contact-shadow' && ![].concat(o.material).every((m) => m.isMeshStandardMaterial)) shadow = false;
   });
   g.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(g);
@@ -44,7 +45,9 @@ for (const def of CARS) {
   ok(wp[0].x > 0 && wp[0].z > 0 && wp[1].x < 0 && wp[1].z > 0 && wp[2].x > 0 && wp[2].z < 0 && wp[3].x < 0 && wp[3].z < 0, `${def.id} wheel order`);
   ok(ud.wheels.every((w, i) => Math.abs(wp[i].y - w.userData.radius) < 1e-6), `${def.id} wheels touch ground`);
   ok(!nan, `${def.id} NaN in geometry`);
-  ok(shadow, `${def.id} castShadow/MeshStandardMaterial on all meshes`);
+  ok(shadow, `${def.id} castShadow on body + wheels, MeshStandardMaterial on all meshes`);
+  const paintMesh = g.getObjectByName('paint');
+  ok(!!paintMesh && paintMesh.castShadow && ud.wheels.every((w) => w.castShadow && w.userData.shadowPart), `${def.id} body + wheels cast shadows`);
   ok(meshes <= 15, `${def.id} draw calls ${meshes}`);
   ok(Math.abs(box.min.y) < 0.02, `${def.id} sits on ground (min y ${fmt(box.min.y, 3)})`);
   console.log(`  ${def.id.padEnd(13)} ${def.name.padEnd(14)} drawcalls ${String(meshes).padStart(2)}  tris ${String(Math.round(tris)).padStart(5)}  size x ${fmt(box.max.x - box.min.x, 2)} y ${fmt(box.max.y, 2)} z ${fmt(box.max.z - box.min.z, 2)}`);
@@ -749,7 +752,7 @@ console.log('\n(m) paints, accent override, ghost mesh');
     P.forEach((p) => names.add(p.name));
     for (const p of P) {
       const g = createCarMesh(def.id, p.color, p.accent);
-      let bad = false; g.traverse((o) => { if (o.isMesh) { const a = o.geometry.attributes.position.array; for (let i = 0; i < a.length; i += 97) if (!Number.isFinite(a[i])) bad = true; if (!o.castShadow) bad = true; } });
+      let bad = false; g.traverse((o) => { if (o.isMesh) { const a = o.geometry.attributes.position.array; for (let i = 0; i < a.length; i += 97) if (!Number.isFinite(a[i])) bad = true; if (o.userData.shadowPart && !o.castShadow) bad = true; } });
       ok(!bad && g.userData.color === p.color && g.userData.accent === p.accent && g.userData.wheels.length === 4, `${def.id} / ${p.id}: mesh`);
       g.userData.dispose();
     }

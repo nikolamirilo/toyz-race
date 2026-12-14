@@ -215,7 +215,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
       syncTouch();
     },
     hideResults() { sync(results.hide); syncTouch(); },
-    /** { masterVolume, musicVolume, sfxVolume, quality, playerName, cameraShake, cameraView, autoGas } */
+    /** { masterVolume, musicVolume, sfxVolume, quality, playerName, cameraShake, cameraView, autoGas, frameRate } */
     getSettings() { return store.getSettings(); },
     /** persist the in-race camera view ('close' | 'medium' | 'far') chosen with C / the camera button */
     setCameraView(v) {

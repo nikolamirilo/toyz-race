@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS = {
   haptics: true, // vibration / gamepad rumble (applied by the integrator)
   ghost: true, // time trial: show the best-lap ghost
   motionFx: true, // speed lines / slow motion / hit-stop
+  frameRate: 0, // frame-rate limit in fps (0 = the screen's own rate, else 120 / 60 / 30)
 };
 
 function load(key) {
@@ -84,6 +85,7 @@ function sanitizeSettings(raw) {
     haptics: typeof r.haptics === 'boolean' ? r.haptics : d.haptics,
     ghost: typeof r.ghost === 'boolean' ? r.ghost : d.ghost,
     motionFx: typeof r.motionFx === 'boolean' ? r.motionFx : d.motionFx,
+    frameRate: [0, 120, 60, 30].includes(r.frameRate) ? r.frameRate : d.frameRate,
   };
 }
 
