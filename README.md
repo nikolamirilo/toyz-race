@@ -274,7 +274,7 @@ A connected gamepad also works for driving.
 ├── src/
 │   ├── main.js              ties everything together: game state, main loop, race wiring, lobby
 │   ├── flags.js             build-time flags (MULTIPLAYER, app version)
-│   ├── core/                renderer and post-processing, camera, input, adaptive resolution,
+│   ├── core/                renderer and post-processing, camera, input, adaptive resolution, frame-rate limit,
 │   │                        skid marks, trails, ghosts, saved progress, glTF model loading
 │   ├── tracks/              the six tracks and the track builder (road, branches, ramps, surfaces)
 │   ├── cars/                car definitions, arcade physics, AI drivers, collisions, car meshes

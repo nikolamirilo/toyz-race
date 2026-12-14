@@ -1,6 +1,8 @@
 // Renderer + post-processing. three.js WebGPURenderer: WebGPU where the browser has it, otherwise its WebGL 2 backend
 // (same code path, chosen at init). Post-processing is a TSL node graph: scene pass -> bloom -> colour grade
 // (radial speed blur, saturation lift, vignette, in linear space) -> tone mapping + sRGB output.
+// Quality levels: 'high' / 'medium' the full chain, 'lite' (phones) only the colour grade (saturation + vignette: one
+// cheap full-screen pass, no bloom or blur), 'low' no post-processing at all.
 import * as THREE from 'three/webgpu';
 import { pass, uniform, screenUV, smoothstep, vec3, vec4, mix, luminance, Fn, If } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -47,6 +49,7 @@ export function createGraphics(renderer, scene, camera) {
   let pipeline = null;
   let scenePass = null;
   let quality = 'medium';
+  let compileWanted = false;
   const warming = []; // [{ group, frames }] objects parked in the scene until their shaders and textures are on the GPU
 
   // grade settings (uniforms: changing them never rebuilds the pipeline)
@@ -58,15 +61,21 @@ export function createGraphics(renderer, scene, camera) {
     if (pipeline) { pipeline.dispose(); pipeline = null; }
     if (scenePass) { scenePass.dispose(); scenePass = null; }
     if (quality === 'low') return;
+    const lite = quality === 'lite';
     scenePass = pass(scene, camera, { samples: 4 });
     const color = scenePass.getTextureNode('output');
-    const glow = bloom(color, 0.32, 0.55, 0.9);
+    const glow = lite ? null : bloom(color, 0.32, 0.55, 0.9);
 
     const graded = Fn(() => {
       const uv = screenUV;
       const dir = uv.sub(0.5);
       const d = dir.length();
       const c = vec3(color.sample(uv).rgb).toVar();
+      if (lite) {
+        c.assign(mix(vec3(luminance(c)), c, uSaturation));
+        c.mulAssign(smoothstep(0.38, 0.85, d).mul(uVignette).oneMinus());
+        return vec4(c, 1);
+      }
       If(uSpeed.greaterThan(0.004), () => {
         // streak the edges of the picture toward the centre: the middle (the car) stays sharp
         const k = dir.mul(uSpeed.mul(0.035).mul(smoothstep(0.3, 0.75, d)));
@@ -94,7 +103,7 @@ export function createGraphics(renderer, scene, camera) {
       pmrem.dispose();
     },
     setQuality(q) {
-      const next = q === 'low' || q === 'high' ? q : 'medium';
+      const next = q === 'low' || q === 'high' || q === 'lite' ? q : 'medium';
       if (next === quality && (pipeline || next === 'low')) return;
       quality = next;
       build();
@@ -122,6 +131,8 @@ export function createGraphics(renderer, scene, camera) {
       uSpeed.value = speed;
     },
     get postFx() { return !!pipeline; },
+    /** 'low' | 'lite' | 'medium' | 'high' */
+    get quality() { return quality; },
     get backend() { return backendName(renderer); },
     /**
      * Shader / texture warm-up. `group` holds one instance of everything that may appear later (item meshes, effect
@@ -137,9 +148,23 @@ export function createGraphics(renderer, scene, camera) {
       scene.add(group);
       warming.push({ group, frames: 2 });
     },
+    /**
+     * Build the shaders of everything in the scene now, instead of the first time each object comes into view (a short
+     * freeze mid-race then). Call after a track or a race's cars are added: the next frame is drawn with culling off,
+     * so every object, its shadow and its exact render pipeline are prepared in one go, at load time. Culling changes
+     * nothing in the picture, so that frame looks like any other.
+     */
+    precompile() { compileWanted = true; },
     render(dt) {
+      let unculled = null;
+      if (compileWanted) {
+        compileWanted = false;
+        unculled = [];
+        scene.traverse((o) => { if (o.frustumCulled && o.visible) { o.frustumCulled = false; unculled.push(o); } });
+      }
       if (pipeline) pipeline.render();
       else renderer.render(scene, camera);
+      if (unculled) for (const o of unculled) o.frustumCulled = true;
       for (let i = warming.length - 1; i >= 0; i--) {
         const w = warming[i];
         if (--w.frames > 0) continue;

@@ -391,6 +391,11 @@ function Options({ m, kit, bump }) {
       get: () => settings.quality,
       set: set('quality'),
     }),
+    kit.selector('fps', 'Frame rate limit', {
+      options: () => [{ value: 0, label: 'Off' }, { value: 120, label: '120' }, { value: 60, label: '60' }, { value: 30, label: '30' }],
+      get: () => store.getSettings().frameRate,
+      set: set('frameRate'),
+    }),
     kit.selector('view', 'Camera view', {
       options: () => [{ value: 'close', label: 'Close' }, { value: 'medium', label: 'Medium' }, { value: 'far', label: 'Far' }],
       get: () => store.getSettings().cameraView,

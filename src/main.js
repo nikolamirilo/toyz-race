@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { TRACKS, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
-import { CARS, createCarMesh, setCarDetail, refreshCarMaterials } from './cars/index.js';
+import { CARS, createCarMesh, setCarDetail, setCarShadows, refreshCarMaterials } from './cars/index.js';
+import { createWheelBatch } from './cars/wheelbatch.js';
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
@@ -15,6 +16,7 @@ import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
 import { powerFor } from './race/powers.js';
 import { createPerf } from './core/perf.js';
+import { createFrameCap } from './core/framecap.js';
 import { createSkidMarks } from './core/skidmarks.js';
 import { createTrails, TRAIL_COLORS } from './core/trails.js';
 import { createSpeedLines } from './core/speedfx.js';
@@ -55,6 +57,8 @@ const nameTags = createNameTags(scene);
 const skids = createSkidMarks(scene);
 const trails = createTrails(scene);
 const speedLines = createSpeedLines(scene, camera);
+// every car's wheels in a few instanced draw calls (see cars/wheelbatch.js)
+const wheelBatch = createWheelBatch(scene);
 const haptics = createHaptics();
 const ghosts = createGhosts(scene);
 const progress = createProgress({ cars: CARS, tracks: TRACKS });
@@ -67,6 +71,8 @@ const perf = createPerf({
     gfx.resize();
   },
 });
+// Optional frame-rate limit (settings): draws on every n-th screen refresh so frame times stay even.
+const frameCap = createFrameCap();
 const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 8, difficulty: 1, bots: 7 }, peerIds: [], names: {}, chatAt: 0 };
 const CHAT_MAX = 200; // characters per chat message
 
@@ -95,19 +101,32 @@ const game = {
 
 function applyQuality(q) {
   const dpr = window.devicePixelRatio || 1;
-  // Phones get a lighter pipeline at the same setting: fewer pixels and no post-processing below "high".
+  // Phones get a lighter pipeline at the same setting: fewer pixels, bloom only on "high", only the colour grade
+  // ('lite': saturation + vignette, one cheap pass) on "medium", nothing on "low".
   const cap = stage.isTouch ? (q === 'low' ? 1 : q === 'high' ? 1.75 : 1.35) : (q === 'low' ? 1 : q === 'high' ? 2 : 1.5);
   basePixelRatio = Math.min(dpr, cap);
   renderer.setPixelRatio(basePixelRatio * perf.scale);
   perf.reset();
-  gfx.setQuality(stage.isTouch ? (q === 'high' ? 'medium' : 'low') : q);
+  gfx.setQuality(stage.isTouch ? (q === 'high' ? 'medium' : q === 'medium' ? 'lite' : 'low') : q);
+  // phones: no shadow-map shadows from cars (the soft contact shadow under each car stays)
+  setCarShadows(!stage.isTouch, scene);
   // clear-coat car paint and polished rims only where the post-processing runs at full quality (desktop High)
   setCarDetail(stage.isTouch ? (q === 'high' ? 'medium' : 'low') : q);
   refreshCarMaterials(scene);
   gfx.resize();
   renderer.shadowMap.enabled = q !== 'low';
-  if (game.track && game.track.sun) game.track.sun.castShadow = q !== 'low';
+  setupSunShadow(game.track);
   scene.traverse((/** @type {any} */ o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+  gfx.precompile();
+}
+
+/** Shadow casting from the track's sun follows the quality; desktop High filters the edges wider (softer). */
+function setupSunShadow(track) {
+  const sun = track && track.sun;
+  if (!sun) return;
+  sun.castShadow = game.quality !== 'low';
+  // radius = how far the shadow filter samples around each point (a uniform: changing it rebuilds nothing)
+  sun.shadow.radius = !stage.isTouch && game.quality === 'high' ? 2.5 : 1;
 }
 
 function applySettings(s) {
@@ -120,6 +139,7 @@ function applySettings(s) {
   haptics.enabled = s.haptics !== false;
   game.ghostOn = s.ghost !== false;
   if (s.cameraView) gameCam.setMode(s.cameraView);
+  frameCap.set(s.frameRate || 0);
   if (s.quality !== game.quality) { game.quality = s.quality; applyQuality(s.quality); }
 }
 
@@ -150,8 +170,10 @@ function loadTrack(id) {
   const sample0 = track.sample, project0 = track.project;
   track.sample = (t, out, branch) => { const r = sample0(t, out, branch); r.halfWidth += pad; return r; };
   track.project = (p, hint, out) => { const r = project0(p, hint, out); r.halfWidth += pad; return r; };
-  if (track.sun) track.sun.castShadow = game.quality !== 'low';
+  setupSunShadow(track);
   gfx.prepareTrack(track);
+  // build every shader of the new track now, not the first time each prop comes into view
+  gfx.precompile();
   skids.clear();
   trails.clear();
   perf.reset();
@@ -268,6 +290,7 @@ function startRace(config) {
   game.intensity = 1;
   // Upload every shader / texture the race can show later while the countdown hides the hitch.
   if (race.prewarm) { try { gfx.warm(race.prewarm()); } catch (e) { console.warn(e); } }
+  gfx.precompile(); // the cars (and their paint) just added
   perf.reset();
   wireRace(race);
   setNameTags(race);
@@ -1078,6 +1101,8 @@ function updateHUD() {
 function frame(now) {
   requestAnimationFrame(frame);
   lastFrameAt = performance.now();
+  // frame-rate limit: skipped refreshes neither simulate nor draw (the next frame's dt covers them)
+  if (!frameCap.shouldDraw(now)) return;
   let dt = (now - last) / 1000;
   last = now;
   perf.frame(dt, game.state === 'racing' && !game.overlay);
@@ -1187,6 +1212,7 @@ function frame(now) {
   }
 
   nameTags.update(camera, !!game.race && game.state !== 'menu');
+  wheelBatch.update();
   gfx.render(dt);
 }
 
@@ -1226,7 +1252,7 @@ renderer.init().then(boot, (e) => {
 
 // Debug handle for automated testing.
 window.__game = {
-  game, net, mp, gfx, perf, progress, ghosts, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera,
+  game, net, mp, gfx, perf, frameCap, wheelBatch, progress, ghosts, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera,
   startRace, toMenu, TRACKS, CARS, ITEMS,
   // the glTF model loader (core/models.ts), as a lazy chunk until the game itself places models
   loadModels: () => import('./core/models.ts'),

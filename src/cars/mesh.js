@@ -196,6 +196,19 @@ let detail = 'medium';
 export function setCarDetail(q) { detail = q === 'high' || q === 'low' ? q : 'medium'; }
 export function getCarDetail() { return detail; }
 
+// Real (shadow-map) shadows from cars. Only the parts big enough to show in a shadow cast one: the body (paint, metal,
+// trim) and the wheels. Antennas, lamps, glass, glow strips and brake calipers would add shadow-pass draws for a few
+// pixels nobody sees. Phones turn car shadows off altogether and rely on the soft contact shadow under each car.
+let carShadows = true;
+/** Turn shadow casting on/off for cars built from now on and, given `root`, for the cars already under it. */
+export function setCarShadows(on, root) {
+  carShadows = !!on;
+  if (root) root.traverse((o) => { if (o.isMesh && o.userData.shadowPart) o.castShadow = carShadows; });
+  if (BLOB) BLOB.opacity = blobOpacity();
+}
+// the contact shadow is the only car shadow on phones, so it is a little stronger there
+const blobOpacity = () => (carShadows ? 0.7 : 0.8);
+
 let MATS = null;
 function mats() {
   if (MATS) return MATS;
@@ -273,7 +286,7 @@ function blobMat() {
   tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   BLOB = new THREE.MeshBasicMaterial({
-    color: 0x000000, alphaMap: tex, transparent: true, opacity: 0.62, depthWrite: false,
+    color: 0x000000, alphaMap: tex, transparent: true, opacity: blobOpacity(), depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   BLOB.alphaMap.needsUpdate = true;
@@ -404,6 +417,7 @@ function addWheels(root, spec, m, shadow, caliper, tier) {
     const mesh = new THREE.Mesh(geo, wheelMats(m, tier));
     if (m.rim) mesh.userData.carWheel = true;
     mesh.castShadow = shadow;
+    if (m.rim) mesh.userData.shadowPart = true; // not on ghosts (their wheel material set has no rim)
     if (d.side < 0) mesh.rotation.y = Math.PI; // outer face out (Car only ever writes rotation.x)
     mesh.name = (d.front ? 'wheel-f' : 'wheel-r') + (d.side > 0 ? 'l' : 'r');
     mesh.userData.radius = d.s.r;
@@ -1091,7 +1105,7 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   const b = new Builder();
   const info = (BUILDERS[def.type] || buildRally)(b, C, A);
   const M = ghost ? ghostMats(opts.opacity > 0 ? +opts.opacity : 0.35, info.glow) : mats();
-  const shadow = !ghost;
+  const shadow = !ghost && carShadows;
   const finish = (opts && FINISHES[opts.finish] ? opts.finish : null) || finishOf(def, C, A);
   const tier = (opts && opts.detail) || detail;
   // every car gets its own tail-lamp material so its brake lights can flare on their own
@@ -1108,7 +1122,9 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
     if (!g) return null;
     if (bucket === 'paint' || bucket === 'metal' || bucket === 'trim') g = toCreasedNormals(g, CREASE);
     const mesh = new THREE.Mesh(g, material);
-    mesh.castShadow = shadow;
+    const big = bucket === 'paint' || bucket === 'metal' || bucket === 'trim';
+    mesh.castShadow = shadow && big;
+    if (big && !ghost) mesh.userData.shadowPart = true;
     if (ghost) mesh.renderOrder = 2;
     mesh.name = bucket;
     body.add(mesh);
@@ -1129,7 +1145,7 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   ab.cyl(0.03, 0.04, 0, 0.02, 0, 'y', GREY, 'a', 6);
   ab.sphere(0.05, 0, 0.58, 0, A === '#ffffff' || A === '#fff3d6' ? '#ff5a36' : A, 'a', 1, 1, 1, 8);
   const antenna = new THREE.Mesh(ab.build('a'), ghost ? M.paint : paintMat('gloss', tier));
-  antenna.castShadow = shadow;
+  antenna.castShadow = false;
   antenna.name = 'antenna';
   antenna.position.set(info.antenna[0], info.antenna[1], info.antenna[2]);
   antenna.rotation.x = -0.12;
