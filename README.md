@@ -348,3 +348,4 @@ npm --prefix cloud run check
 | [docs/CONTRACT-NET.md](docs/CONTRACT-NET.md) | Multiplayer model and messages |
 | [docs/MODELS.md](docs/MODELS.md) | Blender → glTF model pipeline, scale and budgets |
 | [cloud/README.md](cloud/README.md) | Deploying and running the Cloudflare relay |
+| [docs/DATABASE.md](docs/DATABASE.md) | Proposal, not built yet: PostgreSQL, leaderboards, match history, cloud save |
