@@ -157,9 +157,14 @@ Postgres either way, and the tables move with a dump and restore.
 
 ### 3.1 Player profile (phase 0)
 
-- The first time a player does something online, the game asks for a name and calls `POST /api/players`. The server
-  returns a profile id and a secret token. Both go into `localStorage` (`toyzrace.player`). The server keeps only a
-  hash of the token.
+- **The name is asked for once, at the first start.** Leaving the title screen opens a "Choose your name" screen
+  before the main menu. Saving it calls `POST /api/players`: the server checks that the name is free and returns a
+  profile id and a secret token. Both go into `localStorage` (`toyzrace.player`), which is what ties the name to the
+  device. The server keeps only a hash of the token.
+- **When the server cannot be reached** (no network, or the database is down), that screen offers "Play without a
+  name". The player races single player under the local default name and is asked again at the next start. The
+  leaderboards and multiplayer open the same screen first, so nobody is on a board or in a room without a name. A
+  server without `DATABASE_URL` gives out no names, and the game then keeps its old free-text name field.
 - Every later request carries the token. There is no email and no password, and nothing personal is stored beyond
   the nickname.
 - **Names are unique**, 2 to 12 characters (12 is the game's limit today). Otherwise anyone can appear on a board as
@@ -171,8 +176,13 @@ Postgres either way, and the tables move with a dump and restore.
 - Some names are reserved ("Player", "Host", "Bot", "Admin", …), so the default name cannot be used online: the
   player picks a name once. A short list of rude words is refused too (`server/names.js`, plus `NAME_BLOCKLIST`).
 - Renaming and banning by hand: see [Running it](#running-it).
-- With a profile, the name on the boards is also the driver name in single player and in multiplayer rooms. The
-  Options screen then sends the player to the profile screen to change it.
+- **One name everywhere.** The name on the boards is also the driver name in single player and in multiplayer
+  rooms. There is no free-text name field in an online build.
+- **Changing it** is done on the same screen, reached from Options, the multiplayer screen and the leaderboards
+  ("Driver name"). A new name has to be free like the first one (`PATCH /api/me`, at most 5 changes an hour), and
+  the old name becomes free for others at once.
+- The relay does not check the name a client sends to a room, so a modified client can still show another name in
+  multiplayer. Only the leaderboards are tied to the token.
 - **Losing the token loses the profile.** That happens when site data is cleared. Safari also clears a site's storage
   after about seven days without a visit, unless the game is installed to the home screen. Phase 3 adds a recovery
   link for this: the token in the part of the URL after `#`, which never reaches server logs. The player saves it or
@@ -212,7 +222,8 @@ can do:
    - the average speed over the lap is within the boosted top speed, and the path is at least 55 % of the track's
      length.
 3. A floor per track: no lap faster than 60 % of the gold target (`goldLap` in `src/tracks/rules.js`).
-4. Rate limits per profile and per address, kept in memory.
+4. Rate limits per profile and per address, kept in memory. One address may create 30 names an hour: a classroom
+   or a room of friends shares one address, and each of them needs a name.
 5. Moderation: a `hidden` flag on a lap and a `banned` flag on a player, set by hand with SQL.
 
 The limits were set against laps the game's own autopilot drove on its hardest setting, in every car class, on every

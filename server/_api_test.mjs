@@ -594,6 +594,44 @@ if (!DB_URL) {
       assert.deepEqual([on.profile, on.pending(), d.data.size], [null, 0, 0]);
       assert.equal((await sql`select count(*)::int as n from players where name = 'Client3c'`)[0].n, 0);
     });
+    await test('client: at the start a new player learns whether the server gives out names', async () => {
+      const d = device();
+      const on = client(d);
+      let changes = 0;
+      on.onChange(() => { changes++; });
+      assert.deepEqual([on.state, on.profile], ['unknown', null]);
+      d.net.up = false;
+      await on.start();
+      assert.deepEqual([on.state, changes], ['unknown', 0]); // not reached: nothing is known yet
+      d.net.up = true;
+      await on.start();
+      assert.deepEqual([on.state, on.profile, changes], ['ok', null, 1]);
+      await on.start();
+      assert.equal(changes, 1); // told once, when it changed
+    });
+    await test('client: a name is unique when it is chosen and when it is changed', async () => {
+      const a = client(device());
+      const b = client(device());
+      assert.equal((await a.createProfile('Unique One')).ok, true);
+      // taken, in any spelling the server reads as the same name
+      for (const name of ['Unique One', 'unique one', 'UNIQUE_ONE', 'UniqueOne']) {
+        const r = await b.createProfile(name);
+        assert.deepEqual([name, r.ok, r.error, b.profile], [name, false, 'name_taken', null]);
+      }
+      assert.equal((await b.createProfile('Unique Two')).ok, true);
+      // changing to a taken name is refused and changes nothing
+      const taken = await b.rename('unique-one');
+      assert.deepEqual([taken.ok, taken.error, b.profile.name], [false, 'name_taken', 'Unique Two']);
+      const bad = await b.rename('x');
+      assert.deepEqual([bad.ok, bad.error], [false, 'bad_name']);
+      // a free name is accepted, and the old one is free for somebody else at once
+      assert.deepEqual([(await b.rename('Unique Three')).ok, b.profile.name], [true, 'Unique Three']);
+      const c = client(device());
+      assert.equal((await c.createProfile('Unique Two')).ok, true);
+      // a player may change the spelling of their own name
+      assert.deepEqual([(await a.rename('UNIQUE ONE')).ok, a.profile.name], [true, 'UNIQUE ONE']);
+      for (const on of [a, b, c]) assert.equal((await on.deleteProfile()).ok, true);
+    });
     await test('client: a server without a database turns the online features off quietly', async () => {
       const server = http.createServer((req, res) => { if (!apiDisabled(req, res)) res.writeHead(404).end(); });
       await new Promise((r) => server.listen(0, '127.0.0.1', () => r(undefined)));
@@ -602,6 +640,10 @@ if (!DB_URL) {
       const r = await on.leaderboard('garden');
       assert.deepEqual([r.ok, r.error, on.state], [false, 'online_disabled', 'disabled']);
       assert.equal(on.submitLap(lapOf(honest.garden)), false);
+      // a new player's game asks at the start, so no name screen is shown on such a server
+      const fresh = createOnline({ base: `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}/api`, storage: device().storage });
+      await fresh.start();
+      assert.equal(fresh.state, 'disabled');
       // and a page that is not the API at all (an older server answering with the game's index.html) reads as offline
       const html = createOnline({ base: 'http://x/api', storage: device().storage, fetch: async () => new Response('<!doctype html>', { status: 200 }) });
       assert.equal((await html.leaderboard('garden')).error, 'offline');
