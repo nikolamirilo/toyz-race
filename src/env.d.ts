@@ -3,6 +3,7 @@
 
 /** Build flags substituted by vite.config.js `define` (see src/flags.js). */
 declare const __MULTIPLAYER__: boolean;
+declare const __ONLINE__: boolean;
 declare const __APP_VERSION__: string;
 declare const __BUILD_ID__: string;
 

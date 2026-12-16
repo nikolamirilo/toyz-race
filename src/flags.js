@@ -16,6 +16,15 @@
 /* global __MULTIPLAYER__ */
 export const MULTIPLAYER = typeof __MULTIPLAYER__ === 'undefined' ? false : __MULTIPLAYER__;
 
+// ONLINE (player profiles and leaderboards, docs/DATABASE.md) is opt-in the same way:
+//
+//     VITE_ONLINE=1 npm run build           (or: npm run build:online, which turns multiplayer on too)
+//
+// The flag only decides what is in the bundle. The server offers the API when it has a DATABASE_URL; a game built
+// with the flag on a server without a database shows the leaderboards as unavailable.
+/* global __ONLINE__ */
+export const ONLINE = typeof __ONLINE__ === 'undefined' ? false : __ONLINE__;
+
 /* global __APP_VERSION__, __BUILD_ID__ */
 /** "1.1.0 (202611151230)" in a build, "dev" when run outside Vite. */
 export const APP_VERSION = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSION__ + ' (' + __BUILD_ID__ + ')';

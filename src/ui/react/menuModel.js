@@ -3,11 +3,13 @@
 // Modes: race, championship, timetrial, elimination, stunt. `progress` (optional) locks cars / paints and knows medals.
 // plus options and controls, and the multiplayer screens (CONTRACT-NET.md section 3):
 // main -> mp (name / host / join) -> car select -> "Connecting…" -> lobby (shown by the integrator).
+// With the ONLINE flag: main -> boards (leaderboards) -> profile; their state and actions are in onlineModel.js.
 
 import { cleanName } from '../storage.js';
 import { isTouch, safe } from '../util.js';
-import { MULTIPLAYER } from '../../flags.js';
+import { MULTIPLAYER, ONLINE } from '../../flags.js';
 import { Nav } from './store.js';
+import { attachOnline } from './onlineModel.js';
 
 export const DIFFICULTIES = [
   { value: 0, label: 'Easy' },
@@ -35,8 +37,8 @@ export const MODE_ROWS = {
 /** multiplayer: cars on the grid (humans + bots); the relay lets up to 8 humans into a room */
 export const MAX_SEATS = MAX_OPPONENTS + 1;
 export const MAX_LINKS = 3;
-const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp' };
-const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : []);
+const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp', leaderboards: 'boards', leaderboard: 'boards' };
+const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : [], ONLINE ? ['boards', 'profile'] : []);
 
 /** Everything but multiplayer runs from the service-worker cache; multiplayer needs the relay server. */
 export const MP_OFFLINE_MSG = "You're offline. Multiplayer needs a network connection; Single Race, Championship and Time Trial work offline.";
@@ -64,7 +66,8 @@ export const range = (a, b) => {
   return o;
 };
 
-export function createMenuModel({ tracks, cars, items, handlers, store, bump, progress = null }) {
+/** `online` (optional): the online client (src/online/index.js); with it the menu has leaderboards and a profile. */
+export function createMenuModel({ tracks, cars, items, handlers, store, bump, progress = null, online = null }) {
   const { settings, sel, records } = store;
   const h = handlers || {};
   const sound = (n) => { if (h.onUiSound) h.onUiSound(n); };
@@ -99,6 +102,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     index: {}, // remembered focus per screen
     refs: { codeInput: null },
     progress: pg,
+    online: null, // set by attachOnline()
     paintCur: -1, // highlighted swatch on the car screen (-1: follow the selected paint)
     nudge: 0, // bumps when a locked car / paint was asked for (replays the "locked" shake)
     mp: {
@@ -200,7 +204,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   m.emitPreview = () => {
     const lobbyTrack = m.current === 'lobby' && mp.lobby.settings.trackId;
     // paintId is null on the multiplayer screens (cars race in their stock colours there)
-    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || sel.trackId, paintId: mp.purpose || m.current === 'lobby' || m.current === 'mp' ? null : m.paintId() });
+    const boardTrack = m.current === 'boards' && m.ob ? m.ob.trackId : null;
+    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || boardTrack || sel.trackId, paintId: mp.purpose || m.current === 'lobby' || m.current === 'mp' ? null : m.paintId() });
   };
   m.emitSettings = () => {
     store.saveSettings();
@@ -222,7 +227,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   // ---- navigation
   m.go = (name, opts = {}) => {
     name = SCREEN_ALIASES[name] || name;
-    if (!SCREENS.includes(name)) name = 'title';
+    if (!SCREENS.includes(name) || ((name === 'boards' || name === 'profile') && !m.online)) name = SCREENS.includes(name) ? 'main' : 'title';
     blurInput();
     if (m.current) m.index[m.current] = m.nav.index;
     // leaving the car screen with a locked car highlighted: fall back to the last open one
@@ -609,7 +614,9 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       const jc = opts && opts.joinCode != null ? cleanCode(opts.joinCode) : '';
       if (jc) mp.code = jc;
       m.go('mp', { index: jc ? MP_JOIN_I : MP_HOST_I });
-    } else m.go(name);
+    } else if (name === 'boards' && m.online) m.openBoards(opts && opts.trackId);
+    else if (name === 'profile' && m.online) m.openProfile('main');
+    else m.go(name);
   };
   m.hide = () => {
     mp.busy = false;
@@ -623,6 +630,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   };
   m.getSelection = () => ({ mode: sel.mode, carId: sel.carId, paintId: m.paintId(), trackId: sel.trackId, laps: m.curLaps(), opponents: sel.opponents, difficulty: sel.difficulty });
   m.isTouch = isTouch;
+
+  if (ONLINE && online) attachOnline(m, { online, store, bump });
 
   return m;
 }

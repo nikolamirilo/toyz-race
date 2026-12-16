@@ -3,6 +3,8 @@ import { createCarMesh } from '../cars/index.js';
 
 // Time-trial ghosts: the player's best lap on each track is recorded (15 samples a second: lap time, lap progress,
 // position, orientation) and replayed as a translucent car on later laps. Stored in localStorage, one per track.
+// With the leaderboards on (src/online/), every finished lap is also handed out for upload (takeLap), and a lap
+// downloaded from a board can be shown in place of the player's own best (begin's third argument).
 
 const KEY = 'toyzrace.ghosts';
 const RATE = 1 / 15;
@@ -22,6 +24,8 @@ export function createGhosts(scene) {
   let rec = null;        // { samples: [], acc }
   let play = null;       // { data, mesh, idx }
   let trackId = null;
+  let last = null;       // the lap that just finished, kept or not: { lap, carId, color, accent, s }
+  let rival = null;      // a downloaded lap shown instead of the player's own best, for this session only
   const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
 
   function removeMesh() {
@@ -55,14 +59,21 @@ export function createGhosts(scene) {
   }
 
   return {
-    /** Start a time-trial session. */
-    begin(id, enabled) {
+    /**
+     * Start a time-trial session. `enabled`: show the player's best lap as a ghost. `other`: a lap from a leaderboard
+     * ({ lap, carId, color, accent, s, name }) to race against instead; it is shown even with the ghost option off,
+     * because the player asked for it.
+     */
+    begin(id, enabled, other) {
       this.end();
       trackId = id;
-      if (enabled) showGhost(all[id]);
+      rival = other && Array.isArray(other.s) ? other : null;
+      if (enabled || rival) showGhost(rival || all[id]);
     },
-    end() { removeMesh(); rec = null; trackId = null; },
+    end() { removeMesh(); rec = null; trackId = null; last = null; rival = null; },
     get hasGhost() { return !!play; },
+    /** The leaderboard lap being raced against, or null when the ghost is the player's own. */
+    get rival() { return play && rival ? rival : null; },
     best(id) { const g = all[id]; return g ? g.lap : null; },
     clearAll() { all = {}; saveAll(all); removeMesh(); },
     /** New lap started for the player (call on GO and on every 'lap'). */
@@ -74,13 +85,17 @@ export function createGhosts(scene) {
     lapDone(lapTime, meta) {
       const r = rec;
       rec = null;
+      last = null;
       if (!trackId || !r || r.s.length < 8 || !(lapTime > 1)) return false;
+      last = { lap: r3(lapTime), carId: meta.carId, color: meta.color, accent: meta.accent, s: r.s };
       const prev = all[trackId];
       if (prev && prev.lap <= lapTime) return false;
-      all[trackId] = { lap: r3(lapTime), carId: meta.carId, color: meta.color, accent: meta.accent, s: r.s };
+      all[trackId] = last;
       saveAll(all);
       return true;
     },
+    /** The recording of the lap that lapDone() just closed, whether it became the ghost or not. Handed out once. */
+    takeLap() { const l = last; last = null; return l; },
     /**
      * Per frame while racing. `lapT` = seconds since the lap started, `lapFrac` = progress in this lap (0..1).
      * Returns the time delta to the ghost at the same point of the lap (+ = behind), or null.

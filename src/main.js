@@ -10,7 +10,8 @@ import { createInput } from './core/input.ts';
 import { GameCamera } from './core/camera.js';
 import { createGraphics, createRenderer } from './core/graphics.js';
 import { createNet } from './net/index.js';
-import { MULTIPLAYER } from './flags.js';
+import { MULTIPLAYER, ONLINE, APP_VERSION } from './flags.js';
+import { createOnline } from './online/index.js';
 import { createNameTags } from './core/nametags.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
@@ -62,6 +63,8 @@ const wheelBatch = createWheelBatch(scene);
 const haptics = createHaptics();
 const ghosts = createGhosts(scene);
 const progress = createProgress({ cars: CARS, tracks: TRACKS });
+// Player profile, lap uploads and leaderboards (docs/DATABASE.md); the API is /api on this page's origin.
+const online = ONLINE ? createOnline({ version: APP_VERSION }) : null;
 let basePixelRatio = 1;
 // Adaptive resolution: drops the render scale when frames run long, probes back up when there is headroom.
 const perf = createPerf({
@@ -230,7 +233,7 @@ function onPreview(p) {
 }
 
 function isTrackScreen() {
-  return game.preview.screen === 'track' || game.preview.screen === 'lobby';
+  return game.preview.screen === 'track' || game.preview.screen === 'lobby' || game.preview.screen === 'boards';
 }
 
 function isCarScreen() {
@@ -285,7 +288,8 @@ function startRace(config) {
   if (track.setHazardTime) track.setHazardTime(race.clock || 0);
   skids.clear();
   trails.clear();
-  ghosts.begin(track.id, timetrial && game.ghostOn !== false);
+  // a lap picked on a leaderboard (config.ghost) is raced instead of the player's own best
+  ghosts.begin(track.id, timetrial && game.ghostOn !== false, timetrial ? config.ghost : null);
   game.ghostDelta = null;
   game.intensity = 1;
   // Upload every shader / texture the race can show later while the countdown hides the hitch.
@@ -375,6 +379,8 @@ function wireRace(race) {
     ui.showCountdown('GO!');
     audio.play('go');
     ghosts.lapStart();
+    const rival = ghosts.rival;
+    if (rival && rival.name) setTimeout(() => popup(`${String(rival.name).toUpperCase()}'S GHOST  ${fmtTime(rival.lap)}`, { kind: 'bonus' }), 1100);
   });
   race.on('lap', (car, lapNumber, lapTime, isBest) => {
     if (car !== race.player) return;
@@ -384,6 +390,9 @@ function wireRace(race) {
       if (ghosts.lapDone(lapTime, { carId: car.def.id, color: p && p.id !== 'stock' ? p.color : undefined, accent: p && p.id !== 'stock' ? p.accent : undefined })) {
         setTimeout(() => popup('NEW GHOST SAVED', { kind: 'bonus' }), 900);
       }
+      // every lap the player drove goes to the leaderboard queue; it only sends the ones worth sending
+      const done = ghosts.takeLap();
+      if (ONLINE && done && !game.config.autopilot) online.submitLap({ trackId, carId: done.carId, lapTime, s: done.s, color: done.color, accent: done.accent });
       ghosts.lapStart();
     }
     const prev = ui.records.getBestLap(trackId);
@@ -672,7 +681,7 @@ function onRaceOver(standings) {
 
   closeOverlay();
   ui.showResults({
-    standings, mode: cfg.mode, trackName: game.track.name, newRecord, championship,
+    standings, mode: cfg.mode, trackName: game.track.name, trackId: game.track.id, newRecord, championship,
     multiplayer: MULTIPLAYER && mp.active ? { isHost: net.isHost } : undefined,
     medal: prog ? prog.medal : null, rewards: prog ? prog.rewards : [], score,
     stuntBest: game.mode === 'stunt' ? progress.stuntBest(game.track.id) : null,
@@ -916,6 +925,7 @@ const ui = createUI(document.getElementById('ui-root'), {
   cars: CARS,
   items: ITEMS,
   progress,
+  online,
   handlers: {
     onStart(config) {
       audio.unlock();
@@ -936,6 +946,7 @@ const ui = createUI(document.getElementById('ui-root'), {
       else startRace(game.config);
     },
     onQuit() { mpLeave(); toMenu('main'); },
+    onLeaderboard() { if (ONLINE && !mp.active) toMenu('boards', { trackId: game.track ? game.track.id : undefined }); },
     onMpHost({ playerName, carId }) { mpEnter(net.host({ name: playerName || 'Host', meta: { carId } })); },
     onMpJoin({ code, playerName, carId }) { mpEnter(net.join(code, { name: playerName || 'Player', meta: { carId } })); },
     onMpLeave() { mpLeave(); },
@@ -968,6 +979,19 @@ const ui = createUI(document.getElementById('ui-root'), {
     onUiSound(name) { audio.unlock(); audio.play(name); },
   },
 });
+
+// The server answered for a lap while the player is still driving: say where it stands on the board.
+if (ONLINE) {
+  let shownAt = 0;
+  online.onChange(() => {
+    if (game.state !== 'racing' || game.mode !== 'timetrial' || !game.track) return;
+    const r = online.lapResult(game.track.id);
+    if (!r || r.at === shownAt) return;
+    shownAt = r.at;
+    if ('rejected' in r || !r.kept || r.rank == null || r.bestMs !== r.lapMs) return;
+    popup(r.rank === 1 ? 'TRACK RECORD!' : `LEADERBOARD  ${r.rank} OF ${r.total}`, { kind: 'bonus' });
+  });
+}
 
 input.onPress((code) => {
   audio.unlock();
@@ -1239,6 +1263,7 @@ resize();
 applySettings(ui.getSettings());
 if (!game.quality) { game.quality = 'medium'; applyQuality('medium'); }
 loadTrack(TRACKS[0].id);
+if (ONLINE) online.start(); // check the profile with the server, send laps that were waiting
 const joinCode = (new URLSearchParams(location.search).get('join') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
 if (MULTIPLAYER && joinCode.length === 4) { game.preview.screen = 'mp'; ui.showMenu('mp', { joinCode }); } else ui.showMenu('title');
 audio.startMusic('menu');
@@ -1252,7 +1277,7 @@ renderer.init().then(boot, (e) => {
 
 // Debug handle for automated testing.
 window.__game = {
-  game, net, mp, gfx, perf, frameCap, wheelBatch, progress, ghosts, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera,
+  game, net, mp, gfx, perf, frameCap, wheelBatch, progress, ghosts, online, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera,
   startRace, toMenu, TRACKS, CARS, ITEMS,
   // the glTF model loader (core/models.ts), as a lazy chunk until the game itself places models
   loadModels: () => import('./core/models.ts'),

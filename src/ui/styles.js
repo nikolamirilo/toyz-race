@@ -525,6 +525,34 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-lb-foot .tr-btn.tr-focus::before{display:none}
 .tr-hum{display:inline-block; margin-left:.7em; padding:.2em .5em .14em; border-radius:.4em; background:var(--teal); color:var(--ink); font-family:var(--display); font-weight:900; font-style:italic; font-size:.58em; letter-spacing:.1em; vertical-align:.2em}
 .tr-table tr.me .tr-hum{background:var(--ink); color:var(--yellow)}
+/* ---- leaderboards and profile (builds with the ONLINE flag) */
+.tr-boards .tr-side{gap:.6em; top:calc(1.3em + var(--sat))}
+.tr-boards .tr-rows .tr-row{background:rgba(22,29,62,.82)}
+.tr-boards .tr-rows .tr-row.tr-focus{background:rgba(72,62,30,.92)}
+.tr-bd-card{flex:1 1 auto; min-height:8em; padding:.5em .65em; overflow:auto; touch-action:pan-x pan-y; -webkit-overflow-scrolling:touch}
+.tr-bd-card.tr-focus{border-color:var(--yellow)}
+.tr-bd-table td{cursor:pointer}
+.tr-bd-table td.n{max-width:11em; overflow:hidden; text-overflow:ellipsis}
+.tr-bd-table tr.cur td{background:rgba(255,255,255,.17)}
+.tr-bd-table tr.cur td:first-child{box-shadow:inset .32em 0 0 var(--orange)}
+.tr-bd-card.tr-focus .tr-bd-table tr.cur td{background:rgba(255,208,46,.3)}
+.tr-bd-table tr.me td, .tr-bd-card.tr-focus .tr-bd-table tr.me.cur td{background:var(--yellow)}
+.tr-bd-table tr.apart td{border-top:.55em solid transparent; background-clip:padding-box}
+.tr-bd-dot{display:inline-block; width:.62em; height:.62em; margin-right:.5em; border-radius:50%; background:var(--teal); vertical-align:.04em}
+.tr-bd-dot.y{background:var(--yellow)} .tr-bd-dot.p{background:var(--pink)}
+.tr-table tr.me .tr-bd-dot{box-shadow:0 0 0 .12em var(--ink)}
+.tr-bd-empty{height:100%; min-height:7em; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.8em; padding:0 1em; text-align:center; font-weight:700; line-height:1.4; color:var(--muted)}
+.tr-bd-empty .err, .tr-bd-status .err{color:#ffb0c6}
+.tr-bd-status{display:flex; justify-content:space-between; align-items:baseline; gap:1em; min-height:1.3em; padding:0 .3em; font-size:.9em; font-weight:700; color:var(--muted); text-shadow:0 .08em .2em rgba(0,0,0,.8)}
+.tr-bd-status b{flex:none; font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.85em; letter-spacing:.06em}
+.tr-pf-info{padding:0 .3em; font-size:.92em; font-weight:600; line-height:1.4; color:var(--muted); text-shadow:0 .08em .2em rgba(0,0,0,.8)}
+.tr-pf-foot{display:flex; gap:.7em; margin-top:.3em}
+.tr-pf-foot .tr-btn{min-width:9em; justify-content:center}
+.tr-pf-foot .tr-btn.tr-focus{transform:scale(1.03)}
+.tr-pf-foot .tr-btn.tr-focus::before{display:none}
+.tr-btn.tr-danger, .tr-btn.tr-danger.tr-focus{background:var(--pink); color:#fff}
+.tr-rw-globe{flex:none; width:1.9em; height:1.9em; display:grid; place-items:center; border-radius:50%; background:var(--teal); color:var(--ink); border:.14em solid var(--ink); font-family:var(--display); font-weight:900; font-style:normal}
+.tr-rw-board.hot .tr-rw-globe{background:var(--yellow)}
 
 /* ------------------------------------------------------------------ multiplayer: session chat + spectator bar */
 .tr-chat{position:absolute; display:flex; flex-direction:column; gap:.4em; width:25em; pointer-events:none; z-index:1}
@@ -1010,6 +1038,21 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-cols h3 span{display:none}
   .tr-items.many{gap:.3em .6em}
   .tr-items.many .tr-item small{font-size:.7em; line-height:1.12}
+  /* leaderboards: the table on the left over the full height, everything else in a column beside it */
+  .tr-boards.tr-left::before{background:linear-gradient(90deg,rgba(8,11,28,.9) 0%,rgba(8,11,28,.78) 70%,rgba(8,11,28,.5) 100%)}
+  .tr-boards .tr-side{width:auto; right:calc(1.2em + var(--sar)); max-width:66em; top:calc(.8em + var(--sat)); display:grid; grid-template-columns:1.45fr 1fr; grid-template-rows:auto auto minmax(0,1fr) auto auto; gap:.4em .8em}
+  .tr-boards .tr-head{grid-column:1 / -1}
+  .tr-bd-card{grid-column:1; grid-row:2 / -1; min-height:0; padding:.35em .5em}
+  .tr-bd-pick{grid-column:2; grid-row:2}
+  .tr-bd-pick .tr-row{flex:1 1 0}
+  .tr-bd-status{grid-column:2; grid-row:3; flex-direction:column; justify-content:flex-start; gap:.4em; padding-top:.2em}
+  .tr-bd-go{grid-column:2; grid-row:4}
+  .tr-bd-foot{grid-column:2; grid-row:5}
+  .tr-bd-table td.n{max-width:8em}
+  /* profile: the name and its button side by side, the rest below */
+  .tr-mp-form > .tr-pf-info{order:6; grid-column:1 / -1; font-size:.85em}
+  .tr-mp-form > .tr-pf-foot{order:7; grid-column:1 / -1; margin-top:0}
+  .tr-pf-foot .tr-btn{height:auto}
   .tr-res-side{flex-basis:18em; gap:.5em}
   .tr-res-rew{gap:.4em}
   .tr-rw-score b{font-size:2.2em}

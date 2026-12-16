@@ -3,10 +3,11 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtTime, isTouch } from '../util.js';
-import { MULTIPLAYER, APP_VERSION } from '../../flags.js';
+import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
+import { Boards, Profile } from './Online.jsx';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
 const STAT_ROWS = [
@@ -57,6 +58,8 @@ function Main({ m, kit }) {
     kit.button('elim', 'Elimination', 'Last place is knocked out on a timer', () => m.pickMode('elimination')),
     kit.button('stunt', 'Stunt Park', 'Tricks, hoops and a score to beat', () => m.pickMode('stunt')),
     kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial')),
+    // The boards are on the server: like multiplayer, visible but not selectable while offline.
+    ONLINE && m.online && kit.button('boards', 'Leaderboards', offline ? 'Offline · needs a network connection' : 'Fastest laps on every track · race their ghosts', () => m.openBoards(), null, { off: offline, skip: isOffline }),
     kit.button('options', 'Options', 'Sound, graphics, driver', () => m.openOptions('main')),
     kit.button('controls', 'Controls', 'Keys and pickups', () => m.openControls('main')),
   ].filter(Boolean);
@@ -406,7 +409,10 @@ function Options({ m, kit, bump }) {
     kit.selector('ghost', 'Time trial ghost', { options: onOff, get: () => store.getSettings().ghost, set: (v) => set('ghost')(!!v) }),
     kit.selector('haptics', 'Vibration', { options: onOff, get: () => store.getSettings().haptics, set: (v) => set('haptics')(!!v) }),
     touchOnly(kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' })),
-    kit.text('name', 'Driver name', { get: () => settings.playerName, set: m.setPlayerName }),
+    // with a profile the name is the one on the leaderboards: it is changed there, where the server can say if it is free
+    ONLINE && m.online && m.online.profile
+      ? kit.action('name', 'Driver name', { value: m.online.profile.name, act: () => m.openProfile('options') })
+      : kit.text('name', 'Driver name', { get: () => settings.playerName, set: m.setPlayerName }),
     pg && 'unlockAll' in pg ? kit.selector('unlock', 'Unlock all paints', { options: onOff, get: () => !!pg.unlockAll, set: (v) => { try { pg.unlockAll = !!v; } catch (e) { /* read-only */ } }, cls: 'tr-unlockall' }) : null,
     updateRow(kit, pwa),
   ].filter(Boolean);
@@ -692,7 +698,7 @@ function Lobby({ m, kit }) {
 }
 
 // ================================================================ layer
-const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby };
+const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile } : null) };
 
 export function Menu({ m, kit, bump }) {
   const S = m.visible ? SCREENS[m.current] : null;

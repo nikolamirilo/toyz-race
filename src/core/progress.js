@@ -1,13 +1,15 @@
 // Player progression: medals (best lap vs target times), Stunt Park scores, car unlocks and paint jobs.
 // Own localStorage key; the UI reads it through the API below (docs/CONTRACT-FEEL.md 5.3).
 
+import { TRACK_RULES } from '../tracks/rules.js';
+
 const KEY = 'toyzrace.progress';
 const RECORDS_KEY = 'toyzrace.records';
 
-// Gold lap targets in seconds: the solo lap of the hard AI (skill 0.88) in the two Amateur-class cars with the
-// highest top speed (Mud Muffin, Brass Knuckle), averaged and rounded. Rookie cars need a great lap for gold, Pro cars
-// get it more easily. Silver and bronze are 8 % and 18 % slower. A track without an entry falls back to 30 s.
-export const LAP_GOLD = { garden: 18.5, kitchen: 19.6, snow: 20.2, toyshop: 25.2, bedroom: 18.3, beach: 22.3 };
+// Gold lap targets in seconds, per track. The numbers live in src/tracks/rules.js (the leaderboard server reads them
+// too); how they were measured is written there. Silver and bronze are 8 % and 18 % slower. A track without an entry
+// falls back to 30 s.
+export const LAP_GOLD = Object.fromEntries(Object.entries(TRACK_RULES).map(([id, r]) => [id, r.goldLap]));
 // Stunt Park targets per track (120 s session). Measured: the race autopilot in Mud Muffin scores about
 // garden 7.5k, kitchen 27k, snow 9.7k, toyshop 28k, bedroom 12.6k, beach 6.8k. Gold asks for about 1.5x that.
 export const STUNT_TARGETS = {

@@ -47,6 +47,15 @@ export function fmtTime(t) {
   return m + ':' + (s < 10 ? '0' : '') + s + '.' + (c < 10 ? '0' : '') + c;
 }
 
+/** Format milliseconds as m:ss.mmm (leaderboards rank by the millisecond, so they show it). */
+export function fmtLap(ms) {
+  if (ms == null || !isFinite(ms) || ms < 0) return '-:--.---';
+  const v = Math.round(ms);
+  const m = Math.floor(v / 60000);
+  const s = Math.floor(v / 1000) % 60;
+  return m + ':' + (s < 10 ? '0' : '') + s + '.' + String(v % 1000).padStart(3, '0');
+}
+
 export function ordinalSuffix(n) {
   const v = n % 100;
   if (v >= 11 && v <= 13) return 'th';

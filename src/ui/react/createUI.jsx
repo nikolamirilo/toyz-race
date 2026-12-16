@@ -23,7 +23,7 @@ import { createOverlays, Pause, Results } from './Overlays.jsx';
 import { createChat, MpLayer } from './Chat.jsx';
 import { PwaLayer } from '../../pwa/PwaLayer.jsx';
 
-function App({ hub, menu, overlays, chat, kit, bump, onMount }) {
+function App({ hub, menu, overlays, chat, kit, bump, onMount, online }) {
   useStore(hub);
   const hudRef = useRef(null);
   const fxRef = useRef(null);
@@ -38,18 +38,19 @@ function App({ hub, menu, overlays, chat, kit, bump, onMount }) {
       {/* multiplayer chat + spectator bar: over the HUD and the lobby, under pause / results */}
       <MpLayer chat={chat} menu={menu} touch={isTouch()} />
       <Pause pause={overlays.pause} kit={kit} />
-      <Results results={overlays.results} kit={kit} />
+      <Results results={overlays.results} kit={kit} online={online} />
       <PwaLayer menu={menu} overlays={overlays} />
     </div>
   );
 }
 
 /** progress: the integrator's medals / unlocks / paints object (CONTRACT-FEEL.md 5.3); may be absent — then nothing is locked. */
+/** online: the online client (src/online/index.js) in a build with the ONLINE flag; absent — no leaderboards, no profile. */
 /**
  * @param {HTMLElement} root
- * @param {{ tracks?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any }} [opts]
+ * @param {{ tracks?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any, online?: any }} [opts]
  */
-export function createUI(root, { tracks = [], cars = [], items = [], handlers = {}, progress = null } = {}) {
+export function createUI(root, { tracks = [], cars = [], items = [], handlers = {}, progress = null, online = null } = {}) {
   // Headless (node) fallback: same API, no DOM.
   if (typeof document === 'undefined' || !root) return createHeadlessUI();
   const store = createStore();
@@ -73,7 +74,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   };
 
   let touchc = null;
-  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress });
+  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress, online });
   const overlays = createOverlays({ handlers, bump });
   const { pause, results } = overlays;
   const sound = (n) => { if (handlers.onUiSound) handlers.onUiSound(n); };
@@ -87,7 +88,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   };
 
   const reactRoot = createRoot(root);
-  flushSync(() => reactRoot.render(<App hub={hub} menu={menu} overlays={overlays} chat={chat} kit={kit} bump={bump} onMount={onMount} />));
+  flushSync(() => reactRoot.render(<App hub={hub} menu={menu} overlays={overlays} chat={chat} kit={kit} bump={bump} onMount={onMount} online={online} />));
 
   // a spectator has no car to drive: no on-screen controls
   const syncTouch = () => touchc.setActive(hud.visible && isTouch() && !menu.visible && !pause.visible && !results.visible && !chat.spectating);
@@ -100,6 +101,8 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   window.addEventListener('offline', onNet);
   // something unlocked / a paint changed: repaint the menu
   if (progress && typeof progress.onChange === 'function') progress.onChange(() => sync(bump));
+  // a lap reached the leaderboard, the profile changed: repaint (answers arrive at any time, so not synchronously)
+  if (online && typeof online.onChange === 'function') online.onChange(bump);
 
   // Exactly one layer owns the keyboard: results > pause > menu. With none visible we do nothing at all.
   const activeLayer = () => (results.visible ? results : pause.visible ? pause : menu.visible ? menu : null);
@@ -130,7 +133,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   let revTimer = 0;
 
   return {
-    /** opts: { joinCode } for screen 'mp' — pre-fills the join form and focuses "Join a game" */
+    /** opts: { joinCode } for screen 'mp' — pre-fills the join form and focuses "Join a game"; { trackId } for 'boards' */
     showMenu(screen = 'title', opts) {
       sync(() => {
         pause.hide();
@@ -236,7 +239,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     // ---- extras beyond the contract
     /** true while menu / pause / results owns the keyboard */
     isCapturingInput() { return !!activeLayer() || chat.typing(); },
-    /** current menu screen name or null: 'title' | 'main' | 'car' | 'track' | 'options' | 'controls' | 'mp' | 'lobby' */
+    /** current menu screen name or null: 'title' | 'main' | 'car' | 'track' | 'options' | 'controls' | 'mp' | 'lobby' | 'boards' | 'profile' */
     getMenuScreen() { return menu.visible ? menu.current : null; },
     /** remembered menu selections: { mode, carId, trackId, laps, opponents, difficulty } */
     getSelection() { return menu.getSelection(); },
