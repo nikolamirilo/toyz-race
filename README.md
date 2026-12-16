@@ -15,6 +15,7 @@ and the cars and tracks are built in code, so the game needs nothing from the ne
 - [Getting started](#getting-started)
 - [Scripts](#scripts)
 - [Multiplayer](#multiplayer)
+- [Online leaderboards](#online-leaderboards)
 - [Deployment](#deployment)
 - [Controls](#controls)
 - [Project structure](#project-structure)
@@ -35,11 +36,16 @@ and the cars and tracks are built in code, so the game needs nothing from the ne
 - **Installable PWA** with offline play and background updates that never interrupt a race.
 - **Online multiplayer** (optional build): host a room, share a 4-letter code or a link, and empty grid slots fill
   with bots.
+- **Online leaderboards** (optional build, needs PostgreSQL): the ten fastest Time Trial laps on every track, a
+  filter by car class, and any lap on a board can be raced as a ghost.
 
 ## Architecture
 
 The app is two separately deployed parts: a static web app and a small WebSocket relay. There is no backend with
-game logic, no database and no accounts. Progress and settings are kept in the browser's `localStorage`.
+game logic. Progress and settings are kept in the browser's `localStorage`, and the game needs no account.
+
+The one optional exception is the leaderboards: the self-hosted Node server can keep player profiles and Time Trial
+lap times in PostgreSQL ([Online leaderboards](#online-leaderboards)). The diagram below shows the setup without it.
 
 ```
 ┌──────────────────────── Player's device (browser / installed PWA) ────────────────────────┐
@@ -165,8 +171,10 @@ Useful URL options:
 | `npm run dev:mp` | Dev server with multiplayer and the LAN relay |
 | `npm run build` | Type-check, then build single player into `dist/` |
 | `npm run build:mp` | Type-check, then build with multiplayer |
+| `npm run dev:online` / `build:online` / `preview:online` | The same with multiplayer and the leaderboard screens. The API needs `DATABASE_URL` |
 | `npm run preview` / `preview:mp` | Serve the built `dist/` with Vite |
-| `npm run serve` / `serve:mp` | Serve `dist/` (plus the LAN relay with `:mp`) with `server/standalone.js` |
+| `npm run serve` / `serve:mp` | Serve `dist/` (plus the LAN relay with `:mp`) with `server/standalone.js`. With `DATABASE_URL` set it also serves the leaderboard API |
+| `npm run test:api` | Test the name rules, the lap checks and, with `TEST_DATABASE_URL`, the leaderboard API |
 | `npm run typecheck` | Run `tsc` over `src/` (browser) and `server/` + `vite.config.js` (node) |
 | `npm run relay:dev` | Run the Cloudflare relay locally (`wrangler dev`) |
 | `npm run relay:deploy` | Deploy the Cloudflare relay |
@@ -196,6 +204,30 @@ Both relays speak the same protocol, so one client build works with either.
 | Page | http | https (needed for screen wake lock on phones) |
 
 The client connects to `VITE_RELAY_URL` if it is set, otherwise to the page's own origin.
+
+## Online leaderboards
+
+Player profiles and Time Trial leaderboards are optional and off by default. They need the self-hosted Node server
+(`server/standalone.js`) and a PostgreSQL database; the Vercel and Cloudflare setups cannot run them.
+
+| Switch | When it is read | What it does |
+| --- | --- | --- |
+| `VITE_ONLINE=1` | at build time | Puts the leaderboard and profile screens into the game |
+| `DATABASE_URL=postgres://…` | when the server starts | The server offers the API under `/api` and creates its tables |
+
+```bash
+npm run build:online
+```
+
+```bash
+DATABASE_URL=postgres://user:password@127.0.0.1:5432/toyz npm run serve:mp
+```
+
+- A profile is a unique name and a secret token kept on the device. There is no email and no password.
+- Every finished Time Trial lap is checked by the server against its ghost recording before it goes on a board.
+- Laps driven offline wait on the device and are sent later.
+
+Setup on Coolify, the schema, the API and how to moderate a board are in [docs/DATABASE.md](docs/DATABASE.md).
 
 ## Deployment
 
@@ -239,6 +271,7 @@ Then redeploy, because Vite reads these values at build time.
 - **Everything on Cloudflare:** `cloud/wrangler.full.jsonc` serves the built game and the relay from one Worker
   (`npm run cloud:deploy:full`).
 - **Self-hosted:** `npm run build:mp` and then `npm run serve:mp` serve the game and the relay from one Node process.
+  This is the setup that can also run the [leaderboards](#online-leaderboards).
 
 ### Limits
 
@@ -273,7 +306,7 @@ A connected gamepad also works for driving.
 ├── index.html               page shell
 ├── src/
 │   ├── main.js              ties everything together: game state, main loop, race wiring, lobby
-│   ├── flags.js             build-time flags (MULTIPLAYER, app version)
+│   ├── flags.js             build-time flags (MULTIPLAYER, ONLINE, app version)
 │   ├── core/                renderer and post-processing, camera, input, adaptive resolution, frame-rate limit,
 │   │                        skid marks, trails, ghosts, saved progress, glTF model loading
 │   ├── tracks/              the six tracks and the track builder (road, branches, ramps, surfaces)
@@ -283,9 +316,11 @@ A connected gamepad also works for driving.
 │   ├── ui/                  React UI (menus, HUD, overlays, touch controls) and a headless fallback
 │   ├── audio/               synthesised sound effects and music
 │   ├── net/                 multiplayer WebSocket client
+│   ├── online/              leaderboard client: profile, lap upload queue, boards and ghosts
 │   ├── pwa/                 service worker registration and update notices
 │   └── types/               shared type contracts and the relay protocol
-├── server/                  LAN relay (relay.js) and standalone server for dist/ (standalone.js)
+├── server/                  LAN relay (relay.js), standalone server for dist/ (standalone.js), and the
+│                            leaderboard API on PostgreSQL (api.js, db.js, migrations/)
 ├── cloud/                   hosted relay: Cloudflare Worker + Durable Objects
 ├── public/                  icons, web manifest, screenshots
 ├── models/                  Blender glTF sources (optimised into public/models/)
@@ -328,6 +363,13 @@ node src/tracks/_verify.mjs
 node server/_test.mjs
 ```
 
+The leaderboard tests check the name rules and the lap checks on their own. With a scratch PostgreSQL database in
+`TEST_DATABASE_URL` they also test the API and the game's client against it, in a schema they create and drop:
+
+```bash
+TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/toyz_test node server/_api_test.mjs
+```
+
 ```bash
 node scripts/_models_test.mjs
 ```
@@ -348,4 +390,4 @@ npm --prefix cloud run check
 | [docs/CONTRACT-NET.md](docs/CONTRACT-NET.md) | Multiplayer model and messages |
 | [docs/MODELS.md](docs/MODELS.md) | Blender → glTF model pipeline, scale and budgets |
 | [cloud/README.md](cloud/README.md) | Deploying and running the Cloudflare relay |
-| [docs/DATABASE.md](docs/DATABASE.md) | Proposal, not built yet: PostgreSQL, leaderboards, match history, cloud save |
+| [docs/DATABASE.md](docs/DATABASE.md) | PostgreSQL: profiles and leaderboards (built), setup on Coolify; match history and cloud save (proposal) |
