@@ -88,8 +88,8 @@ export class RaceCore {
    * @param {import('../types/contracts.js').RaceOptions} opts { scene, track, playerCarId, playerName, laps, opponents, difficulty, mode }
    *   extras: random (rng fn), autopilot (bool: AI drives the player car from the start — attract mode),
    *           playerGridSlot (number, default last occupied slot; 0 in time trial),
-   *           items (false: no pickup crates)
-   *   multiplayer (CONTRACT-NET.md): net: { role: 'host', localId, remotes: [{ id, name, carId }] }
+   *           items (false: no pickup crates), playerBuild (parts fitted in the garage, src/cars/tuning.js)
+   *   multiplayer (CONTRACT-NET.md): net: { role: 'host', localId, remotes: [{ id, name, carId, build? }] }
    *                                  net: { role: 'client', localId, roster }   (roster = host's getRoster())
    * @param {import('../types/contracts.js').RaceDeps} deps { Car, AIDriver, CARS, resolveCarCollisions }
    */
@@ -181,6 +181,7 @@ export class RaceCore {
 
     // --- cars
     const defs = CARS && CARS.length ? CARS : [{ id: playerCarId, name: String(playerCarId) }];
+    this._playerBuild = opts.playerBuild || null;
     if (this._replica) {
       this._net = new ClientNet(this, netCfg);
       this._buildFromRoster(netCfg, defs, grid);
@@ -190,6 +191,7 @@ export class RaceCore {
     const popt = { name: playerName, isPlayer: true };
     if (opts.playerColor != null) popt.color = opts.playerColor;
     if (opts.playerAccent != null) popt.accent = opts.playerAccent;
+    if (opts.playerBuild) popt.build = opts.playerBuild;
     const player = new Car(pid, popt);
     this.player = player;
     this._pst = this._addCar(player, null);
@@ -207,7 +209,7 @@ export class RaceCore {
         // two humans in the same model: give the later one a different paint job
         let color;
         if (colors.has(String(def.color || '').toLowerCase())) color = ALT_COLORS.find((c) => !colors.has(c)) || undefined;
-        const car = new Car(cid, { name: String(r.name || 'Player').slice(0, 24), isPlayer: false, color });
+        const car = new Car(cid, { name: String(r.name || 'Player').slice(0, 24), isPlayer: false, color, build: r.build || undefined });
         colors.add(String(car.color || color || def.color || '').toLowerCase());
         taken.add(cid);
         const st = this._addCar(car, null);
@@ -341,7 +343,9 @@ export class RaceCore {
     roster.forEach((e, i) => {
       const cid = defs.some((c) => c.id === e.carId) ? e.carId : defs[0].id;
       const mine = !local && cfg.localId != null && e.netId === cfg.localId;
-      const car = new Car(cid, { name: String(e.name || 'Racer').slice(0, 24), isPlayer: mine, color: typeof e.color === 'string' ? e.color : undefined });
+      // the client's own car runs on its own build; the others wear theirs (paint, parts, power visuals)
+      const build = mine ? this._playerBuild || e.build : e.build;
+      const car = new Car(cid, { name: String(e.name || 'Racer').slice(0, 24), isPlayer: mine, color: typeof e.color === 'string' ? e.color : undefined, build: build && typeof build === 'object' ? build : undefined });
       const st = this._addCar(car, null);
       st.human = e.kind === 'human';
       st.netId = e.netId != null ? e.netId : null;
@@ -360,7 +364,7 @@ export class RaceCore {
   }
 
   // ------------------------------------------------------------- multiplayer API
-  /** JSON roster in grid order: [{ index, name, carId, kind: 'human'|'bot', netId|null, color, slot }] */
+  /** JSON roster in grid order: [{ index, name, carId, kind: 'human'|'bot', netId|null, color, slot, build|null }] */
   getRoster() {
     return this.states.slice().sort((a, b) => a.gridSlot - b.gridSlot).map((st) => ({
       index: st.index,
@@ -370,6 +374,7 @@ export class RaceCore {
       netId: st.netId != null ? st.netId : null,
       color: st.car.color || (st.car.def && st.car.def.color) || null,
       slot: st.gridSlot,
+      build: st.car.build || null,
     }));
   }
 
@@ -469,7 +474,7 @@ export class RaceCore {
       itemLevel: st.item && st.itemLevel > 1 ? 2 : 1,
       meter: st.meter,
       meterReady: st.meterReady,
-      special: this.meterOn ? powerFor(car.def && car.def.id) : null,   // null: no meter in this race (time trial)
+      special: this.meterOn ? powerFor(car.def && (car.def.powerCar || car.def.id)) : null,   // null: no meter in this race (time trial)
       draft: st.draft,
       score: st.score,
       combo: st.combo,
@@ -1472,7 +1477,7 @@ export class RaceCore {
   /** spend the full style meter on the car's signature power */
   _special(st) {
     if (!this.meterOn || !st.meterReady || this.state === 'countdown' || st.finished || st.eliminated) return null;
-    const power = powerFor(st.car.def && st.car.def.id);
+    const power = powerFor(st.car.def && (st.car.def.powerCar || st.car.def.id));
     if (power && power.id) this._used(st, power.id);
     if (!this.powers.use(st)) return null;
     st.meter = 0;
@@ -1488,7 +1493,7 @@ export class RaceCore {
    */
   _remoteSpecial(st) {
     if (this.state === 'countdown' || st.finished || st.eliminated) return;
-    const power = powerFor(st.car.def && st.car.def.id);
+    const power = powerFor(st.car.def && (st.car.def.powerCar || st.car.def.id));
     if (power && power.id) this._used(st, power.id);
     st.pwNetUntil = this.time + 6; // every power lasts at most 5 s, fire patches burn a little longer
     this.powers.use(st, null, true);
@@ -1531,7 +1536,7 @@ export class RaceCore {
   /** host: a hit reported by the machine that runs `by`'s power (race/net.js 'H'); numbers come from the network */
   _netPowerHit(by, o, kind, a) {
     if (!by || !o || o === by || !(this.time < by.pwNetUntil) || o.eliminated) return;
-    const id = powerFor(by.car.def && by.car.def.id).id;
+    const id = powerFor(by.car.def && (by.car.def.powerCar || by.car.def.id)).id;
     const n = (i, lo, hi) => { const v = +a[i]; return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0; };
     if (kind === 1) {
       const time = n(0, 0, MAX_SLOW_TIME), factor = n(1, 0.4, 1);

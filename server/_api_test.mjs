@@ -19,6 +19,10 @@ import { checkLap, BOOST_TOP, LAP_FLOOR } from './lapcheck.js';
 import { connect, migrate } from './db.js';
 import { createApi, apiDisabled, BOARD_SIZE } from './api.js';
 import { createStandaloneServer } from './standalone.js';
+import { attachRelay } from './relay.js';
+import WebSocket from 'ws';
+import { DROPS, matchDrops, singleDrops, cleanClaim } from '../src/online/rewards.js';
+import { PARTS, POWER_PRICE, PAINT_PRICE } from '../src/cars/tuning.js';
 import { TRACK_RULES } from '../src/tracks/rules.js';
 import { TRACKS, buildTrack } from '../src/tracks/index.js';
 import * as carsModule from '../src/cars/index.js';
@@ -285,9 +289,9 @@ if (!DB_URL) {
 
   await test('migrations create the tables once', async () => {
     const tables = (await sql`select table_name from information_schema.tables where table_schema = ${schema} order by 1`).map((r) => r.table_name);
-    assert.deepEqual(tables, ['lap_records', 'players', 'schema_migrations']);
+    assert.deepEqual(tables, ['drop_events', 'garage', 'lap_records', 'match_entries', 'matches', 'player_saves', 'players', 'schema_migrations']);
     assert.deepEqual(await migrate(sql), []);
-    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 2);
+    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 5);
   });
 
   let ana, bo;
@@ -494,6 +498,236 @@ if (!DB_URL) {
       assert.equal((await T.call('POST', '/api/players', { body: { name: 'Proxy3' }, ...from('198.51.100.1') })).status, 429);
     } finally { await T.stop(); }
   });
+  // ---- oil drops, the garage, cloud saves and the match history
+  {
+    const D = await startApi({});
+    const mk = async (name) => { const r = await D.call('POST', '/api/players', { body: { name } }); assert.equal(r.status, 201, JSON.stringify(r.body)); return r.body; };
+    const balance = async (pl) => (await sql`select drops from players where id = ${pl.id}`)[0].drops;
+    const ledger = async (pl) => (await sql`select coalesce(sum(amount), 0)::int as n from drop_events where player_id = ${pl.id}`)[0].n;
+    const give = async (pl, n) => { await sql`insert into drop_events (player_id, amount, reason, ref) values (${pl.id}, ${n}, 'single', ${'test-' + crypto.randomUUID()})`; await sql`update players set drops = drops + ${n} where id = ${pl.id}`; };
+
+    await test('a new profile starts with the welcome drops, and the profile tells the balance', async () => {
+      const p = await mk('Drip');
+      assert.equal(p.drops, DROPS.welcome);
+      assert.equal((await D.call('GET', '/api/me', { token: p.token })).body.drops, DROPS.welcome);
+      assert.equal(await ledger(p), DROPS.welcome);
+    });
+    await test('progress on a board pays drops: a better lap once a track a day, the top 10 and first place once', async () => {
+      const lap = honest.kitchen;
+      await sql`delete from lap_records where track_id = 'kitchen'`; // an empty board (the board tests above filled it)
+      const cy = await mk('Cyan');
+      const dee = await mk('Deep');
+      const post = async (pl, l) => { const r = await D.call('POST', '/api/laps', { token: pl.token, body: l }); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+      let r = await post(cy, stretch(lap, 1.1)); // first on an empty board
+      assert.deepEqual([r.rank, r.drops.earned, r.drops.why], [1, DROPS.pb + DROPS.top10 + DROPS.record, ['pb', 'top10', 'record']]);
+      assert.equal(r.drops.balance, DROPS.welcome + DROPS.pb + DROPS.top10 + DROPS.record);
+      r = await post(cy, stretch(lap, 1.05)); // better again the same day, and still first: nothing more
+      assert.deepEqual([r.rank, r.drops.earned], [1, 0]);
+      r = await post(cy, stretch(lap, 1.2)); // slower: not kept, nothing
+      assert.deepEqual([r.kept, r.drops.earned], [false, 0]);
+      r = await post(dee, stretch(lap, 1.08)); // second
+      assert.deepEqual([r.rank, r.drops.earned, r.drops.why], [2, DROPS.pb + DROPS.top10, ['pb', 'top10']]);
+      r = await post(dee, lap); // takes first place
+      assert.deepEqual([r.rank, r.drops.earned, r.drops.why], [1, DROPS.record, ['record']]);
+      assert.equal(await balance(dee), await ledger(dee));
+      assert.equal(await balance(cy), await ledger(cy));
+    });
+    await test('the garage: parts cost drops, are bought once and in order, and only owned parts can be fitted', async () => {
+      const eve = await mk('Evie');
+      const buy = (slot, id, carId = 'pipsqueak') => D.call('POST', '/api/me/garage/buy', { token: eve.token, body: { carId, slot, id } });
+      const fit = (build, carId = 'pipsqueak') => D.call('PUT', '/api/me/garage/' + carId, { token: eve.token, body: { build } });
+      assert.deepEqual((await D.call('GET', '/api/me/garage', { token: eve.token })).body, { drops: DROPS.welcome, cars: {} });
+      assert.equal((await D.call('GET', '/api/me/garage')).status, 401);
+      let r = await buy('engine', 'stage2');
+      assert.deepEqual([r.status, r.body.error, r.body.needs], [409, 'needs_part', 'stage1']);
+      const stage1 = PARTS.engine.find((x) => x.id === 'stage1').price;
+      r = await buy('engine', 'stage1');
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual([r.body.drops, r.body.price, r.body.car.owned.engine], [DROPS.welcome - stage1, stage1, ['stage1']]);
+      assert.equal((await buy('engine', 'stage1')).body.error, 'owned');
+      r = await buy('boost', 'turbo');
+      assert.deepEqual([r.status, r.body.error, r.body.drops], [409, 'not_enough', DROPS.welcome - stage1]);
+      assert.equal((await buy('engine', 'stage9')).status, 400);
+      assert.equal((await buy('roof', 'x')).status, 400);
+      assert.equal((await buy('engine', 'stage1', 'nocar')).status, 400);
+      // fitting: owned parts only, per car
+      r = await fit({ engine: 'stage1' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.car.build.engine, 'stage1');
+      r = await fit({ engine: 'stage1', boost: 'turbo' });
+      assert.deepEqual([r.status, r.body.error, r.body.missing], [409, 'not_owned', { slot: 'boost', id: 'turbo' }]);
+      assert.equal((await fit({ engine: 'stage1' }, 'needlenine')).status, 409); // bought for another car
+      assert.equal((await fit({ power: 'pipsqueak' })).status, 200); // a car's own power is free
+      // another car's power and the paint shop
+      await give(eve, 1000);
+      assert.equal((await buy('power', 'needlenine')).body.price, POWER_PRICE);
+      assert.equal((await buy('paint', '')).body.price, PAINT_PRICE);
+      const paint = { color: '#7a3ff2', accent: '#1e1e24', finish: 'pearl' };
+      r = await fit({ engine: 'stage1', power: 'needlenine', paint });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const g = (await D.call('GET', '/api/me/garage', { token: eve.token })).body;
+      assert.deepEqual(g.cars.pipsqueak.build, { engine: 'stage1', boost: 'none', spoiler: 'none', wheels: 'stock', power: 'needlenine', paint });
+      assert.deepEqual(g.cars.pipsqueak.owned, { engine: ['stage1'], boost: [], spoiler: [], wheels: [], power: ['needlenine'], paint: true });
+      assert.equal(g.drops, await ledger(eve));
+      const buys = await sql`select amount, ref from drop_events where player_id = ${eve.id} and reason = 'buy' order by id`;
+      assert.deepEqual(buys.map((x) => [x.amount, x.ref]), [[-stage1, 'pipsqueak:engine:stage1'], [-POWER_PRICE, 'pipsqueak:power:needlenine'], [-PAINT_PRICE, 'pipsqueak:paint:shop']]);
+    });
+    await test('two purchases at once cannot spend the same drops twice', async () => {
+      const fay = await mk('Fayy');
+      const lip = PARTS.spoiler.find((x) => x.id === 'lip').price;
+      await sql`update players set drops = ${lip} where id = ${fay.id}`;
+      const rs = await Promise.all(['pipsqueak', 'needlenine', 'brassknuckle'].map((carId) =>
+        D.call('POST', '/api/me/garage/buy', { token: fay.token, body: { carId, slot: 'spoiler', id: 'lip' } })));
+      assert.deepEqual(rs.map((x) => x.status).sort(), [200, 409, 409]);
+      assert.equal(await balance(fay), 0);
+    });
+    await test('single-player races pay a little, once each, up to the daily cap', async () => {
+      const gus = await mk('Gusto');
+      const claim = (id, extra = {}) => ({ id, mode: 'race', position: 1, total: 6, finished: true, medal: null, ...extra });
+      const first = claim('race-000001', { medal: 'gold' });
+      let r = await D.call('POST', '/api/me/claims', { token: gus.token, body: { claims: [first, { id: 'bad id!', mode: 'race' }] } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual([r.body.earned, r.body.settled], [singleDrops(cleanClaim(first)), ['race-000001']]);
+      assert.equal(singleDrops(cleanClaim(first)), DROPS.single[0] + DROPS.medal);
+      r = await D.call('POST', '/api/me/claims', { token: gus.token, body: { claims: [first] } }); // the same race again
+      assert.deepEqual([r.body.earned, r.body.settled], [0, ['race-000001']]);
+      const many = Array.from({ length: 20 }, (_, i) => claim('race-1' + String(i).padStart(5, '0')));
+      r = await D.call('POST', '/api/me/claims', { token: gus.token, body: { claims: many } });
+      assert.equal(r.body.earned, DROPS.cap.single - singleDrops(cleanClaim(first)));
+      assert.equal(r.body.settled.length, 20); // past the cap a claim is settled and pays nothing
+      assert.equal(r.body.drops, DROPS.welcome + DROPS.cap.single);
+      assert.equal((await D.call('POST', '/api/me/claims', { body: { claims: [first] } })).status, 401);
+    });
+    await test('cloud save: one progress object per player, replaced by each save', async () => {
+      const hal = await mk('Halo');
+      assert.deepEqual((await D.call('GET', '/api/me/save', { token: hal.token })).body, { progress: null, updatedAt: null });
+      let r = await D.call('PUT', '/api/me/save', { token: hal.token, body: { progress: { v: 1, races: 3 } } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      await D.call('PUT', '/api/me/save', { token: hal.token, body: { progress: { v: 1, races: 4, wins: 1 } } });
+      r = await D.call('GET', '/api/me/save', { token: hal.token });
+      assert.deepEqual(r.body.progress, { v: 1, races: 4, wins: 1 });
+      assert.ok(r.body.updatedAt);
+      assert.equal((await D.call('PUT', '/api/me/save', { token: hal.token, body: { progress: [1] } })).status, 400);
+      assert.equal((await D.call('PUT', '/api/me/save', { token: hal.token, body: { progress: { pad: 'x'.repeat(70 * 1024) } } })).status, 413);
+      assert.equal((await D.call('GET', '/api/me/save')).status, 401);
+    });
+    let ivy, jon;
+    await test('a multiplayer race is saved with its standings and pays the players with a profile', async () => {
+      ivy = await mk('Ivy');
+      jon = await mk('Jonny');
+      const started = new Date(Date.now() - 60000);
+      const entries = [
+        { playerId: ivy.id, name: 'Ivy', isBot: false, carId: 'needlenine', finished: true, finishMs: 95000, bestLapMs: 30500, lapsDone: 3 },
+        { playerId: null, name: 'Guest', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 99000, bestLapMs: 31000, lapsDone: 3 },
+        { playerId: jon.id, name: 'Jonny', isBot: false, carId: 'brassknuckle', finished: false, estimated: true, finishMs: 120000, bestLapMs: 33000, lapsDone: 2 },
+        { playerId: null, name: 'Bot', isBot: true, carId: 'pipsqueak', finished: true, finishMs: 101000, bestLapMs: 32000, lapsDone: 3 },
+      ];
+      const saved = await D.api.recordMatch({ roomCode: 'ABCD', startedAt: started, trackId: 'garden', laps: 3, difficulty: 2, hostId: ivy.id, entries });
+      assert.ok(saved && saved.matchId > 0);
+      const pay = Object.fromEntries(saved.rewards.map((x) => [x.playerId, x.drops]));
+      assert.deepEqual(pay, { [ivy.id]: matchDrops({ position: 1, finished: true }), [jon.id]: DROPS.matchDnf });
+      let r = await D.call('GET', '/api/me/matches', { token: ivy.token });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.more, false);
+      const m = r.body.matches[0];
+      assert.deepEqual([m.id, m.trackId, m.position, m.cars, m.humans, m.carId, m.finished, m.finishMs, m.bestLapMs, m.fastestLapMs, m.drops],
+        [saved.matchId, 'garden', 1, 4, 3, 'needlenine', true, 95000, 30500, 30500, DROPS.match[0]]);
+      r = await D.call('GET', '/api/matches/' + saved.matchId, { token: jon.token });
+      assert.deepEqual(r.body.entries.map((e) => [e.position, e.name, e.isBot, e.you]), [[1, 'Ivy', false, false], [2, 'Guest', false, false], [3, 'Jonny', false, true], [4, 'Bot', true, false]]);
+      assert.equal((await D.call('GET', '/api/matches/999999')).status, 404);
+      assert.equal((await D.call('GET', '/api/me/matches')).status, 401);
+    });
+    await test('a race with one human, or too short to have been driven, is saved but pays nothing', async () => {
+      const solo = await D.api.recordMatch({ roomCode: 'SOLO', startedAt: new Date(Date.now() - 60000), trackId: 'garden', laps: 3, difficulty: 2,
+        entries: [{ playerId: ivy.id, name: 'Ivy', isBot: false, carId: 'needlenine', finished: true }, { playerId: null, name: 'Bot', isBot: true, carId: 'pipsqueak', finished: true }] });
+      assert.deepEqual(solo.rewards.map((x) => x.drops), [0]);
+      const quick = await D.api.recordMatch({ roomCode: 'FAST', startedAt: new Date(Date.now() - 5000), trackId: 'garden', laps: 3, difficulty: 2,
+        entries: [{ playerId: ivy.id, name: 'Ivy', isBot: false, carId: 'needlenine', finished: true }, { playerId: jon.id, name: 'Jonny', isBot: false, carId: 'pipsqueak', finished: true }] });
+      assert.deepEqual(quick.rewards.map((x) => x.drops), [0, 0]);
+      const list = (await D.call('GET', '/api/me/matches', { token: ivy.token })).body.matches;
+      assert.deepEqual(list.map((x) => x.drops), [0, 0, DROPS.match[0]]);
+    });
+    await test('match drops stop at the daily cap, and the history pages back', async () => {
+      const kim = await mk('Kimmy');
+      const lee = await mk('Leely');
+      let paid = 0;
+      for (let i = 0; i < 16; i++) {
+        const s = await D.api.recordMatch({ roomCode: 'CAPS', startedAt: new Date(Date.now() - 60000), trackId: 'beach', laps: 2, difficulty: 1,
+          entries: [{ playerId: kim.id, name: 'Kimmy', isBot: false, carId: 'needlenine', finished: true }, { playerId: lee.id, name: 'Leely', isBot: false, carId: 'pipsqueak', finished: true }] });
+        paid += s.rewards.find((x) => x.playerId === kim.id).drops;
+      }
+      assert.equal(paid, DROPS.cap.match);
+      const p1 = (await D.call('GET', '/api/me/matches', { token: kim.token })).body;
+      assert.deepEqual([p1.matches.length, p1.more], [20 > 16 ? 16 : 20, false]);
+      const extra = await D.api.recordMatch({ roomCode: 'MORE', startedAt: new Date(), trackId: 'beach', laps: 2, difficulty: 1,
+        entries: Array.from({ length: 5 }, () => ({ playerId: kim.id, name: 'Kimmy', isBot: false, carId: 'needlenine', finished: true })) });
+      assert.equal(extra.rewards.length, 1); // one player in a race once, however the host lists it
+      for (let i = 0; i < 4; i++) await D.api.recordMatch({ roomCode: 'MORE', startedAt: new Date(), trackId: 'beach', laps: 2, difficulty: 1, entries: [{ playerId: kim.id, name: 'Kimmy', isBot: false, carId: 'needlenine', finished: true }] });
+      const a = (await D.call('GET', '/api/me/matches', { token: kim.token })).body;
+      assert.deepEqual([a.matches.length, a.more], [20, true]);
+      const b = (await D.call('GET', '/api/me/matches?before=' + a.matches[19].id, { token: kim.token })).body;
+      assert.deepEqual([b.matches.length, b.more], [1, false]);
+    });
+    await test('relay: races of players with a token are saved, and each hears what it paid', async () => {
+      const server = http.createServer();
+      const relay = attachRelay(server, { path: '/mp', authenticate: D.api.authenticate, onResult: D.api.recordMatch });
+      await new Promise((r) => server.listen(0, '127.0.0.1', () => r(undefined)));
+      const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+      const open = async (first) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/mp`);
+        const inbox = [];
+        ws.on('message', (d) => inbox.push(JSON.parse(d.toString())));
+        await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
+        ws.send(JSON.stringify(first));
+        const next = async (pred, ms = 3000) => {
+          for (let i = 0; i < ms / 20; i++) { const k = inbox.findIndex(pred); if (k >= 0) return inbox.splice(k, 1)[0]; await new Promise((r) => setTimeout(r, 20)); }
+          return null;
+        };
+        const w = await next((m) => m.t === 'welcome');
+        return { ws, inbox, next, id: w.id, code: w.code, send: (o) => ws.send(JSON.stringify(o)) };
+      };
+      try {
+        const host = await open({ t: 'host', name: 'Ivy', meta: {}, auth: ivy.token });
+        const guest = await open({ t: 'join', code: host.code, name: 'Imposter', meta: {}, auth: jon.token });
+        const anon = await open({ t: 'join', code: host.code, name: 'Anon', meta: {}, auth: 'not-a-real-token-at-all-000' });
+        // the relay shows the profile's name, not the one the client sent
+        const named = await host.next((m) => m.t === 'peers' && m.peers.some((x) => x.name === 'Jonny'));
+        assert.ok(named, 'the joiner shows up under its profile name');
+        // a result before the race was locked is ignored
+        const entries = [
+          { netId: guest.id, name: 'Jonny', carId: 'pipsqueak', kind: 'human', finished: true, estimated: false, finishMs: 90000, bestLapMs: 29000, lapsDone: 3 },
+          { netId: host.id, name: 'Ivy', carId: 'needlenine', kind: 'human', finished: true, estimated: false, finishMs: 91000, bestLapMs: 29500, lapsDone: 3 },
+          { netId: anon.id, name: 'Anon', carId: 'pipsqueak', kind: 'human', finished: true, estimated: false, finishMs: 95000, bestLapMs: 30000, lapsDone: 3 },
+          { netId: null, name: 'Bot', carId: 'pipsqueak', kind: 'bot', finished: false, estimated: true, finishMs: 99000, bestLapMs: 31000, lapsDone: 2 },
+        ];
+        const count = async () => (await sql`select count(*)::int as n from matches where room_code = ${host.code}`)[0].n;
+        host.send({ t: 'result', trackId: 'garden', laps: 3, difficulty: 2, entries });
+        await new Promise((r) => setTimeout(r, 200));
+        assert.equal(await count(), 0);
+        host.send({ t: 'room', patch: { locked: true } });
+        await host.next((m) => m.t === 'room' && m.room.locked === true);
+        relay.rooms.get(host.code).race.startedAt = new Date(Date.now() - 60000); // as if three laps had been driven
+        guest.send({ t: 'result', trackId: 'garden', laps: 3, difficulty: 2, entries }); // not the host: ignored
+        host.send({ t: 'result', trackId: 'garden', laps: 3, difficulty: 2, entries });
+        host.send({ t: 'result', trackId: 'garden', laps: 3, difficulty: 2, entries }); // twice: saved once
+        const rg = await guest.next((m) => m.t === 'reward');
+        const rh = await host.next((m) => m.t === 'reward');
+        assert.ok(rg && rh, 'both players with a profile hear about the reward');
+        assert.deepEqual([rg.drops, rh.drops], [DROPS.match[0], DROPS.match[1]]);
+        assert.equal(rg.matchId, rh.matchId);
+        assert.equal(rg.balance, await balance(jon));
+        assert.equal(await anon.next((m) => m.t === 'reward', 300), null);
+        assert.equal(await count(), 1);
+        const rows = await sql`select position, name, player_id, is_bot from match_entries where match_id = ${rg.matchId} order by position`;
+        assert.deepEqual(rows.map((x) => [x.position, x.name, x.player_id, x.is_bot]), [[1, 'Jonny', jon.id, false], [2, 'Ivy', ivy.id, false], [3, 'Anon', null, false], [4, 'Bot', null, true]]);
+        assert.equal((await sql`select host_id from matches where id = ${rg.matchId}`)[0].host_id, ivy.id);
+      } finally {
+        relay.close();
+        await new Promise((r) => server.close(() => r(undefined)));
+      }
+    });
+    await D.stop();
+  }
   // ---- the game's side: src/online/index.js against the real API
   {
     const C = await startApi({});

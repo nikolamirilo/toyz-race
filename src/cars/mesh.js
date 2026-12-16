@@ -1063,6 +1063,56 @@ function buildArmor(b, C, A) {
   };
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Garage parts (src/cars/tuning.js) drawn on any of the designs above: a spoiler fitted to the tail of the body, and
+// other wheels. The body is measured from the paint geometry the design produced, so the 16 designs need no change.
+const SPOILERS = {
+  lip: { lift: 0.0, chord: 0.12, thick: 0.035, width: 0.82, struts: 0, plates: false },
+  wing: { lift: 0.16, chord: 0.22, thick: 0.035, width: 0.9, struts: 0.03, plates: false },
+  gt: { lift: 0.27, chord: 0.28, thick: 0.04, width: 1.04, struts: 0.035, plates: true },
+};
+const WHEEL_STYLES = {
+  sport: { r: 1, w: 1, rim: '#e8c547', hub: '#1c1f25', knobbly: false },
+  chunky: { r: 1.1, w: 1.2, rim: '#2a2d33', hub: null, knobbly: true },
+  slick: { r: 1, w: 1.3, rim: '#1e1e24', hub: '#d5dae2', knobbly: false },
+};
+
+/** The tail of the body: { x (half width), y (top of the body near the tail), z (rear end) }. */
+function measureTail(b) {
+  const list = b.buckets.paint || [];
+  let minZ = Infinity, maxX = 0;
+  for (const p of list) {
+    const a = p.g.attributes.position;
+    for (let i = 0; i < a.count; i++) { const z = a.getZ(i); if (z < minZ) minZ = z; const x = Math.abs(a.getX(i)); if (x > maxX) maxX = x; }
+  }
+  if (!isFinite(minZ)) return { x: 0.5, y: 0.5, z: -1 };
+  let y = 0;
+  for (const p of list) {
+    const a = p.g.attributes.position;
+    for (let i = 0; i < a.count; i++) if (a.getZ(i) < minZ + 0.3 && Math.abs(a.getX(i)) < maxX * 0.8) y = Math.max(y, a.getY(i));
+  }
+  return { x: Math.min(0.62, maxX), y: y || 0.5, z: minZ };
+}
+
+/** Adds the fitted parts to a design: changes `info.wheels`, puts the spoiler into the builder's buckets. */
+function addParts(b, info, parts, C, A) {
+  const sp = SPOILERS[parts.spoiler];
+  if (sp) {
+    const t = measureTail(b);
+    const w = t.x * 2 * sp.width;
+    const y = t.y + sp.lift;
+    const z = t.z + sp.chord * 0.5 + 0.02;
+    b.box(w, sp.thick, sp.chord, 0, y + sp.thick / 2, z, A, 'paint', -0.12);
+    if (sp.struts) b.mirror((s) => b.box(sp.struts, sp.lift + 0.02, sp.chord * 0.5, s * w * 0.3, t.y + sp.lift / 2, z, DARK, 'trim'));
+    if (sp.plates) b.mirror((s) => b.box(0.025, 0.12, sp.chord + 0.06, s * (w / 2 + 0.012), y + 0.02, z, C));
+  }
+  const ws = WHEEL_STYLES[parts.wheels];
+  if (ws && info.wheels) {
+    const one = (s) => ({ ...s, r: +(s.r * ws.r).toFixed(3), w: +(s.w * ws.w).toFixed(3) });
+    info.wheels = { ...info.wheels, front: one(info.wheels.front), rear: one(info.wheels.rear), rim: ws.rim, hub: ws.hub || A, knobbly: ws.knobbly };
+  }
+}
+
 const BUILDERS = {
   kart: buildKart, buggy: buildBuggy, van: buildVan, rally: buildRally,
   monster: buildMonster, muscle: buildMuscle, formula: buildFormula, future: buildFuture,
@@ -1095,7 +1145,8 @@ function caliperColor(A) {
  * `group.userData.materials` so the caller can fade them.
  * `opts.finish`: paint finish (FINISHES key; default: the finish of the matching paint in defs.js).
  * `opts.detail`: 'low' | 'medium' | 'high' for this mesh only (default: setCarDetail). `opts.blob === false`: no
- * contact shadow (portraits draw their own).
+ * contact shadow (portraits draw their own). `opts.parts`: a build from the garage (src/cars/tuning.js); its spoiler
+ * and wheels are drawn.
  */
 export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   const def = getCarDef(carId);
@@ -1104,6 +1155,7 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   const A = accentOverride || def.accent;
   const b = new Builder();
   const info = (BUILDERS[def.type] || buildRally)(b, C, A);
+  if (opts && opts.parts) addParts(b, info, opts.parts, C, A);
   const M = ghost ? ghostMats(opts.opacity > 0 ? +opts.opacity : 0.35, info.glow) : mats();
   const shadow = !ghost && carShadows;
   const finish = (opts && FINISHES[opts.finish] ? opts.finish : null) || finishOf(def, C, A);

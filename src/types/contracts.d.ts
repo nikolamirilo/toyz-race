@@ -44,6 +44,8 @@ export interface RaceOptions {
   /** paint for the player's car, 0xRRGGBB or '#rrggbb' */
   playerColor?: number | string;
   playerAccent?: number | string;
+  /** garage build of the player's car (src/cars/tuning.js): parts, power and paint; null or absent for a stock car */
+  playerBuild?: CarBuild | null;
   /** length of a stunt session in s (default 120) */
   stuntTime?: number;
   /** elimination schedule: first knock-out after `elimGrace` s, then one every `elimEvery` s (defaults 20 / ~20) */
@@ -104,6 +106,19 @@ export interface RemotePlayer {
   id: string;
   name: string;
   carId: string;
+  /** that player's garage build, or null for a stock car */
+  build?: CarBuild | null;
+}
+
+/** A garage build (src/cars/tuning.js `cleanBuild`). */
+export interface CarBuild {
+  engine: string;
+  boost: string;
+  spoiler: string;
+  wheels: string;
+  /** 'own' or the id of the car whose signature power is used */
+  power: string;
+  paint: { color: string; accent: string; finish: string } | null;
 }
 
 export interface NetHostConfig {
@@ -131,6 +146,8 @@ export interface RosterEntry {
   netId: string | null;
   color: string;
   slot: number;
+  /** the car's garage build, or null for a stock car */
+  build?: CarBuild | null;
 }
 
 // ---------------------------------------------------------------- multiplayer: transport (CONTRACT-NET.md §1)

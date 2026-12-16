@@ -17,12 +17,19 @@ console.log(`  toyz-race: multiplayer ${MULTIPLAYER ? 'ON (VITE_MULTIPLAYER set)
 const ONLINE = /^(1|true|on|yes)$/i.test(String(process.env.VITE_ONLINE || ''));
 console.log(`  toyz-race: online ${ONLINE ? 'ON (VITE_ONLINE set)' : 'OFF (set VITE_ONLINE=1 to build it in)'}`);
 
+// One online API per dev / preview server, shared by the API middleware and the relay (which saves races with it).
+/** @type {ReturnType<typeof createApi> | null} */
+let devApi = null;
+const getDevApi = () => (process.env.DATABASE_URL ? (devApi ||= createApi({ databaseUrl: process.env.DATABASE_URL })) : null);
+
 // Multiplayer relay on the same port as the dev / preview server (ws upgrade path /mp, GET /mp/info).
 /** @returns {import('vite').Plugin} */
 function multiplayerRelay() {
   const wire = (server) => {
     server.middlewares.use(mpInfoMiddleware({ path: '/mp' }));
-    if (server.httpServer) attachRelay(server.httpServer, { path: '/mp' });
+    const api = getDevApi();
+    const online = api ? { authenticate: api.authenticate, onResult: api.recordMatch } : {};
+    if (server.httpServer) attachRelay(server.httpServer, { path: '/mp', ...online });
   };
   return {
     name: 'toyz-race-relay',
@@ -71,9 +78,9 @@ function onlineApi() {
       server.middlewares.use((req, res, next) => { if (!apiDisabled(req, res)) next(); });
       return;
     }
-    const api = createApi({ databaseUrl });
+    const api = /** @type {ReturnType<typeof createApi>} */ (getDevApi());
     server.middlewares.use(api.middleware);
-    server.httpServer?.once('close', () => { api.close().catch(() => {}); });
+    server.httpServer?.once('close', () => { api.close().catch(() => {}); devApi = null; });
     const ok = await api.start({ wait: 5000 });
     console.log(`  toyz-race: online API on /api - ${ok ? 'database ready' : 'DATABASE NOT REACHABLE, still trying'}`);
   };

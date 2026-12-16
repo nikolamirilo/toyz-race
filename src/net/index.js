@@ -53,15 +53,27 @@ export function createNet(opts = {}) {
       listeners.get(event)?.delete(cb);
     },
 
-    /** @param {{ name?: string, meta?: Record<string, unknown> }} [opts] */
-    host({ name, meta } = {}) {
-      return connect({ t: 'host', name, meta: meta || {} });
+    /**
+     * @param {{ name?: string, meta?: Record<string, unknown>, auth?: string }} [opts]
+     *   auth: the player's online token. The relay checks it and saves the races to the player's match history; it
+     *   is never passed on to the other players.
+     */
+    host({ name, meta, auth } = {}) {
+      return connect({ t: 'host', name, meta: meta || {}, ...(auth ? { auth } : {}) });
     },
-    /** @param {string} code @param {{ name?: string, meta?: Record<string, unknown> }} [opts] */
-    join(code, { name, meta } = {}) {
+    /** @param {string} code @param {{ name?: string, meta?: Record<string, unknown>, auth?: string }} [opts] */
+    join(code, { name, meta, auth } = {}) {
       const c = String(code ?? '').trim().toUpperCase();
       if (!/^[A-Z]{4}$/.test(c)) return Promise.reject(new Error('Enter the 4-letter room code.'));
-      return connect({ t: 'join', code: c, name, meta: meta || {} });
+      return connect({ t: 'join', code: c, name, meta: meta || {}, ...(auth ? { auth } : {}) });
+    },
+    /**
+     * Host only: the final standings of the race that just ended, for the match history. Each entry:
+     * { position, netId, name, carId, kind, finished, estimated, finishMs, bestLapMs, lapsDone }.
+     */
+    sendResult(result) {
+      if (!net.connected || !net.isHost || !result) return false;
+      return raw({ t: 'result', ...result });
     },
     /** Leave the room / abort a pending connect. Does NOT emit 'close'. */
     leave() {
@@ -314,6 +326,10 @@ export function createNet(opts = {}) {
             break;
           case 'closed':
             closeReason = m.reason || 'The room was closed';
+            break;
+          case 'reward':
+            // the relay saved the race to the match history: what it earned this player ({ matchId, drops, balance })
+            emit('reward', { matchId: m.matchId ?? null, drops: m.drops | 0, balance: Number.isFinite(m.balance) ? m.balance : null });
             break;
           default:
         }

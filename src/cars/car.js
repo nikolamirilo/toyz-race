@@ -1,6 +1,7 @@
 // Toyz Race — arcade car physics ("2.5D": XZ motion, ground height from the track, lateral walls).
 import * as THREE from 'three';
 import { getCarDef } from './defs.js';
+import { cleanBuild, tunedDef } from './tuning.js';
 import { createCarMesh, TAIL_IDLE, TAIL_BRAKE } from './mesh.js';
 
 export const GRAVITY = 30;
@@ -99,13 +100,22 @@ export function maxLateralAccel(def) { return 60 * def.gripFactor; }
 export function brakeDecel(def) { return 36 + 8 * def.gripFactor; }
 
 export class Car {
+  /**
+   * @param {string} carId
+   * @param {{ name?: string, isPlayer?: boolean, color?: string, accent?: string, build?: any }} [opts]
+   *   build: parts fitted in the garage (src/cars/tuning.js). The car runs on the tuned numbers, wears the parts, and
+   *   a custom paint in the build wins over `color` / `accent`.
+   */
   constructor(carId, opts = {}) {
-    this.def = getCarDef(carId);
+    const build = opts.build ? cleanBuild(opts.build) : null;
+    this.def = build ? tunedDef(getCarDef(carId), build) : getCarDef(carId);
+    this.build = build;
     this.name = opts.name || this.def.name;
     this.isPlayer = !!opts.isPlayer;
-    this.color = opts.color || this.def.color;
-    this.accent = opts.accent || this.def.accent;
-    this.mesh = createCarMesh(this.def.id, opts.color, opts.accent);
+    const paint = build && build.paint;
+    this.color = (paint && paint.color) || opts.color || this.def.color;
+    this.accent = (paint && paint.accent) || opts.accent || this.def.accent;
+    this.mesh = createCarMesh(this.def.id, paint ? paint.color : opts.color, paint ? paint.accent : opts.accent, build ? { finish: paint ? paint.finish : undefined, parts: build } : undefined);
 
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
@@ -204,7 +214,7 @@ export class Car {
 
   _top(boosting) {
     let top = this.def.topSpeed * (this.perf > 0 ? this.perf : 1) * (1 + 0.09 * clamp(+this.draft || 0, 0, 1));
-    if (boosting) top *= 1 + (BOOST_TOP - 1) * this.boostMul;
+    if (boosting) top *= 1 + (BOOST_TOP - 1) * this.boostMul * (this.def.boostPower || 1);
     const sf = this.surface;
     if (sf && sf.drag > 0 && this.onGround) top *= 1 - Math.min(0.9, sf.drag) * (boosting ? 0.5 : 1);
     return top;
@@ -311,7 +321,7 @@ export class Car {
 
     const draft = clamp(+this.draft || 0, 0, 1);
     const top = this._top(boosting);
-    const acc = def.acceleration * (this.perf > 0 ? this.perf : 1) * (1 + (BOOST_ACCEL - 1) * bm) * (1 + 0.3 * draft);
+    const acc = def.acceleration * (this.perf > 0 ? this.perf : 1) * (1 + (BOOST_ACCEL - 1) * bm * (def.boostPower || 1)) * (1 + 0.3 * draft);
     const grounded = this.onGround || this.airTime < 0.07;
     const surf = this.onGround ? this.surface : null;
     const gripMul = (this.gripMul > 0 ? this.gripMul : 1);

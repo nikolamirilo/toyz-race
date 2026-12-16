@@ -12,6 +12,7 @@ import { createGraphics, createRenderer } from './core/graphics.js';
 import { createNet } from './net/index.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from './flags.js';
 import { createOnline } from './online/index.js';
+import { looksOnly } from './cars/tuning.js';
 import { createNameTags } from './core/nametags.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
@@ -204,12 +205,28 @@ function clearPreviewCar() {
   }
 }
 
-function ensurePreviewCar(carId, paintId) {
-  const key = carId + ':' + (paintId || '');
+/**
+ * The parts fitted to a car in the garage (src/cars/tuning.js), or null. Time Trial runs every car on its stock
+ * numbers, so lap times on the leaderboards compare; only a custom paint goes along there.
+ */
+function myBuild(carId, timetrial) {
+  if (!ONLINE || !online) return null;
+  const b = online.buildFor(carId);
+  return b ? (timetrial ? looksOnly(b) : b) : null;
+}
+
+/** The token a multiplayer room is joined with, so the relay can save the race to the player's match history. */
+const mpAuth = () => (ONLINE && online ? online.authToken || undefined : undefined);
+
+function ensurePreviewCar(carId, paintId, build) {
+  const key = carId + ':' + (paintId || '') + ':' + (build ? JSON.stringify(build) : '');
   if (game.previewCarId === key && game.previewCar) return;
   clearPreviewCar();
   const paint = paintId ? progress.paintFor(carId, paintId) : null;
-  const mesh = paint && paint.id !== 'stock' ? createCarMesh(carId, paint.color, paint.accent) : createCarMesh(carId);
+  const custom = build && build.paint;
+  const mesh = custom
+    ? createCarMesh(carId, custom.color, custom.accent, { finish: custom.finish, parts: build })
+    : paint && paint.id !== 'stock' ? createCarMesh(carId, paint.color, paint.accent, build ? { parts: build } : undefined) : createCarMesh(carId, undefined, undefined, build ? { parts: build } : undefined);
   const slot = game.track.startGrid[0];
   mesh.position.copy(slot.pos);
   mesh.rotation.y = slot.heading;
@@ -238,7 +255,7 @@ function isTrackScreen() {
 
 function isCarScreen() {
   const s = String(game.preview.screen || '');
-  return /car/i.test(s);
+  return /car|garage/i.test(s);
 }
 
 // ---------------------------------------------------------------- race flow
@@ -278,6 +295,7 @@ function startRace(config) {
     mode,
     playerColor: paint && paint.id !== 'stock' ? paint.color : undefined,
     playerAccent: paint && paint.id !== 'stock' ? paint.accent : undefined,
+    playerBuild: myBuild(config.carId, timetrial),
     autopilot: !!config.autopilot, // debug/testing only
     net: config.net || undefined,
   });
@@ -387,7 +405,8 @@ function wireRace(race) {
     audio.play('lap');
     if (game.mode === 'timetrial') {
       const p = game.paint;
-      if (ghosts.lapDone(lapTime, { carId: car.def.id, color: p && p.id !== 'stock' ? p.color : undefined, accent: p && p.id !== 'stock' ? p.accent : undefined })) {
+      const cp = car.build && car.build.paint; // a custom paint from the garage wins over the car's paint jobs
+      if (ghosts.lapDone(lapTime, { carId: car.def.id, color: cp ? cp.color : p && p.id !== 'stock' ? p.color : undefined, accent: cp ? cp.accent : p && p.id !== 'stock' ? p.accent : undefined })) {
         setTimeout(() => popup('NEW GHOST SAVED', { kind: 'bonus' }), 900);
       }
       // every lap the player drove goes to the leaderboard queue; it only sends the ones worth sending
@@ -520,7 +539,7 @@ function wireFeel(race, me) {
   race.on('meterFull', (car) => {
     if (!me(car)) return;
     play('meter-full');
-    popup(`${(powerFor(car.def.id).name || 'POWER').toUpperCase()} READY`, { kind: 'bonus' });
+    popup(`${(powerFor(car.def.powerCar || car.def.id).name || 'POWER').toUpperCase()} READY`, { kind: 'bonus' });
     haptics.pulse(0.35, 60);
   });
   race.on('special', (car, power) => {
@@ -674,6 +693,28 @@ function onRaceOver(standings) {
       });
     } catch (e) { console.warn(e); }
   }
+  // oil drops: a single-player race pays a little (the server decides how much); the host of a multiplayer race
+  // reports the standings, and the relay saves them to everyone's match history and pays the drops
+  game.raceEndedAt = Date.now();
+  if (ONLINE && online.profile && !cfg.autopilot && me) {
+    if (!mp.active && !cfg.net) {
+      const newMedal = prog && prog.rewards.some((r) => r.kind === 'medal') ? prog.medal : null;
+      online.claim({ mode: cfg.mode === 'championship' ? 'championship' : game.mode, position: me.position, total: standings.length,
+        finished: !!me.finished || game.mode === 'elimination', medal: newMedal });
+    }
+  }
+  if (MULTIPLAYER && mp.active && net.isHost) {
+    const roster = race.getRoster ? race.getRoster() : [];
+    const ms = (sec) => (sec > 0 && isFinite(sec) ? Math.round(sec * 1000) : null);
+    net.sendResult({
+      trackId: game.track.id, laps: cfg.laps, difficulty: cfg.difficulty,
+      entries: standings.map((s) => {
+        const r = roster.find((x) => x.index === s.index) || /** @type {any} */ ({});
+        return { netId: r.netId || null, name: s.name, carId: r.carId || '', kind: r.kind === 'human' || s.isHuman ? 'human' : 'bot',
+          finished: !!s.finished, estimated: !!s.estimated, finishMs: ms(s.finishTime), bestLapMs: ms(s.bestLap), lapsDone: s.lapsDone | 0 };
+      }),
+    });
+  }
   if (prog && prog.rewards.length) {
     const tier = { gold: 3, silver: 2, bronze: 1 }[prog.medal] || 3;
     setTimeout(() => play(prog.rewards.some((r) => r.kind !== 'medal') ? 'unlock' : 'medal', { tier }), 700);
@@ -786,7 +827,7 @@ function mpStart(settings) {
   mp.settings = { ...mp.settings, ...settings };
   const me = net.peers.find((p) => p.id === net.id) || {};
   const remotes = net.peers.filter((p) => p.id !== net.id).slice(0, 7)
-    .map((p) => ({ id: p.id, name: p.name, carId: (p.meta && p.meta.carId) || CARS[0].id }));
+    .map((p) => ({ id: p.id, name: p.name, carId: (p.meta && p.meta.carId) || CARS[0].id, build: (p.meta && p.meta.build) || null }));
   const opponents = Math.min(11, remotes.length + Math.max(0, mp.settings.bots | 0)); // 12 cars at most (MAX_CARS in race-core)
   const cfg = {
     mode: 'race', trackId: mp.settings.trackId, laps: mp.settings.laps, difficulty: mp.settings.difficulty,
@@ -842,6 +883,8 @@ if (MULTIPLAYER) {
       showLobby();
     }
   });
+  // the relay saved the race to the match history: what it paid
+  net.on('reward', (r) => { if (ONLINE && online) online.noteReward(r); });
   net.on('peers', () => {
     if (!mp.active) return;
     const ids = net.peers.map((p) => p.id);
@@ -947,10 +990,10 @@ const ui = createUI(document.getElementById('ui-root'), {
     },
     onQuit() { mpLeave(); toMenu('main'); },
     onLeaderboard() { if (ONLINE && !mp.active) toMenu('boards', { trackId: game.track ? game.track.id : undefined }); },
-    onMpHost({ playerName, carId }) { mpEnter(net.host({ name: playerName || 'Host', meta: { carId } })); },
-    onMpJoin({ code, playerName, carId }) { mpEnter(net.join(code, { name: playerName || 'Player', meta: { carId } })); },
+    onMpHost({ playerName, carId }) { mpEnter(net.host({ name: playerName || 'Host', meta: { carId, build: myBuild(carId, false) }, auth: mpAuth() })); },
+    onMpJoin({ code, playerName, carId }) { mpEnter(net.join(code, { name: playerName || 'Player', meta: { carId, build: myBuild(carId, false) }, auth: mpAuth() })); },
     onMpLeave() { mpLeave(); },
-    onMpCar({ carId }) { if (MULTIPLAYER && mp.active) net.setMeta({ carId }); },
+    onMpCar({ carId }) { if (MULTIPLAYER && mp.active) net.setMeta({ carId, build: myBuild(carId, false) }); },
     onMpSettings(settings) {
       if (!MULTIPLAYER || !mp.active || !net.isHost) return;
       mp.settings = { ...mp.settings, ...settings };
@@ -979,6 +1022,39 @@ const ui = createUI(document.getElementById('ui-root'), {
     onUiSound(name) { audio.unlock(); audio.play(name); },
   },
 });
+
+// Oil drops earned by the race that just ended (the server answers a moment after the results screen opens).
+if (ONLINE) {
+  let shownDrops = 0;
+  online.onChange(() => {
+    const e = online.lastEarned;
+    if (!e || e.at === shownDrops || game.state !== 'results' || !(e.at >= (game.raceEndedAt || 0))) return;
+    shownDrops = e.at;
+    if (ui.showDrops) ui.showDrops({ drops: e.drops, balance: online.drops });
+  });
+}
+
+// Cloud save (docs/DATABASE.md 3.4): the progress of a profile is kept on the server too. At the start the two
+// copies are merged; after that every change is sent, a few seconds later.
+if (ONLINE) {
+  let pushTimer = null;
+  let synced = null; // the profile whose save has been read
+  const push = () => {
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => { if (online.profile && synced === online.profile.id) online.pushSave(progress.data); }, 3000);
+  };
+  const sync = async () => {
+    const p = online.profile;
+    if (!p || synced === p.id || online.state !== 'ok') return;
+    synced = p.id;
+    const r = await online.pullSave();
+    if (!r.ok) { synced = null; return; }
+    if (r.progress) progress.adopt(r.progress);
+    online.pushSave(progress.data);
+  };
+  progress.onChange(push);
+  online.onChange(() => { if (!online.profile) synced = null; else sync(); });
+}
 
 // The server answered for a lap while the player is still driving: say where it stands on the board.
 if (ONLINE) {
@@ -1219,7 +1295,9 @@ function frame(now) {
       const pc = game.preview.carId || CARS[0].id;
       // multiplayer screens race in stock colours (the network only carries the car id)
       const mpScreen = /mp|lobby/i.test(String(game.preview.screen || ''));
-      ensurePreviewCar(pc, mpScreen ? null : game.preview.paintId || progress.getPaint(pc));
+      // the garage shows the parts being looked at; everywhere else the car wears what is fitted
+      const build = game.preview.screen === 'garage' && game.preview.build ? game.preview.build : myBuild(pc, false);
+      ensurePreviewCar(pc, mpScreen ? null : game.preview.paintId || progress.getPaint(pc), build);
       const p = game.previewCar.position;
       focusSun(p);
       gameCam.orbit(p, dt, { radius: 5.6, height: 1.7, speed: 0.6, lookY: 0.45 });

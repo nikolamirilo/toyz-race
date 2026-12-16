@@ -2,12 +2,18 @@
 //
 // Wire protocol (JSON text frames)
 //   client -> server
-//     { t:'host', name, meta }                 create a room, become host
-//     { t:'join', code, name, meta }           join a room (code is case-insensitive)
+//     { t:'host', name, meta, auth? }          create a room, become host
+//     { t:'join', code, name, meta, auth? }    join a room (code is case-insensitive)
+//                                              auth: the player's online token (server/api.js). Checked here, never
+//                                              passed on; with it the player's races go to their match history.
 //     { t:'meta', patch }                      merge into own meta            -> 'peers' to everyone
 //     { t:'room', patch }                      host only: merge room state    -> 'room' to everyone
 //     { t:'msg', type, data, to? }             relay to everyone else, or only to peer `to`
 //     { t:'kick', id }                         host only
+//     { t:'result', trackId, laps, difficulty, entries }
+//                                              host only, once per locked race: the final standings, in order. Each
+//                                              entry { netId, name, carId, kind:'human'|'bot', finished, estimated,
+//                                              finishMs, bestLapMs, lapsDone }. Saved by `opts.onResult`.
 //     { t:'ping', n }                          -> { t:'pong', n }
 //     { t:'leave' }
 //   server -> client
@@ -19,6 +25,7 @@
 //     { t:'room', room }
 //     { t:'msg', type, data, from }
 //     { t:'pong', n }
+//     { t:'reward', matchId, drops, balance }  the race was saved: what it paid this player (players with a token)
 //     { t:'closed', reason }                   room closed / kicked; socket is closed right after
 import os from 'node:os';
 import { WebSocketServer } from 'ws';
@@ -80,8 +87,12 @@ function cleanObj(o) {
 /**
  * Attach the relay to an http(s) server. Only upgrade requests for `path` are touched,
  * so other websocket users of the same server (Vite HMR) keep working.
+ * `authenticate(token)` and `onResult(result)` connect the relay to the online API (server/api.js `authenticate`,
+ * `recordMatch`); without them tokens and results are ignored.
  * @param {import('node:http').Server} httpServer
- * @param {{ path?: string, heartbeatMs?: number, maxMembers?: number }} [opts]
+ * @param {{ path?: string, heartbeatMs?: number, maxMembers?: number,
+ *   authenticate?: (token: string) => Promise<{ id: string, name: string } | null>,
+ *   onResult?: (result: any) => Promise<{ matchId: number, rewards: { playerId: string, drops: number, balance: number }[] } | null> }} [opts]
  * @returns {{ wss: WebSocketServer, rooms: Map<string, any>, close(): void, path: string }}
  */
 export function attachRelay(httpServer, opts = {}) {
@@ -90,7 +101,11 @@ export function attachRelay(httpServer, opts = {}) {
   const maxMembers = opts.maxMembers ?? MAX_MEMBERS;
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024, perMessageDeflate: false });
-  /** @type {Map<string, { code: string, members: any[], state: import('../src/types/relay-protocol.js').RoomState }>} */
+  /**
+   * `race`: who was in the room when the host locked it for a race (a result is only taken for such a race, once).
+   * @type {Map<string, { code: string, members: any[], state: import('../src/types/relay-protocol.js').RoomState,
+   *   race?: { startedAt: Date, members: Map<string, any>, reported: boolean } | null }>}
+   */
   const rooms = new Map();
   let nextId = 1;
 
@@ -141,7 +156,62 @@ export function attachRelay(httpServer, opts = {}) {
     else broadcast(room, { t: 'peers', peers: peersOf(room) });
   }
 
+  /** Check a player's token in the background: `m.who` is a promise of their profile ({ id, name }) or null. */
+  function identify(m, token) {
+    m.who = null;
+    if (!opts.authenticate || typeof token !== 'string' || !token) return;
+    m.who = Promise.resolve()
+      .then(() => opts.authenticate(token))
+      .catch(() => null)
+      .then((who) => {
+        // the name everyone sees is the profile's, whatever the client sent
+        if (who && m.room && who.name && who.name !== m.name) {
+          m.name = cleanName(who.name);
+          broadcast(m.room, { t: 'peers', peers: peersOf(m.room) });
+        }
+        return who || null;
+      });
+  }
+
+  /** The host reported the end of a locked race: save it and tell each player with a profile what it paid. */
+  async function onResult(m, room, msg) {
+    const race = room.race;
+    if (!race || race.reported || !opts.onResult || !Array.isArray(msg.entries)) return;
+    race.reported = true;
+    const num = (v) => (Number.isFinite(v) ? v : null);
+    const entries = [];
+    for (const e of msg.entries.slice(0, 12)) {
+      if (!e || typeof e !== 'object') continue;
+      const isBot = e.kind !== 'human';
+      const member = !isBot && typeof e.netId === 'string' ? race.members.get(e.netId) : null;
+      const who = member && member.who ? await member.who : null;
+      entries.push({
+        playerId: who ? who.id : null, name: cleanName(e.name), isBot, carId: String(e.carId || '').slice(0, 32),
+        finished: !!e.finished, estimated: !!e.estimated, finishMs: num(e.finishMs), bestLapMs: num(e.bestLapMs), lapsDone: num(e.lapsDone),
+      });
+    }
+    const host = race.members.get(m.id);
+    const hostWho = host && host.who ? await host.who : null;
+    let saved = null;
+    try {
+      saved = await opts.onResult({
+        roomCode: room.code, startedAt: race.startedAt, trackId: String(msg.trackId || '').slice(0, 32),
+        laps: num(msg.laps), difficulty: num(msg.difficulty), hostId: hostWho ? hostWho.id : null, entries,
+      });
+    } catch (err) {
+      console.warn('[relay] could not save a match:', err && err.message ? err.message : err);
+    }
+    if (!saved) return;
+    for (const r of saved.rewards || []) {
+      for (const x of room.members) {
+        const who = x.who ? await x.who : null;
+        if (who && who.id === r.playerId) send(x.ws, { t: 'reward', matchId: saved.matchId, drops: r.drops, balance: r.balance });
+      }
+    }
+  }
+
   function enter(m, room, msg) {
+    identify(m, msg.auth);
     m.name = cleanName(msg.name);
     m.meta = cleanObj(msg.meta);
     m.room = room;
@@ -198,10 +268,20 @@ export function attachRelay(httpServer, opts = {}) {
         if (typeof msg.name === 'string') m.name = cleanName(msg.name);
         broadcast(room, { t: 'peers', peers: peersOf(room) });
         return;
-      case 'room':
+      case 'room': {
         if (!room || !m.isHost) return;
+        const wasLocked = room.state.locked === true;
         Object.assign(room.state, cleanObj(msg.patch));
+        // a race starts when the host locks the room: remember who is in it, to know who really raced
+        if (room.state.locked === true && !wasLocked) {
+          room.race = { startedAt: new Date(), members: new Map(room.members.map((x) => [x.id, x])), reported: false };
+        }
         broadcast(room, { t: 'room', room: room.state });
+        return;
+      }
+      case 'result':
+        if (!room || !m.isHost) return;
+        onResult(m, room, msg).catch((err) => console.warn('[relay] result:', err && err.message ? err.message : err));
         return;
       case 'kick': {
         if (!room || !m.isHost) return;
@@ -221,7 +301,7 @@ export function attachRelay(httpServer, opts = {}) {
   }
 
   wss.on('connection', (ws) => {
-    const m = { id: 'p' + (nextId++).toString(36), ws, name: 'Player', meta: {}, isHost: false, room: null };
+    const m = { id: 'p' + (nextId++).toString(36), ws, name: 'Player', meta: {}, isHost: false, room: null, who: null };
     ws.isAlive = true;
     ws.on('pong', () => {
       ws.isAlive = true;

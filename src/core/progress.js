@@ -34,6 +34,38 @@ const PAINT_RULES = [
   { hint: 'Gold medal with this car', test: (s, id) => !!s.carGold[id] },
 ];
 
+const MAX_KEYS = ['v', 'races', 'finishes', 'wins', 'podiums', 'champWins', 'golds', 'stuntTop', 'stuntGolds'];
+const num = (v) => (Number.isFinite(v) ? v : 0);
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
+/**
+ * Two copies of the progress made one (the cloud save, docs/DATABASE.md 3.4). Every field only moves one way, so
+ * there is nothing to ask: counters take the larger value, best laps the smaller, Stunt Park scores the larger, and a
+ * flag stays on once set. The chosen paints and the unlock-all switch are this device's (`local`).
+ */
+export function mergeProgress(local, remote) {
+  const a = obj(local), b = obj(remote);
+  const out = { ...b, ...a };
+  for (const k of MAX_KEYS) out[k] = Math.max(num(a[k]), num(b[k]));
+  for (const k of ['carFinish', 'carWins', 'stunt']) {
+    const m = { ...obj(b[k]) };
+    for (const [id, v] of Object.entries(obj(a[k]))) m[id] = Math.max(num(v), num(m[id]));
+    out[k] = m;
+  }
+  for (const k of ['carGold', 'seen']) {
+    const m = { ...obj(b[k]) };
+    for (const [id, v] of Object.entries(obj(a[k]))) m[id] = !!(v || m[id]);
+    out[k] = m;
+  }
+  const laps = { ...obj(b.laps) };
+  for (const [id, v] of Object.entries(obj(a.laps))) if (num(v) > 0 && !(num(laps[id]) > 0 && laps[id] <= v)) laps[id] = v;
+  out.laps = laps;
+  out.medals = { ...obj(b.medals), ...obj(a.medals) };
+  out.paint = { ...obj(b.paint), ...obj(a.paint) };
+  out.unlockAll = !!a.unlockAll;
+  return out;
+}
+
 function load() {
   try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return v && typeof v === 'object' ? v : null; } catch (e) { return null; }
 }
@@ -187,6 +219,17 @@ export function createProgress({ cars, tracks }) {
       return { medal, rewards };
     },
     reset() { s = blank(); changed(); },
+    /** A copy of everything, for the cloud save. */
+    get data() { return JSON.parse(JSON.stringify(s)); },
+    /** Take in a copy from the cloud save (merged with this one). Returns true when something changed here. */
+    adopt(remote) {
+      if (!remote || typeof remote !== 'object') return false;
+      const merged = mergeProgress(s, remote);
+      if (JSON.stringify(merged) === JSON.stringify(s)) return false;
+      s = Object.assign(blank(), merged);
+      changed();
+      return true;
+    },
   };
   return api;
 }
