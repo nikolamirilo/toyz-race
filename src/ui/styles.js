@@ -554,6 +554,32 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-rw-globe{flex:none; width:1.9em; height:1.9em; display:grid; place-items:center; border-radius:50%; background:var(--teal); color:var(--ink); border:.14em solid var(--ink); font-family:var(--display); font-weight:900; font-style:normal}
 .tr-rw-board.hot .tr-rw-globe{background:var(--yellow)}
 
+/* ------------------------------------------------------------------ oil drops, garage, match history */
+.tr-drop{flex:none; vertical-align:-.15em; filter:drop-shadow(0 0 .22em rgba(214,70,255,.75)) drop-shadow(0 .06em 0 rgba(0,0,0,.6))}
+.tr-drops{display:inline-flex; align-items:center; gap:.3em; white-space:nowrap}
+.tr-drops b{font-family:var(--display); font-weight:900; font-style:italic; color:#f0c6ff; letter-spacing:.03em}
+.tr-chip.tr-drops{background:#241034; border-color:#c04dff; color:#f0c6ff}
+.tr-hello-drops{margin-left:.9em; font-size:1.05em}
+.tr-rw-drops .tr-rw-dropic{width:1.9em; height:1.9em}
+.tr-rw-drops b{color:#f0c6ff}
+.tr-garage .tr-side, .tr-matches .tr-side{gap:.5em; top:calc(1.1em + var(--sat))}
+.tr-garage .tr-rows .tr-row{background:rgba(22,29,62,.82)}
+.tr-garage .tr-rows .tr-row.tr-focus{background:rgba(72,62,30,.92)}
+.tr-gg-card{padding:.55em .8em}
+.tr-gg-card .tr-stats b small{margin-left:.35em; font-size:.75em}
+.tr-gg-card .tr-stats b.up small{color:#8dffb0} .tr-gg-card .tr-stats b.down small{color:#ffb0c6}
+.tr-gg-rows{display:flex; flex-direction:column; gap:.3em}
+.tr-gg-row{position:relative}
+.tr-gg-row .tr-row{padding-right:7.6em}
+.tr-gg-tag{position:absolute; right:.7em; top:50%; transform:translateY(-50%); display:inline-flex; align-items:center; gap:.25em; padding:.18em .5em .12em; border-radius:.45em; background:rgba(255,255,255,.1); color:var(--muted); font-family:var(--display); font-weight:900; font-style:italic; font-size:.72em; letter-spacing:.06em; text-transform:uppercase; pointer-events:none}
+.tr-gg-tag.on{background:var(--teal); color:var(--ink)}
+.tr-gg-tag.buy{background:#241034; color:#f0c6ff; box-shadow:0 0 0 .12em #c04dff}
+.tr-gg-tag.off{opacity:.55}
+.tr-mh-detail{padding:.45em .65em; max-height:14em; overflow:auto}
+.tr-matches td small{display:block; font-size:.72em; font-weight:600; color:var(--muted)}
+.tr-matches td:first-child small{display:inline}
+.tr-pf-link{width:100%; margin-top:.5em; font-size:.8em}
+
 /* ------------------------------------------------------------------ multiplayer: session chat + spectator bar */
 .tr-chat{position:absolute; display:flex; flex-direction:column; gap:.4em; width:25em; pointer-events:none; z-index:1}
 .tr-chat.off{display:none}

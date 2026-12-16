@@ -7,6 +7,7 @@
 // screen and the leaderboards.
 
 import { cleanName, DEFAULT_SETTINGS } from '../storage.js';
+import { PARTS, SLOTS, PAINT_COLORS, PAINT_PRICE, POWER_PRICE, FINISH_IDS, buyCheck, ownsPart, buildFor, stockBuild } from '../../cars/tuning.js';
 
 /** navigator.onLine is false only with no network at all (same test as the multiplayer screens). */
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -52,6 +53,9 @@ export function attachOnline(m, { online, store, bump }) {
   const pf = m.pf = {
     draft: '', busy: false, msg: '', msgErr: false, confirm: false, returnTo: 'boards',
     first: false, dest: 'main', destOpts: null, failed: false, skipped: false,
+    /** @type {{ token: string, name: string, checking: boolean, err: string } | null} a device link being opened */
+    link: null,
+    shown: '', // this device's link, on screen
   };
   m.refs.profileInput = null;
 
@@ -191,7 +195,7 @@ export function attachOnline(m, { online, store, bump }) {
    * A player without a name chooses one before the main menu (first start), the leaderboards or multiplayer.
    * Returns true when the name screen was opened in place of `dest`; the player goes on to `dest` once the name is
    * saved. Not asked while offline or on a server without leaderboards, where no name can be given out.
-   * @param {'main' | 'boards' | 'mp'} dest
+   * @param {'main' | 'boards' | 'mp' | 'garage' | 'matches'} dest
    * @param {{ index?: number }} [opts] passed to go(dest)
    */
   m.askName = (dest, opts) => {
@@ -208,6 +212,8 @@ export function attachOnline(m, { online, store, bump }) {
     const { dest, destOpts } = pf;
     pf.first = false;
     if (dest === 'boards') m.openBoards();
+    else if (dest === 'garage') m.openGarage();
+    else if (dest === 'matches') m.openMatches(destOpts && destOpts.from);
     else m.go(dest, destOpts || {});
   };
   /** Only on the first start, and only when the server cannot give a name right now: play, choose a name later. */
@@ -257,7 +263,7 @@ export function attachOnline(m, { online, store, bump }) {
     if (pf.busy || !online.profile) return;
     if (!pf.confirm) {
       pf.confirm = true;
-      return say('This removes your name and all your lap times from the leaderboards. Press again to delete.', true);
+      return say('This removes your name, your lap times, your oil drops and your garage. Press again to delete.', true);
     }
     pf.confirm = false;
     if (isOffline()) return say(BOARD_OFFLINE_MSG, true);
@@ -272,9 +278,231 @@ export function attachOnline(m, { online, store, bump }) {
     return say('Profile deleted.', false);
   };
 
+  // ---------------------------------------------------------------- garage (phase 4)
+  /**
+   * `draft`: the build on screen (what the preview car wears). Owned parts in it are fitted when the player leaves the
+   * car or the screen; a part that is not owned is only tried on, and goes back to the fitted one.
+   * `confirm`: 'slot:id' of a purchase waiting for a second press.
+   */
+  const gg = m.gg = { carId: sel.carId, draft: stockBuild(), busy: false, msg: '', msgErr: false, confirm: '' };
+  const openCars = () => m.cars.filter((c) => !m.carLocked(c.id));
+  const fitted = () => online.carGarage(gg.carId).build;
+  const owned = () => online.carGarage(gg.carId).owned;
+  const gsay = (text, err) => { gg.msg = text; gg.msgErr = !!err; bump(); };
+  /** Rows of the garage, in screen order: [slot, label]. 'color' | 'accent' | 'finish' are the paint shop. */
+  m.GARAGE_ROWS = [['engine', 'Engine'], ['boost', 'Turbo / nitro'], ['spoiler', 'Spoiler'], ['wheels', 'Wheels'], ['power', 'Power'], ['color', 'Paint'], ['accent', 'Trim'], ['finish', 'Finish']];
+  const paintSlot = (row) => row === 'color' || row === 'accent' || row === 'finish';
+  /** The options of a garage row: [{ value, label }]. */
+  m.garageOptions = (row) => {
+    const car = m.cars.find((c) => c.id === gg.carId);
+    if (SLOTS.includes(/** @type {any} */ (row))) return PARTS[row].map((x) => ({ value: x.id, label: x.name }));
+    if (row === 'power') return [{ value: 'own', label: (car && car.power ? car.power.name : 'Own power') + ' (own)' }].concat(m.cars.filter((c) => c.id !== gg.carId && c.power).map((c) => ({ value: c.id, label: c.power.name })));
+    if (row === 'color') return [{ value: '', label: 'Factory' }].concat(PAINT_COLORS.map((x) => ({ value: x.hex, label: x.name })));
+    if (row === 'accent') return PAINT_COLORS.map((x) => ({ value: x.hex, label: x.name }));
+    return FINISH_IDS.map((f) => ({ value: f, label: f[0].toUpperCase() + f.slice(1) }));
+  };
+  m.garageValue = (row) => {
+    const d = gg.draft;
+    if (row === 'color') return d.paint ? d.paint.color : '';
+    if (row === 'accent') return d.paint ? d.paint.accent : '';
+    if (row === 'finish') return d.paint ? d.paint.finish : 'gloss';
+    return d[row];
+  };
+  m.setGarageValue = (row, v) => {
+    const car = m.cars.find((c) => c.id === gg.carId);
+    const d = { ...gg.draft };
+    if (row === 'color') d.paint = v ? { color: v, accent: d.paint ? d.paint.accent : String(car.accent || '#1e1e24').toLowerCase(), finish: d.paint ? d.paint.finish : 'gloss' } : null;
+    else if (row === 'accent' || row === 'finish') {
+      if (!d.paint) d.paint = { color: String(car.color || '#ffffff').toLowerCase(), accent: String(car.accent || '#1e1e24').toLowerCase(), finish: 'gloss' };
+      d.paint = { ...d.paint, [row]: v };
+    } else d[row] = v;
+    gg.draft = buildFor(gg.carId, d);
+    gg.confirm = '';
+    gg.msg = '';
+    m.emitPreview();
+    bump();
+  };
+  /** What a row's current option costs or whether it is there: { state: 'fitted' | 'owned' | 'buy' | 'needs', price, needs } */
+  m.garageState = (row) => {
+    const o = owned();
+    const f = fitted();
+    if (paintSlot(row)) {
+      if (!o.paint) return { state: gg.draft.paint ? 'buy' : 'fitted', price: PAINT_PRICE, slot: 'paint', id: 'shop' };
+      return { state: JSON.stringify(gg.draft.paint) === JSON.stringify(f.paint) ? 'fitted' : 'owned', price: 0 };
+    }
+    const id = gg.draft[row];
+    if (ownsPart(o, row, id, gg.carId)) return { state: f[row] === id ? 'fitted' : 'owned', price: 0 };
+    const c = buyCheck(o, row, id, gg.carId);
+    if (c.ok === false && c.reason === 'needs') return { state: 'needs', needs: PARTS[row].find((x) => x.id === c.needs).name, price: 0, slot: row, id };
+    return { state: 'buy', price: c.ok ? c.price : row === 'power' ? POWER_PRICE : 0, slot: row, id };
+  };
+  /** The draft with every part that is not owned put back to the fitted one. */
+  const ownedDraft = () => {
+    const o = owned();
+    const f = fitted();
+    const d = { ...gg.draft };
+    for (const s of [...SLOTS, 'power']) if (!ownsPart(o, s, d[s], gg.carId)) d[s] = f[s];
+    if (!o.paint) d.paint = f.paint;
+    return buildFor(gg.carId, d);
+  };
+  /** Fit what is owned in the draft, if it differs from what is fitted. */
+  const saveDraft = async () => {
+    if (!online.profile) return;
+    const d = ownedDraft();
+    if (JSON.stringify(d) === JSON.stringify(fitted())) return;
+    const r = await online.fit(gg.carId, d);
+    if (!r.ok) gsay(r.error === 'offline' ? "Can't reach the server: the parts were not fitted." : r.message, true);
+  };
+  const loadCar = (carId) => {
+    gg.carId = carId;
+    gg.draft = fitted();
+    gg.confirm = '';
+    m.emitPreview();
+  };
+  m.openGarage = () => {
+    if (m.askName('garage')) return;
+    const list = openCars();
+    loadCar(list.some((c) => c.id === sel.carId) ? sel.carId : (list[0] || m.cars[0]).id);
+    gg.msg = '';
+    m.go('garage', { index: 0 });
+    const before = JSON.stringify(gg.draft);
+    online.loadGarage().then((r) => {
+      if (!r.ok) gsay(r.error === 'offline' ? "Can't reach the server. Showing what was saved on this device." : r.message, true);
+      // the server's copy, unless the player already started trying parts on
+      else if (m.current === 'garage' && JSON.stringify(gg.draft) === before) { gg.draft = fitted(); m.emitPreview(); bump(); }
+    });
+  };
+  m.garageCars = () => openCars().map((c) => ({ value: c.id, label: c.name }));
+  m.setGarageCar = async (carId) => {
+    if (carId === gg.carId) return;
+    saveDraft().catch(() => {}); // reads the car and the draft before it waits
+    loadCar(carId);
+    gg.msg = '';
+    bump();
+  };
+  /** Enter on a row: buy what it shows (asks once more first), or fit it. */
+  m.garageEnter = async (row) => {
+    if (gg.busy) return;
+    const s = m.garageState(row);
+    if (s.state === 'needs') return gsay(`Buy ${s.needs} first.`, true);
+    if (s.state !== 'buy') { await saveDraft(); return gsay('Fitted.', false); }
+    const key = s.slot + ':' + s.id;
+    const what = s.slot === 'paint' ? 'the paint shop for this car' : m.garageOptions(row).find((x) => x.value === s.id).label;
+    const have = online.drops == null ? 0 : online.drops;
+    if (have < s.price) return gsay(`${what[0].toUpperCase() + what.slice(1)} costs ${s.price} oil drops. You have ${have}.`, true);
+    if (gg.confirm !== key) { gg.confirm = key; return gsay(`Buy ${what} for ${s.price} oil drops? Press again to buy.`, false); }
+    gg.confirm = '';
+    gg.busy = true;
+    gsay('Buying…', false);
+    const r = await online.buy(gg.carId, s.slot, s.id);
+    gg.busy = false;
+    if (!r.ok) return gsay(r.error === 'offline' ? "Can't reach the server. Try again." : r.message, true);
+    m.sound('ui-select');
+    await saveDraft();
+    return gsay(`Bought ${what}. ${online.drops} oil drops left.`, false);
+  };
+  m.garageBack = () => {
+    saveDraft().catch(() => {});
+    m.go('main');
+  };
+  m.backs.garage = m.garageBack;
+  {
+    // the preview car wears the draft on the garage screen
+    const base = m.emitPreview;
+    m.emitPreview = () => {
+      if (m.current !== 'garage') return base();
+      if (h.onPreview) h.onPreview({ screen: 'garage', carId: gg.carId, trackId: sel.trackId, paintId: null, build: gg.draft });
+    };
+  }
+
+  // ---------------------------------------------------------------- match history (phase 2)
+  const mh = m.mh = { list: [], more: false, loading: false, err: '', row: 0, detail: null, detailId: null, req: 0, returnTo: 'main' };
+  const loadMatches = async (more) => {
+    const req = ++mh.req;
+    if (isOffline()) { mh.err = "You're offline. The match history needs a network connection."; mh.loading = false; bump(); return; }
+    mh.loading = true;
+    mh.err = '';
+    bump();
+    const r = await online.matches(more && mh.list.length ? mh.list[mh.list.length - 1].id : undefined);
+    if (req !== mh.req) return;
+    mh.loading = false;
+    if (!r.ok) { mh.err = r.error === 'offline' ? "Can't reach the server. Try again." : r.message; bump(); return; }
+    mh.list = more ? mh.list.concat(r.matches) : r.matches;
+    mh.more = r.more;
+    bump();
+    if (!more && mh.list.length) m.openMatch(mh.list[0].id);
+  };
+  m.loadMoreMatches = () => { if (mh.more && !mh.loading) loadMatches(true); };
+  m.openMatches = (from) => {
+    if (m.askName('matches', { from })) return;
+    mh.returnTo = from || 'main';
+    mh.row = 0;
+    mh.detail = null;
+    mh.detailId = null;
+    m.go('matches', { index: 0 });
+    loadMatches(false);
+  };
+  m.openMatch = async (id) => {
+    if (mh.detailId === id && mh.detail) return;
+    mh.detailId = id;
+    mh.detail = null;
+    bump();
+    const r = await online.match(id);
+    if (mh.detailId !== id) return;
+    mh.detail = r.ok ? r.match : { error: r.message };
+    bump();
+  };
+  m.setMatchRow = (i) => {
+    const n = mh.list.length;
+    if (!n) return;
+    i = Math.max(0, Math.min(n - 1, i));
+    if (i === mh.row) return;
+    mh.row = i;
+    m.sound('ui-move');
+    m.openMatch(mh.list[i].id);
+    if (i >= n - 3) m.loadMoreMatches();
+    bump();
+  };
+  m.backs.matches = () => m.go(mh.returnTo);
+
+  // ---------------------------------------------------------------- the profile on another device (phase 3)
+  /** `link`: a device link being opened ({ token, name, checking, err }), or null. `shown`: this device's link is on screen. */
+  m.showDeviceLink = () => {
+    pf.shown = pf.shown ? '' : online.deviceLink() || '';
+    if (pf.shown) say('Open this link on another device to use your name and oil drops there. Keep it private: anyone with it can use your profile.', false);
+    else say('', false);
+  };
+  m.openLink = async (token) => {
+    pf.link = { token, name: '', checking: true, err: '' };
+    pf.first = false;
+    pf.returnTo = 'main';
+    m.go('profile', { index: 0 });
+    const r = await online.checkLink(token);
+    if (!pf.link || pf.link.token !== token) return;
+    pf.link = { token, name: r.ok ? r.profile.name : '', checking: false, err: r.ok ? '' : r.error === 'offline' ? "Can't reach the server. Try again." : r.message };
+    bump();
+  };
+  m.useLink = async () => {
+    const l = pf.link;
+    if (!l || l.checking || l.err || pf.busy) return;
+    pf.busy = true;
+    say('One moment…', false);
+    const r = await online.useLink(l.token);
+    pf.busy = false;
+    if (!r.ok) return say(r.message, true);
+    pf.link = null;
+    syncName(true);
+    say(`You are ${r.profile.name} on this device now.`, false);
+    pf.draft = r.profile.name;
+    return undefined;
+  };
+  m.cancelLink = () => { pf.link = null; m.go('main'); };
+
   m.backs.boards = () => m.go('main');
   m.backs.profile = () => {
     pf.first = false;
+    pf.link = null;
+    pf.shown = '';
     if (pf.returnTo === 'boards') m.openBoards(); else m.go(pf.returnTo);
   };
 

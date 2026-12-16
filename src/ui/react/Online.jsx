@@ -1,8 +1,14 @@
-// Online screens: leaderboards and the player's name. Only in a build with the ONLINE flag (src/flags.js).
+// Online screens: leaderboards, the player's name, the garage and the match history, and the oil drop icon. Only in a
+// build with the ONLINE flag (src/flags.js).
 // State and actions are in onlineModel.js; these components render them, like the screens in Menu.jsx.
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { fmtLap } from '../util.js';
+import { DropIcon, Drops } from './Drops.jsx';
+
+export { DropIcon, Drops };
+import { CAR_BY_ID } from '../../cars/defs.js';
+import { tunedDef, partEffect, SLOTS } from '../../cars/tuning.js';
+import { fmtLap, fmtTime } from '../util.js';
 import { Item, Hints, BackBtn } from './items.jsx';
 import { BOARD_CLASSES } from './onlineModel.js';
 
@@ -126,10 +132,162 @@ export function Boards({ m, kit }) {
   );
 }
 
+// ================================================================ garage
+const STATS = [['speed', 'Speed'], ['accel', 'Accel'], ['grip', 'Grip'], ['weight', 'Weight']];
+export function Garage({ m, kit }) {
+  const { gg, online } = m;
+  const def = CAR_BY_ID[gg.carId] || m.cars[0];
+  const tuned = tunedDef(def, gg.draft);
+  const stats = tuned.stats || def.stats || {};
+  const carRow = kit.selector('car', 'Car', { options: m.garageCars, get: () => m.gg.carId, set: m.setGarageCar, wrap: true });
+  const rows = m.GARAGE_ROWS.map(([row, label]) => {
+    // trim and finish only once the car has a paint colour
+    const hidden = (row === 'accent' || row === 'finish') && !gg.draft.paint;
+    const it = kit.selector(row, label, { options: () => m.garageOptions(row), get: () => m.garageValue(row), set: (v) => m.setGarageValue(row, v), wrap: true, hidden });
+    it.enter = () => m.garageEnter(row);
+    it.click = () => {};
+    return it;
+  });
+  const back = kit.button('back', 'Back', null, () => m.backs.garage(), 'tr-small');
+  back.click = () => { m.sound('ui-back'); m.backs.garage(); };
+  const items = [carRow, ...rows, back];
+  useItems(m, items);
+  const focused = items[m.nav.index];
+  const fRow = focused && focused.id !== 'car' && focused.id !== 'back' ? focused.id : null;
+  const tag = (row) => {
+    const s = m.garageState(row);
+    if (s.state === 'fitted') return <em className="tr-gg-tag on">Fitted</em>;
+    if (s.state === 'owned') return <em className="tr-gg-tag">Owned · ENTER to fit</em>;
+    if (s.state === 'needs') return <em className="tr-gg-tag off">Needs {s.needs}</em>;
+    return <em className={cx('tr-gg-tag buy', online.drops != null && online.drops < s.price && 'off')}><DropIcon />{s.price}</em>;
+  };
+  const effect = fRow && SLOTS.includes(/** @type {any} */ (fRow)) ? partEffect(def, fRow, gg.draft[fRow]) : '';
+  const powerCar = fRow === 'power' ? m.cars.find((c) => c.id === (gg.draft.power === 'own' ? gg.carId : gg.draft.power)) : null;
+  return (
+    <div className="tr-screen on tr-garage tr-left">
+      <div className="tr-side">
+        <div className="tr-head">
+          <BackBtn onBack={m.back} />
+          <h2>Garage</h2>
+          <Drops n={online.drops} className="tr-chip" />
+        </div>
+        <div className="tr-rows"><Item it={carRow} i={0} nav={m.nav} /></div>
+        <div className="tr-card tr-gg-card">
+          <div className="tr-stats">
+            {STATS.map(([k, l]) => {
+              const v = Math.min(10, Math.max(0, stats[k] || 0));
+              const base = Math.min(10, Math.max(0, (def.stats && def.stats[k]) || 0));
+              const d = Math.round((v - base) * 10) / 10;
+              return [
+                <label key={k + 'l'}>{l}</label>,
+                <div className="tr-bar" key={k + 'b'}><i style={{ width: v * 10 + '%' }} /></div>,
+                <b key={k + 'n'} className={cx(d > 0 && 'up', d < 0 && 'down')}>{v}{d ? <small>{d > 0 ? '+' + d : d}</small> : null}</b>,
+              ];
+            })}
+          </div>
+        </div>
+        <div className="tr-rows tr-gg-rows">
+          {rows.map((it, i) => (
+            it.hidden ? null : <div key={it.id} className="tr-gg-row"><Item it={it} i={i + 1} nav={m.nav} />{tag(it.id)}</div>
+          ))}
+        </div>
+        <div className={cx('tr-mp-msg', gg.msg && gg.msgErr && 'err')} role="status">
+          {gg.msg ? (gg.msgErr ? '⚠ ' : '') + gg.msg
+            : effect ? effect
+              : powerCar && powerCar.power ? powerCar.power.description || ''
+                : fRow ? 'Parts count in races, championships, elimination and multiplayer. Time Trial uses the stock car, with your paint.' : ''}
+        </div>
+        <div className="tr-pf-foot"><Item it={back} i={items.length - 1} nav={m.nav} /></div>
+      </div>
+      <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Try on'], [['ENTER'], 'Buy / fit'], [['ESC'], 'Back']]} />
+    </div>
+  );
+}
+
+// ================================================================ match history
+const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+export function Matches({ m, kit }) {
+  const { mh, tracks, cars } = m;
+  const trackName = (id) => (tracks.find((t) => t.id === id) || { name: id }).name;
+  const carName = (id) => (cars.find((c) => c.id === id) || { name: id }).name;
+  const list = {
+    id: 'list',
+    up: () => { if (m.mh.row <= 0) return false; m.setMatchRow(m.mh.row - 1); return true; },
+    down: () => { if (m.mh.row >= m.mh.list.length - 1) return false; m.setMatchRow(m.mh.row + 1); return true; },
+    enter: () => {},
+    click: () => {},
+    skip: () => !m.mh.list.length,
+  };
+  const back = kit.button('back', 'Back', null, () => m.backs.matches(), 'tr-small');
+  back.click = () => { m.sound('ui-back'); m.backs.matches(); };
+  useItems(m, [list, back]);
+  const lb = m.nav.bind(list, 0);
+  const curRef = useRef(null);
+  useEffect(() => {
+    const el = curRef.current;
+    if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest' }); } catch (e) { /* old browser */ } }
+  }, [mh.row]);
+  const d = mh.detail;
+  return (
+    <div className="tr-screen on tr-boards tr-matches tr-left">
+      <div className="tr-side">
+        <div className="tr-head"><BackBtn onBack={m.back} /><h2>Match history</h2><span className="tr-chip p">Multiplayer</span></div>
+        <div className={cx('tr-card tr-bd-card', lb.focused && 'tr-focus')} onMouseEnter={lb.onMouseEnter} onClick={lb.onClick}>
+          {mh.list.length ? (
+            <table className="tr-table tr-bd-table">
+              <thead><tr><th>Place</th><th>Track</th><th className="c">Best lap</th><th className="r">Drops</th></tr></thead>
+              <tbody>
+                {mh.list.map((x, i) => (
+                  <tr key={x.id} ref={i === mh.row ? curRef : null} className={cx(i === mh.row && 'cur')} title={fmtDate(x.endedAt)}
+                    onClick={(ev) => { ev.stopPropagation(); m.nav.focus(0, true); m.setMatchRow(i); }}>
+                    <td>{x.finished ? ordinal(x.position) : 'DNF'}<small> / {x.cars}</small></td>
+                    <td className="n">{trackName(x.trackId)}<small>{fmtDate(x.endedAt)}</small></td>
+                    <td className="c">{x.bestLapMs ? fmtLap(x.bestLapMs) : '–'}{x.bestLapMs && x.bestLapMs === x.fastestLapMs ? <i className="tr-hum">Fastest</i> : null}</td>
+                    <td className="r">{x.drops ? <Drops n={x.drops} /> : '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="tr-bd-empty">
+              {mh.loading ? <><div className="tr-spinner" /><span>Loading…</span></>
+                : mh.err ? <span className="err">⚠ {mh.err}</span>
+                  : <span>No races yet.<br />Race in a multiplayer room and your results are saved here.</span>}
+            </div>
+          )}
+        </div>
+        {d ? (
+          <div className="tr-card tr-mh-detail">
+            {d.error ? <span className="err">⚠ {d.error}</span> : (
+              <table className="tr-table">
+                <thead><tr><th>Pos</th><th>Driver</th><th className="c">Car</th><th className="r">Time</th><th className="r">Best lap</th></tr></thead>
+                <tbody>
+                  {d.entries.map((e) => (
+                    <tr key={e.position} className={cx(e.you && 'me')}>
+                      <td>{e.position}</td>
+                      <td className="n">{e.name}{e.isBot ? <i className="tr-hum">Bot</i> : e.you ? <i className="tr-hum">You</i> : null}</td>
+                      <td className="c">{carName(e.carId)}</td>
+                      <td className="r">{e.finished && e.finishMs ? fmtTime(e.finishMs / 1000) : 'DNF'}</td>
+                      <td className="r">{e.bestLapMs ? fmtLap(e.bestLapMs) : '–'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : null}
+        <div className="tr-pf-foot"><Item it={back} i={1} nav={m.nav} /></div>
+      </div>
+      <Hints list={[[['↑', '↓'], 'Select'], [['ESC'], 'Back']]} />
+    </div>
+  );
+}
+
 // ================================================================ the player's name
 // One screen for choosing the name (first start, or before the leaderboards and multiplayer) and for changing it.
 export function Profile({ m, kit }) {
   const { pf, online } = m;
+  if (pf.link) return <LinkProfile m={m} kit={kit} />;
   const profile = online.profile;
   const skip = m.canSkipName();
   const name = kit.text('pname', 'Driver name', {
@@ -143,16 +301,17 @@ export function Profile({ m, kit }) {
   const save = kit.button('save', pf.busy ? 'One moment…' : profile ? 'Change name' : 'Save name', null, m.submitProfile, 'tr-go');
   const del = kit.button('delete', pf.confirm ? 'Yes, delete it' : 'Delete profile', null, m.deleteProfile, cx('tr-small', pf.confirm && 'tr-danger'), { hidden: !profile });
   const later = kit.button('later', 'Play without a name', null, m.skipName, 'tr-small', { hidden: !skip });
+  const device = kit.button('device', pf.shown ? 'Hide the link' : 'Use on another device', null, m.showDeviceLink, 'tr-small', { hidden: !profile });
   const back = kit.button('back', 'Back', null, () => m.backs.profile(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.profile(); };
-  del.right = later.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
+  del.right = later.right = device.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
   back.left = () => {
     const to = online.profile ? 'delete' : m.canSkipName() ? 'later' : '';
     if (!to) return false;
     m.nav.focus(m.nav.indexOf(to));
     return true;
   };
-  const items = [name, save, del, later, back];
+  const items = [name, save, del, later, device, back];
   useItems(m, items);
   useLayoutEffect(() => {
     m.refs.profileInput = name.input.current;
@@ -168,18 +327,48 @@ export function Profile({ m, kit }) {
           <div className={cx('tr-mp-msg', pf.msg && pf.msgErr && 'err')} role="status">{pf.msg ? (pf.msgErr ? '⚠ ' : '') + pf.msg : ''}</div>
           <div className="tr-pf-info">
             {profile
-              ? <>This is your name on the leaderboards and in multiplayer. No other player can have it. It is saved on this device: clearing the browser's site data loses it.</>
+              ? <>This is your name on the leaderboards and in multiplayer. No other player can have it. It is saved on this device: keep the link from "Use on another device" to get it back if the browser's site data is cleared.</>
               : <>This is your name on the leaderboards and in multiplayer. Each name can be taken once, and you can change it later in Options. No email, no password: it is saved on this device.</>}
             {skip ? <> If the server can't be reached, you can play now and choose a name later.</> : null}
           </div>
           <div className="tr-pf-foot">
             {profile ? <Item it={del} i={2} nav={m.nav} /> : null}
             {skip ? <Item it={later} i={3} nav={m.nav} /> : null}
-            <Item it={back} i={4} nav={m.nav} />
+            {profile ? <Item it={device} i={4} nav={m.nav} /> : null}
+            <Item it={back} i={5} nav={m.nav} />
           </div>
+          {pf.shown ? <input className="tr-input tr-pf-link" readOnly value={pf.shown} onFocus={(e) => e.target.select()} onClick={(e) => { e.stopPropagation(); /** @type {HTMLInputElement} */ (e.target).select(); try { navigator.clipboard.writeText(pf.shown); } catch (err) { /* select is enough */ } }} /> : null}
         </div>
       </div>
       <Hints list={[[['↑', '↓'], 'Select'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
+    </div>
+  );
+}
+
+/** Opened from a device link (#profile=…): use that profile on this device? */
+function LinkProfile({ m, kit }) {
+  const { pf, online } = m;
+  const l = pf.link;
+  const had = online.profile;
+  const use = kit.button('use', pf.busy ? 'One moment…' : l.checking ? 'Checking…' : 'Use ' + (l.name || 'this profile'), null, m.useLink, cx('tr-go', (l.checking || l.err) && 'tr-off'));
+  const cancel = kit.button('cancel', 'Cancel', null, m.cancelLink, 'tr-small');
+  useItems(m, [use, cancel]);
+  return (
+    <div className="tr-screen on tr-mp tr-profile tr-left">
+      <div className="tr-side">
+        <div className="tr-head"><BackBtn onBack={m.back} /><h2>Use a profile</h2></div>
+        <div className="tr-mp-form">
+          <div className="tr-pf-info">
+            {l.checking ? 'Checking the link…'
+              : l.err ? <span className="err">⚠ {l.err}</span>
+                : <>This link is for the profile <b>{l.name}</b>. Use it on this device to keep your name, oil drops, garage and progress.{had && had.id !== undefined && had.name !== l.name ? <> This device is <b>{had.name}</b> now: that profile stays on the server, but this device forgets it.</> : null}</>}
+          </div>
+          <div><Item it={use} i={0} nav={m.nav} /></div>
+          <div className={cx('tr-mp-msg', pf.msg && pf.msgErr && 'err')} role="status">{pf.msg ? (pf.msgErr ? '⚠ ' : '') + pf.msg : ''}</div>
+          <div className="tr-pf-foot"><Item it={cancel} i={1} nav={m.nav} /></div>
+        </div>
+      </div>
+      <Hints list={[[['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
     </div>
   );
 }

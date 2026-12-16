@@ -7,7 +7,7 @@ import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
-import { Boards, Profile } from './Online.jsx';
+import { Boards, Profile, Garage, Matches, Drops } from './Online.jsx';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
 const STAT_ROWS = [
@@ -62,6 +62,7 @@ function Main({ m, kit }) {
     kit.button('stunt', 'Stunt Park', 'Tricks, hoops and a score to beat', () => m.pickMode('stunt')),
     kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial')),
     // The boards are on the server: like multiplayer, visible but not selectable while offline.
+    onlineNames(m) && kit.button('garage', 'Garage', offline ? 'Offline · needs a network connection' : 'Parts, paint and powers · spend oil drops', () => m.openGarage(), null, { off: offline, skip: isOffline }),
     ONLINE && m.online && kit.button('boards', 'Leaderboards', offline ? 'Offline · needs a network connection' : 'Fastest laps on every track · race their ghosts', () => m.openBoards(), null, { off: offline, skip: isOffline }),
     kit.button('options', 'Options', 'Sound, graphics, driver', () => m.openOptions('main')),
     kit.button('controls', 'Controls', 'Keys and pickups', () => m.openControls('main')),
@@ -73,7 +74,7 @@ function Main({ m, kit }) {
       <div className="tr-side">
         <Logo />
         <div className="tr-hello">
-          <span>Driver: <b>{m.settings.playerName}</b></span>
+          <span>Driver: <b>{m.settings.playerName}</b>{ONLINE && m.online && m.online.profile ? <Drops n={m.online.drops} className="tr-hello-drops" /> : null}</span>
           {sum ? (
             <span className="tr-sum">
               <span><Medal kind={sum.golds ? 'gold' : sum.medals ? 'silver' : null} /><b>{sum.medals || 0}</b> medals</span>
@@ -520,7 +521,8 @@ function Multiplayer({ m, kit }) {
   const join = kit.button('join', 'Join a game', 'Enter the code, pick a car', m.mpSubmitJoin);
   const back = kit.button('back', 'Back', null, () => m.backs.mp(), 'tr-small');
   const cancel = kit.button('cancel', 'Cancel', null, m.mpCancel, 'tr-small');
-  useItems(m, mp.busy ? [cancel] : [name, host, code, join, back]);
+  const hist = kit.button('history', 'Match history', null, () => m.openMatches('mp'), 'tr-small', { hidden: !onlineNames(m) });
+  useItems(m, mp.busy ? [cancel] : [name, host, code, join, back, hist]);
   useLayoutEffect(() => {
     m.refs.codeInput = code.input.current;
     return () => { m.refs.codeInput = null; };
@@ -538,7 +540,7 @@ function Multiplayer({ m, kit }) {
           <div className="tr-rows"><Item it={code} i={2} nav={mpNav} /></div>
           <div><Item it={join} i={3} nav={mpNav} /></div>
           <div className={cx('tr-mp-msg', mp.msg && mp.msgErr && 'err')} role="status">{msg}</div>
-          <div className="tr-mp-foot"><Item it={back} i={4} nav={mpNav} /></div>
+          <div className="tr-mp-foot"><Item it={back} i={4} nav={mpNav} />{onlineNames(m) ? <Item it={hist} i={5} nav={mpNav} /> : null}</div>
         </div>
         <div className="tr-card tr-mp-busy">
           <div className="tr-spinner" />
@@ -703,7 +705,7 @@ function Lobby({ m, kit }) {
 }
 
 // ================================================================ layer
-const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile } : null) };
+const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile, garage: Garage, matches: Matches } : null) };
 
 export function Menu({ m, kit, bump }) {
   const S = m.visible ? SCREENS[m.current] : null;
