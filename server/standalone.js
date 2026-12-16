@@ -1,10 +1,12 @@
-// Toyz Race — standalone server: serves dist/ + the multiplayer relay on one port.
+// Toyz Race — standalone server: serves dist/ + the multiplayer relay + the online API on one port.
 //   npm run build && npm run serve        (PORT=8080 npm run serve to change the port)
+// With DATABASE_URL set it also answers /api (profiles, leaderboards: server/api.js, docs/DATABASE.md).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachRelay, handleMpInfo, lanAddresses } from './relay.js';
+import { createApi, apiDisabled } from './api.js';
 
 // Same opt-in switch as the client build (see src/flags.js): unset => no relay, no /mp/info.
 // Build and serve must agree, so use `npm run serve:mp` with a `npm run build:mp` bundle.
@@ -61,13 +63,17 @@ function isRelayPath(url, relayPath) {
 }
 
 /**
- * Create (not yet listening) http server serving `root` + relay.
- * @param {{ root?: string, relayPath?: string, multiplayer?: boolean }} [opts]
+ * Create (not yet listening) http server serving `root` + relay + API.
+ * `api`: the object from createApi() (server/api.js); without it /api answers 404.
+ * @param {{ root?: string, relayPath?: string, multiplayer?: boolean, api?: { handle: (req: any, res: any) => boolean } | null }} [opts]
  */
-export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = MULTIPLAYER } = {}) {
+export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = MULTIPLAYER, api = null } = {}) {
   const distDir = path.resolve(root || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist'));
 
   const server = http.createServer((req, res) => {
+    // The online API comes first: it takes POST / PATCH / DELETE, which the static rules below turn away, and an
+    // unknown /api path must be a JSON 404, not index.html.
+    if (api ? api.handle(req, res) : apiDisabled(req, res)) return;
     if (multiplayer && handleMpInfo(req, res, { path: relayPath })) return;
     // With multiplayer off the relay path simply does not exist: say so, rather than letting
     // the SPA fallback below hand back index.html with a 200 for /mp/info.
@@ -147,7 +153,20 @@ export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = Number(process.env.PORT) || 5173;
-  const { server, distDir } = createStandaloneServer();
+  // The database is optional: without DATABASE_URL the game runs as it always did. With it, the schema is brought
+  // up to date before the server listens; if the database cannot be reached the game is served anyway, and the
+  // API answers 503 until the database is there.
+  const api = process.env.DATABASE_URL ? createApi({ databaseUrl: process.env.DATABASE_URL }) : null;
+  const apiReady = api ? await api.start() : false;
+  const { server, distDir } = createStandaloneServer({ api });
+  // Coolify (Docker) stops the app with SIGTERM on every redeploy: close the database connections and go.
+  for (const sig of /** @type {const} */ (['SIGTERM', 'SIGINT'])) {
+    process.once(sig, () => {
+      server.close();
+      Promise.resolve(api && api.close()).catch(() => {}).then(() => process.exit(0));
+      setTimeout(() => process.exit(0), 3000).unref();
+    });
+  }
   server.on('error', (/** @type {NodeJS.ErrnoException} */ err) => {
     console.error(err.code === 'EADDRINUSE' ? `Port ${port} is already in use (set PORT=xxxx).` : err);
     process.exit(1);
@@ -157,7 +176,9 @@ if (isMain) {
     if (!statFile(path.join(distDir, 'index.html'))) console.log('  (no build found: run "npm run build" first)');
     console.log(`\n  Local:   http://localhost:${port}/`);
     for (const a of lanAddresses()) console.log(`  Network: http://${a}:${port}/`);
-    if (MULTIPLAYER) console.log('\n  Multiplayer relay on /mp - share a Network URL with players on your LAN.\n');
-    else console.log('\n  Multiplayer is OFF (VITE_MULTIPLAYER not set): no relay on /mp.\n');
+    if (MULTIPLAYER) console.log('\n  Multiplayer relay on /mp - share a Network URL with players on your LAN.');
+    else console.log('\n  Multiplayer is OFF (VITE_MULTIPLAYER not set): no relay on /mp.');
+    if (!api) console.log('  Online API is OFF (DATABASE_URL not set): no profiles or leaderboards on /api.\n');
+    else console.log(`  Online API on /api - database ${apiReady ? 'ready' : 'NOT reachable yet'}.\n`);
   });
 }

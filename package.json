@@ -6,13 +6,17 @@
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
     "dev:mp": "VITE_MULTIPLAYER=1 vite --port 5173 --strictPort",
+    "dev:online": "VITE_MULTIPLAYER=1 VITE_ONLINE=1 vite --port 5173 --strictPort",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "build": "npm run typecheck && vite build",
     "build:mp": "npm run typecheck && VITE_MULTIPLAYER=1 vite build",
+    "build:online": "npm run typecheck && VITE_MULTIPLAYER=1 VITE_ONLINE=1 vite build",
     "preview": "vite preview --port 5173 --strictPort",
     "preview:mp": "VITE_MULTIPLAYER=1 vite preview --port 5173 --strictPort",
+    "preview:online": "VITE_MULTIPLAYER=1 VITE_ONLINE=1 vite preview --port 5173 --strictPort",
     "serve": "node server/standalone.js",
     "serve:mp": "VITE_MULTIPLAYER=1 node server/standalone.js",
+    "test:api": "node server/_api_test.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "models": "node scripts/models.mjs",
     "models:check": "node scripts/models.mjs --check",
@@ -22,6 +26,7 @@
     "cloud:deploy:full": "npm run build:mp && npm --prefix cloud run deploy:full"
   },
   "dependencies": {
+    "postgres": "^4.3.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.187.0",

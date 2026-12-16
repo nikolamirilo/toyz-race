@@ -2,9 +2,10 @@
 // created by createOverlays(); the components render it.
 
 import { useLayoutEffect } from 'react';
-import { fmtTime, ordinal, CHAMPIONSHIP_POINTS } from '../util.js';
+import { fmtTime, fmtLap, ordinal, CHAMPIONSHIP_POINTS } from '../util.js';
 import { Nav } from './store.js';
 import { Item, Hints, Lock, Medal, CarSvg } from './items.jsx';
+import { ONLINE } from '../../flags.js';
 
 export { CHAMPIONSHIP_POINTS };
 const cx = (...a) => a.filter(Boolean).join(' ');
@@ -135,7 +136,23 @@ function RewardIcon({ r, medal }) {
   return <span className="tr-rw-ic"><Lock /></span>;
 }
 
-export function Results({ results, kit }) {
+/**
+ * What the leaderboard has to say after a Time Trial: `{ title, text, hot }` or null.
+ * @param {any} online the online client  @param {string} trackId
+ */
+function boardLine(online, trackId) {
+  if (!online || !trackId || online.state === 'disabled') return null;
+  if (!online.profile) return { title: 'Leaderboard', text: 'Create a profile to post your lap times', hot: false };
+  const r = online.lapResult(trackId);
+  if (online.pending(trackId)) return { title: 'Leaderboard', text: online.state === 'ok' ? 'Sending your lap…' : 'Your lap is sent when the server can be reached', hot: false };
+  if (!r) return null;
+  if (r.rejected) return { title: 'Lap not accepted', text: r.message, hot: false };
+  if (r.rank == null) return null;
+  const improved = r.kept && r.bestMs === r.lapMs; // kept for this car, and the player's best in any car
+  return { title: (r.rank === 1 ? 'Track record · ' : '') + ordinal(r.rank) + ' of ' + r.total, text: (improved ? 'New best on the leaderboard: ' : 'Your best on the leaderboard: ') + fmtLap(r.bestMs), hot: improved };
+}
+
+export function Results({ results, kit, online = null }) {
   const d = results.data || {};
   const standings = d.standings || [];
   const mode = d.mode || 'race';
@@ -162,6 +179,7 @@ export function Results({ results, kit }) {
   } else {
     if (champ && !champ.final) items.push(kit.button('next', 'Next race', null, call('onNextRace'), 'tr-go'));
     if (!champ) items.push(kit.button('again', tt ? 'Try again' : stunt ? 'Go again' : 'Race again', null, call('onRestart'), 'tr-go'));
+    if (ONLINE && tt && online && online.state !== 'disabled') items.push(kit.button('board', 'Leaderboard', null, call('onLeaderboard')));
     items.push(kit.button('menu', champ && champ.final ? 'Back to menu' : 'Menu', null, call('onQuit'), champ && champ.final ? 'tr-go' : ''));
   }
   useLayoutEffect(() => {
@@ -185,6 +203,7 @@ export function Results({ results, kit }) {
     title = 'Race results';
   }
   const rec = recordLabel(d.newRecord, mode);
+  const board = ONLINE && tt ? boardLine(online, d.trackId) : null;
 
   // ---- standings
   const leader = standings.find((s) => s.finished && s.finishTime != null);
@@ -241,8 +260,8 @@ export function Results({ results, kit }) {
                 </tbody>
               </table>
             </div>
-            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length ? undefined : { display: 'none' }}>
-            {stunt || medal || rewards.length ? (
+            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length || board ? undefined : { display: 'none' }}>
+            {stunt || medal || rewards.length || board ? (
               <div className="tr-card tr-res-rew">
                 {stunt ? (
                   <div className={cx('tr-rw-score', newBest && 'best')}>
@@ -255,6 +274,12 @@ export function Results({ results, kit }) {
                   <div className={'tr-rw-medal ' + medal}>
                     <Medal kind={medal} />
                     <span><b>{MEDAL_NAME[medal]}</b><small>{stunt ? 'for your stunt score' : 'for your best lap'}</small></span>
+                  </div>
+                ) : null}
+                {board ? (
+                  <div className={cx('tr-rw-medal tr-rw-board', board.hot && 'hot')}>
+                    <i className="tr-rw-globe" aria-hidden="true">#</i>
+                    <span><b>{board.title}</b><small>{board.text}</small></span>
                   </div>
                 ) : null}
                 {rewards.length ? (
