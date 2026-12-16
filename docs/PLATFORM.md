@@ -41,16 +41,20 @@ What the game is built on, and the rules each layer brings. Short on purpose; ea
 Blender → glTF → `npm run models` → `public/models/*.glb` → `placeModel()`. Scale, axes, budgets and usage:
 [MODELS.md](./MODELS.md).
 
-## Multiplayer hosting
+## Hosting
 
-| | LAN | Hosted |
+Production is one Node process on Coolify (`npm run serve:mp`, `server/standalone.js`): it serves the built game,
+the relay on `/mp` and, with `DATABASE_URL`, the online API on `/api`, with PostgreSQL as a Coolify database.
+Setup: [README → Deployment](../README.md#deployment) and [DATABASE.md](./DATABASE.md).
+
+| | Node server (production) | Cloudflare (alternative) |
 | --- | --- | --- |
-| Run | `npm run dev` / `npm run serve` | relay on Cloudflare (`cloud/`), game on Vercel with `VITE_RELAY_URL` |
-| Code | `server/relay.js` (Node, `ws`) | `cloud/src/worker.js` (Cloudflare Worker + one Durable Object per room) |
-| Reach | same Wi-Fi | anyone on the internet |
-| Page | http | https (needed for wake lock) |
+| Run | `npm run serve:mp` on Coolify; `dev:mp` / `serve:mp` on your machine | relay from `cloud/`, game on a static host with `VITE_RELAY_URL` |
+| Code | `server/relay.js` (Node, `ws`) and `server/api.js` | `cloud/src/worker.js` (Cloudflare Worker + one Durable Object per room) |
+| Online features | yes, with `DATABASE_URL` | no |
+| Page | https behind Coolify's proxy (needed for wake lock) | https |
 
-Both speak one protocol; one client build talks to either. Details: [cloud/README.md](../cloud/README.md),
+Both relays speak one protocol; one client build talks to either. Details: [cloud/README.md](../cloud/README.md),
 [CONTRACT-NET.md](./CONTRACT-NET.md).
 
 ## Physics

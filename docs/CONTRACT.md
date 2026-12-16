@@ -241,13 +241,16 @@ ui.records;                        // helper: { getBestLap(trackId), setBestLap(
 Online builds (`ONLINE` in `src/flags.js`, see `docs/DATABASE.md`) add, all optional:
 
 ```js
-createUI(root, { ..., online });   // the client from src/online/index.js: main menu gets "Leaderboards", plus the 'boards' and 'profile' screens
+createUI(root, { ..., online });   // the client from src/online/index.js: main menu gets "Garage" and "Leaderboards" and shows the
+                                   // oil drop balance; screens 'boards', 'profile', 'garage' and 'matches' (from the Multiplayer screen)
 // A player without a name gets the 'profile' (name) screen before 'main' (on leaving the title), 'boards' and 'mp';
 // getMenuScreen() then answers 'profile'. Not while offline, and not when the server has no database.
 ui.showMenu('boards', { trackId }); // open the leaderboard of one track
 // handlers.onLeaderboard()         "Leaderboard" button on the Time Trial results
 // config.ghost                     onStart(config) from a board: { lapId, trackId, name, carId, lap /* s */, s, color, accent }, the lap to race against
 // showResults({ ..., trackId })    lets the Time Trial results show the player's rank on that track's board
+// showResults({ ..., endedAt })    the results line "+N oil drops" shows what the race paid (single player, multiplayer or a lap)
+ui.showMenu('profile', { link });  // a #profile=<token> link was opened: offer to move that profile to this device
 ```
 
 UI is React (src/ui/react/) over small external stores, so the `ui.*` API above stays imperative and synchronous;

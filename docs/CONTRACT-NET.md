@@ -65,8 +65,9 @@ first frame; the LAN relay ignores the query. Its `/mp/info` answers `{ addresse
 
 ```js
 export function createNet(); // -> net
-net.host({ name, meta })            // Promise<{ code }>            creates a room, you are host
-net.join(code, { name, meta })      // Promise<{ code }>            rejects with Error(message) (unknown room, full)
+net.host({ name, meta, auth })      // Promise<{ code }>            creates a room, you are host
+net.join(code, { name, meta, auth })// Promise<{ code }>            rejects with Error(message) (unknown room, full)
+                                     // auth (online builds): the player's token, see section 5
 net.leave()
 net.connected; net.isHost; net.id; net.code;
 net.peers                            // [{ id, name, isHost, meta }] INCLUDING yourself, host first, join order
@@ -75,7 +76,9 @@ net.setRoomState(patch)              // host only: shared room state object (e.g
 net.room                             // last room state
 net.send(type, data, toId)           // relay JSON to everyone else, or to one peer when toId is given
 net.on(event, cb) / net.off          // 'peers' (peers), 'room' (roomState), 'message' (type, data, fromId),
-                                     // 'close' ({ reason }) — socket lost / room closed / kicked, 'ping' (ms)
+                                     // 'close' ({ reason }) — socket lost / room closed / kicked, 'ping' (ms),
+                                     // 'reward' ({ matchId, drops, balance }) — section 5
+net.sendResult(result)               // host only, once per race: final standings for the match history (section 5)
 net.joinUrls()                       // Promise<string[]>  e.g. ["http://192.168.1.20:5173/?join=ABCD"] from /mp/info (+ location.origin)
 ```
 
@@ -92,7 +95,7 @@ new Race({ ...existing, net: { role: 'host', localId, remotes: [{ id, name, carI
 new Race({ ...existing, net: { role: 'client', localId, roster } });
 //   roster comes verbatim from the host's race.getRoster(); the entry with netId === localId is the local player.
 
-race.getRoster();            // host -> JSON: [{ index, name, carId, kind: 'human'|'bot', netId|null, color }]  (grid order)
+race.getRoster();            // host -> JSON: [{ index, name, carId, kind: 'human'|'bot', netId|null, color, slot, build|null }]  (grid order)
 race.on('net', (msg, toId)); // something to transmit: toId null = everyone (host->all clients, client->host), else that peer only
 race.netReceive(msg, fromId);// feed a received message
 race.dropRemote(netId);      // host: that human left -> their car becomes a bot (AIDriver) seamlessly
@@ -193,3 +196,33 @@ ui.setSpectating({ name } | null)   // bar at the bottom: "Spectating <name>" wi
 
 Keys while spectating: ← / A and → / D switch the watched car; R does nothing (no car to reset).
 
+## 5. Online builds: match history, oil drops and car builds — owner: integrator + server.
+
+Only with `VITE_ONLINE=1` and a server started with `DATABASE_URL` (see [DATABASE.md](./DATABASE.md)). Without them
+none of this is sent, and the relay ignores the frames below. The Cloudflare relay (`cloud/`) has no database: it
+ignores `auth` and `result` and never sends `reward`, so races there are not saved.
+
+Frames, typed in `src/types/relay-protocol.d.ts`:
+
+| Frame | Direction | When | Content |
+| --- | --- | --- | --- |
+| `host` / `join` with `auth` | client → relay | entering a room | the player's online token. The relay checks it in the background and never passes it on |
+| `result` | host → relay | once per race, after `'raceOver'` | `{ trackId, laps, difficulty, entries }`, entries in finishing order: `{ netId, name, carId, kind, finished, estimated, finishMs, bestLapMs, lapsDone }`, times in ms |
+| `reward` | relay → one client | after the race is saved | `{ matchId, drops, balance }`: what the race paid this player, and their new balance |
+
+Rules on the relay (`server/relay.js`):
+- **Names:** once a token checks out, the name everyone sees is the profile's name, whatever the client sent.
+- **Who raced:** when the host sets `locked: true`, the relay notes who is in the room. A `result` is accepted only
+  for that race and only once, and a player counts only if they were in the room at that moment, so a host cannot add
+  a race to somebody else's history.
+- **Saving:** the relay hands the result to the API (`recordMatch` in `server/api.js`), which saves the race and pays
+  drops (amounts in `src/online/rewards.js`). A car that never crossed the line, or whose time was estimated, is paid
+  as not finished.
+- **Trust:** the host still reports places and times for its own room. The daily cap on match drops limits what a
+  dishonest host can gain.
+
+**Car builds.** A player's garage build (paint, parts, power) travels in their peer meta, `{ carId, build }`, set on
+`host`, `join` and `setMeta`. The host passes it on in `remotes[i].build` and the roster's `build`, so every machine
+draws each car with its parts and runs its power. Every car is simulated by the machine that owns it, so a client's
+own tuned numbers apply only on its own device. Time Trial uses the stock numbers with the player's paint
+(`looksOnly` in `src/cars/tuning.js`).
