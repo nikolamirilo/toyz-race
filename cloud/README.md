@@ -4,7 +4,10 @@ The online multiplayer relay, on Cloudflare Workers. Each room is its own Durabl
 scale independently and an idle lobby costs nothing (the WebSocket Hibernation API lets the object
 sleep between messages). It runs on the Workers Free plan.
 
-Vercel cannot hold WebSocket connections open, so the game stays on Vercel and only the relay lives here.
+This is an alternative setup. Production runs the game, the relay and the online API in one Node process on
+Coolify (see the main README). This relay has no database: it does not save match history or pay oil drops, and it
+ignores the `auth` and `result` frames. Use it with a static host for the game, such as Vercel, which cannot hold
+WebSocket connections open.
 
 | File | What it is |
 | --- | --- |

@@ -19,8 +19,7 @@ which stack to use, and what is built and what is left, in order.
 
 > **Hosting.** The game and the relay both run on Coolify. The repo's Node server (`server/standalone.js`) serves
 > both on one port, and the API joins them there, on the same address, so it needs no CORS setup and no extra URL
-> variable. Vercel and the Cloudflare relay are not part of production; the README's Deployment section still says
-> they are and needs an update.
+> variable. Vercel and the Cloudflare relay are not part of production.
 
 ## Running it
 
@@ -96,17 +95,24 @@ select reason, sum(amount), count(*) from drop_events
 | Time Trial ghost, one per track | `localStorage` | `toyzrace.ghosts` |
 | Player profile: id, name and the secret token (online builds) | `localStorage`, and `players` in PostgreSQL | `toyzrace.player` |
 | Laps waiting to be sent to the leaderboard (online builds) | `localStorage` | `toyzrace.outbox` |
+| Single-player drop claims waiting to be sent (online builds) | `localStorage` | `toyzrace.claims` |
+| Copy of the player's garage, for offline play (online builds) | `localStorage`, and `garage` in PostgreSQL | `toyzrace.garage` |
 | Best Time Trial lap per player, track and car, with its ghost | PostgreSQL | `lap_records` |
+| Oil drop balance and every drop paid or spent | PostgreSQL | `players.drops`, `drop_events` |
+| Cloud copy of the progress | PostgreSQL | `player_saves` |
+| Multiplayer results | PostgreSQL, saved by the relay | `matches`, `match_entries` |
 | Rooms and who is in them | relay memory | `server/relay.js` |
 | Chat | memory, for the session only | `src/main.js` |
-| Multiplayer results | nowhere | — |
 
-Three gaps matter for what follows. The first is closed by the profile of phase 0:
+Without an online build or a database, everything in PostgreSQL above is simply missing and the game runs on
+`localStorage` alone.
 
-- **Without a profile, a player is only a name.** `playerName` is a 12-character setting, and two people can both be "Player". Nothing
-  online can work until a player has an id.
-- **A multiplayer race is not recorded.** `onRaceOver` in `src/main.js` skips `progress.record` when a room is active,
-  so positions and times are gone when the results screen closes.
+Three facts shaped the design:
+
+- **Without a profile, a player is only a name.** Before phase 0, `playerName` was a 12-character setting, and two
+  people could both be "Player". The profile gives every player an id and a unique name.
+- **A multiplayer race does not count towards progress.** `onRaceOver` in `src/main.js` skips `progress.record` when
+  a room is active. Since phase 2 the relay saves the race to the match history instead.
 - **All game logic runs in the browser.** The server never sees a lap being driven, so a time reported by a client has
   to be checked before it goes on a public board.
 
@@ -575,9 +581,6 @@ Built in phases 2 to 4:
 | `src/core/progress.js` | `mergeProgress`, `data` and `adopt` for the cloud save |
 | `src/main.js` | Builds go into races (stock numbers in Time Trial), the host sends `result`, rewards are shown, the cloud save syncs, `#profile=` links open |
 | `src/ui/react/` | `Drops.jsx` (the oil drop icon), the Garage and Match history screens and the device link in `Online.jsx`, the balance on the main menu, "+N oil drops" on the results |
-
-Not done: the README's Deployment section still describes Vercel + Cloudflare as production, and
-`docs/CONTRACT-NET.md` does not list the new relay frames yet (the type file does).
 
 ## 7. Coolify
 
