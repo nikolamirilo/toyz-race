@@ -238,6 +238,16 @@ ui.getSettings();                  // { masterVolume 0..1, musicVolume 0..1, sfx
 ui.records;                        // helper: { getBestLap(trackId), setBestLap(trackId, t), getBestRace(trackId, laps), setBestRace(...) } via localStorage
 ```
 
+Online builds (`ONLINE` in `src/flags.js`, see `docs/DATABASE.md`) add, all optional:
+
+```js
+createUI(root, { ..., online });   // the client from src/online/index.js: main menu gets "Leaderboards", plus the 'boards' and 'profile' screens
+ui.showMenu('boards', { trackId }); // open the leaderboard of one track
+// handlers.onLeaderboard()         "Leaderboard" button on the Time Trial results
+// config.ghost                     onStart(config) from a board: { lapId, trackId, name, carId, lap /* s */, s, color, accent }, the lap to race against
+// showResults({ ..., trackId })    lets the Time Trial results show the player's rank on that track's board
+```
+
 UI is React (src/ui/react/) over small external stores, so the `ui.*` API above stays imperative and synchronous;
 styling is the injected `<style>` from src/ui/styles.js. The HUD and the touch controls render their markup with React
 but write per-frame values straight to the DOM (src/ui/hud.js, src/ui/touch.js). `pointer-events: auto` only on

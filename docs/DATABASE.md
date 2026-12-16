@@ -1,10 +1,11 @@
-# Toyz Race — database proposal
+# Toyz Race — database
 
-Status: proposal. Nothing in this document is built yet.
+Status: phases 0 and 1 are built (player profiles, Time Trial leaderboards, shared ghosts). Phases 2 to 4 are still
+a proposal. [Running it](#running-it) says how to switch the built part on.
 
-The game has no database today. Progress lives in the browser's `localStorage`, rooms live in the relay's memory, and
-a multiplayer result is gone once the results screen closes. This document says where a database earns its place,
-which stack to use, and what has to be built, in order.
+Without a database, progress lives in the browser's `localStorage`, rooms live in the relay's memory, and a
+multiplayer result is gone once the results screen closes. This document says where a database earns its place,
+which stack to use, and what is built and what is left, in order.
 
 ## Summary
 
@@ -20,7 +21,50 @@ which stack to use, and what has to be built, in order.
 > variable. Vercel and the Cloudflare relay are not part of production; the README's Deployment section still says
 > they are and needs an update.
 
+## Running it
+
+The online part is off unless both switches are set. Neither changes anything for a player who stays offline.
+
+| Variable | Read | What it does |
+| --- | --- | --- |
+| `DATABASE_URL` | when the server starts | `postgres://user:password@host:5432/dbname`. With it the server offers the API under `/api` and brings the schema up to date. Without it `/api` answers 404 and the game runs as before |
+| `VITE_ONLINE=1` | when the game is built | Puts the leaderboard and profile screens and the upload code into the bundle |
+| `NAME_BLOCKLIST` | when the server starts | Optional. More names to refuse, separated by commas |
+| `API_PROXY_HOPS` | when the server starts | Optional, default 1. How many reverse proxies stand in front of the server. Rate limits count per visitor address, taken from `X-Forwarded-For`. Coolify's own proxy is 1; with Cloudflare in front of it as well, set 2 |
+
+**On Coolify:**
+
+1. Add a PostgreSQL database to the project the game is in. Leave it off the public network.
+2. In the game's environment variables, add `DATABASE_URL` with the database's internal URL, and `VITE_ONLINE=1` as
+   a build variable next to `VITE_MULTIPLAYER=1`.
+3. Redeploy. The server log says `Online API on /api - database ready`, and the main menu has a Leaderboards entry.
+4. Turn on scheduled backups for the database and send them to storage outside that server.
+
+There are no queries to run by hand. The tables come from the numbered files in `server/migrations/`, which the
+server applies when it starts.
+
+**On your own machine,** with a PostgreSQL to point at:
+
+```bash
+DATABASE_URL=postgres://user:password@127.0.0.1:5432/toyz npm run dev:online
+```
+
+**Moderation** is by SQL for now (Coolify gives the database a terminal). There is no admin page.
+
+```sql
+-- take one lap off the boards (its id is in the board's answer as lapId); the player cannot overwrite it
+update lap_records set hidden = true where id = 123;
+-- remove it for good, so the player can post a lap for that track and car again
+delete from lap_records where id = 123;
+-- block a profile: off every board, no new laps
+update players set banned = true where name = 'Somebody';
+-- free a name: delete the profile and its laps
+delete from players where name = 'Somebody';
+```
+
 ## Contents
+
+- [Running it](#running-it)
 
 1. [Where data lives today](#1-where-data-lives-today)
 2. [Stack](#2-stack)
@@ -41,13 +85,16 @@ which stack to use, and what has to be built, in order.
 | Best lap per track, best race time per track and lap count | `localStorage` | `toyzrace.records` |
 | Progress: races, wins, podiums, medals, Stunt Park scores, paints | `localStorage` | `toyzrace.progress` |
 | Time Trial ghost, one per track | `localStorage` | `toyzrace.ghosts` |
+| Player profile: id, name and the secret token (online builds) | `localStorage`, and `players` in PostgreSQL | `toyzrace.player` |
+| Laps waiting to be sent to the leaderboard (online builds) | `localStorage` | `toyzrace.outbox` |
+| Best Time Trial lap per player, track and car, with its ghost | PostgreSQL | `lap_records` |
 | Rooms and who is in them | relay memory | `server/relay.js` |
 | Chat | memory, for the session only | `src/main.js` |
 | Multiplayer results | nowhere | — |
 
-Three gaps matter for what follows:
+Three gaps matter for what follows. The first is closed by the profile of phase 0:
 
-- **A player is only a name.** `playerName` is a 12-character setting, and two people can both be "Player". Nothing
+- **Without a profile, a player is only a name.** `playerName` is a 12-character setting, and two people can both be "Player". Nothing
   online can work until a player has an id.
 - **A multiplayer race is not recorded.** `onRaceOver` in `src/main.js` skips `progress.record` when a room is active,
   so positions and times are gone when the results screen closes.
@@ -115,10 +162,17 @@ Postgres either way, and the tables move with a dump and restore.
   hash of the token.
 - Every later request carries the token. There is no email and no password, and nothing personal is stored beyond
   the nickname.
-- **Names are unique**, ignoring case, 2 to 12 characters (12 is the game's limit today). Otherwise anyone can appear
-  on a board as anyone else. It also means the default name "Player" cannot be used online: the player picks a name
-  once.
-- Names are public, so they need a small blocklist, and a way to rename or ban a profile by hand.
+- **Names are unique**, 2 to 12 characters (12 is the game's limit today). Otherwise anyone can appear on a board as
+  anyone else. Two names are the same when they match after lower-casing and removing spaces, dots, dashes and
+  underscores, so "Ana", "ANA" and "A_na" are one name. The server stores that form in `players.name_key`; it is
+  worked out in Node, because the database's own `lower()` depends on its locale.
+- A name is letters and digits of any alphabet, with single spaces, dots, dashes or underscores between them. Latin,
+  Cyrillic and Greek letters cannot be mixed in one name, which stops look-alikes such as a Cyrillic "а" in "Ana".
+- Some names are reserved ("Player", "Host", "Bot", "Admin", …), so the default name cannot be used online: the
+  player picks a name once. A short list of rude words is refused too (`server/names.js`, plus `NAME_BLOCKLIST`).
+- Renaming and banning by hand: see [Running it](#running-it).
+- With a profile, the name on the boards is also the driver name in single player and in multiplayer rooms. The
+  Options screen then sends the player to the profile screen to change it.
 - **Losing the token loses the profile.** That happens when site data is cleared. Safari also clears a site's storage
   after about seven days without a visit, unless the game is installed to the home screen. Phase 3 adds a recovery
   link for this: the token in the part of the URL after `#`, which never reaches server logs. The player saves it or
@@ -149,21 +203,37 @@ can do:
 
 1. The lap arrives with its ghost. That is the recording `src/core/ghost.js` already makes: 15 samples a second of
    time, lap progress, position and rotation.
-2. The server checks the recording against the claimed time. The sample count has to match the lap time. Time and lap
-   progress only go forward, from the start line to the finish line. No step between two samples may be faster than
-   the car's top speed with boost (`BOOST_TOP` in `src/cars/car.js`) plus a margin.
-3. A floor per track: no lap faster than a fixed share of the gold target (`LAP_GOLD` in `src/core/progress.js`).
-   Start at 70 % and tune it once there are real times.
-4. Rate limits per profile and per IP address, kept in memory.
-5. Moderation: a `hidden` flag on a lap and a `banned` flag on a player, set by hand with SQL at first.
+2. The server checks the recording against the claimed time (`server/lapcheck.js`):
+   - the sample count fits the lap time, and the samples run from the start of the lap to its end without a gap
+     longer than 0.6 s;
+   - lap progress starts at the line, ends at the line and passes through every quarter of the track;
+   - no step between two samples is faster than the car's top speed with boost (`BOOST_TOP` in `src/cars/car.js`)
+     plus 30 %. A few steps may be: a car put back on the road moves in one jump;
+   - the average speed over the lap is within the boosted top speed, and the path is at least 55 % of the track's
+     length.
+3. A floor per track: no lap faster than 60 % of the gold target (`goldLap` in `src/tracks/rules.js`).
+4. Rate limits per profile and per address, kept in memory.
+5. Moderation: a `hidden` flag on a lap and a `banned` flag on a player, set by hand with SQL.
+
+The limits were set against laps the game's own autopilot drove on its hardest setting, in every car class, on every
+track: 0.79 to 1.14 of the gold target, 0.74 to 1.05 of the track length, and never more than 1.44 times the car's
+top speed between two samples. The first proposal had the floor at 70 %, which is too close to 0.79 for a good human
+lap. Progress is allowed to step back for a moment, because honest laps do that where a branch joins the road.
+`server/_api_test.mjs` drives the same laps on every run, so a physics change that would make the server refuse
+honest laps fails the test.
 
 This stops casual cheating, such as editing a number in a request. It does not stop somebody who forges a whole
 believable recording. The defence against that is that every lap on a board can be watched as a ghost, and a row can
 be hidden.
 
 **Ghosts.** A 20-second lap is roughly 16 KB as JSON (5 KB gzipped), so it sits in a `jsonb` column next to the lap.
-Keep the ghost only for each player's best lap on a track. In Time Trial the player can then race the ghost of the
-record holder, or of any row on the board, and not only their own best lap.
+Every stored lap keeps its ghost, which is one per player, track and car; the class filter can then show a lap that
+is not the player's overall best and still offer its ghost. On the board screen the player picks any row and races
+that ghost in Time Trial, in the car they have selected.
+
+**Offline.** A finished lap goes into an outbox in `localStorage` (`toyzrace.outbox`, the best lap per track and car)
+and is sent when the server can be reached. Laps driven before the player has a profile wait there too and are sent
+once the profile exists. A lap slower than what the server already has for that track and car is not sent at all.
 
 **Stunt Park** scores can get the same kind of board later. There is no recording to check for a score, only a
 ceiling, so leave it out of the first version.
@@ -240,20 +310,21 @@ A free colour picker makes them pointless, unless the paint shop for a car is it
 
 ## 4. Schema
 
-Times are whole milliseconds. This schema and the queries below were run against PostgreSQL 19 (PGlite, in process),
-with sample rows.
+Times are whole milliseconds. `players` and `lap_records` exist (`server/migrations/001_players.sql` and
+`002_lap_records.sql`) and are tested on PostgreSQL 16. The other four tables are the proposal for phases 2 to 4;
+they were run with sample rows on PGlite and get their own migration files when those phases are built.
 
 ```sql
 -- A player profile. No email and no password: the device holds a secret token.
 create table players (
   id           uuid primary key default gen_random_uuid(),
   name         text not null check (char_length(name) between 2 and 12),
+  name_key     text not null unique,           -- the name as it is compared: see 3.1
   token_hash   bytea not null unique,          -- SHA-256 of the device token; the token itself is never stored
   banned       boolean not null default false,
   created_at   timestamptz not null default now(),
   last_seen_at timestamptz not null default now()
 );
-create unique index players_name on players (lower(name));  -- names are unique, ignoring case
 
 -- A player's best Time Trial lap per track, car and ruleset.
 create table lap_records (
@@ -264,7 +335,7 @@ create table lap_records (
   car_id      text not null,
   car_class   text not null check (car_class in ('Rookie', 'Amateur', 'Pro')),
   lap_ms      int  not null check (lap_ms > 0),
-  ghost       jsonb,                           -- the lap as src/core/ghost.js records it
+  ghost       jsonb,                           -- the lap as src/core/ghost.js records it: { s, color, accent }
   hidden      boolean not null default false,  -- moderation: off the boards, but kept
   app_version text,
   set_at      timestamptz not null default now(),
@@ -333,7 +404,9 @@ on conflict (player_id, track_id, ruleset, car_id) do update
 returning id;   -- no row back: the stored lap was already as fast
 ```
 
-The top 10 of a track is each player's best lap in any car. `$3` is a car class, or null for all classes:
+The top 10 of a track is each player's best lap in any car. `$3` is a car class, or null for all classes. The
+server's query also numbers the rows, so the same statement gives the caller's own rank when it is below the top 10;
+equal times rank in the order they were set:
 
 ```sql
 select name, car_id, lap_ms
@@ -364,19 +437,25 @@ At this size the boards need no cache and no materialised view.
 
 ## 5. API
 
-Everything is under `/api`, in JSON. A request that needs a profile sends `Authorization: Bearer <token>`.
+Everything is under `/api`, in JSON. A request that needs a profile sends `Authorization: Bearer <token>`. The first
+six rows are built (`server/api.js`); the last four belong to phases 2 to 4.
 
 | Request | Does |
 | --- | --- |
-| `POST /api/players` | Create a profile from `{ name }`. Answers `{ id, token }`, or 409 when the name is taken |
-| `GET /api/me`, `PATCH /api/me`, `DELETE /api/me` | Read, rename or delete the profile |
-| `GET /api/leaderboards/:trackId?class=` | Top 10. With a token, also the caller's best lap and rank |
-| `POST /api/laps` | Send a Time Trial lap: `{ trackId, ruleset, carId, lapMs, ghost }`. Answers whether it was kept and the new rank |
-| `GET /api/laps/:id/ghost` | The recording of one lap on a board |
+| `GET /api/status` | `{ ok, rulesets, boardSize }`. `ok` is false while the database cannot be reached |
+| `POST /api/players` | Create a profile from `{ name }`. Answers `{ id, name, createdAt, token }`; 409 `name_taken`; 400 `bad_name` with a `reason` |
+| `GET /api/me`, `PATCH /api/me`, `DELETE /api/me` | Read, rename (`{ name }`) or delete the profile |
+| `GET /api/leaderboards/:trackId?class=` | `{ trackId, ruleset, class, total, entries, me }`. `entries` is the top 10: `{ rank, lapId, name, carId, lapMs, setAt, you }`. With a token, `me` is the caller's own row |
+| `POST /api/laps` | Send a Time Trial lap: `{ trackId, ruleset, carId, lapMs, ghost: { s, color, accent } }`. Answers `{ kept, lapId, lapMs, bestMs, rank, total }`; 422 `lap_rejected` with a `reason` when it fails a check; 409 `ruleset` when the game is out of date |
+| `GET /api/laps/:id/ghost` | The recording of one lap on a board: `{ lapId, trackId, ruleset, carId, name, lapMs, ghost }` |
 | `GET /api/me/matches?before=` | Match history, 20 at a time |
 | `GET /api/matches/:id` | Full standings of one match |
 | `GET /api/me/save`, `PUT /api/me/save` | Cloud save |
 | `GET /api/me/liveries`, `PUT /api/me/liveries` | Garage |
+
+Other answers: 401 without a valid token, 403 `banned`, 413 for a body over the limit (400 KB for a lap), 429
+`slow_down` with `Retry-After`, 503 `unavailable` while the database is down, and 404 `online_disabled` on a server
+without `DATABASE_URL`.
 
 The relay protocol (WebSocket, not HTTP) gets two additions. Older relays ignore both, and older clients keep working
 with the new relay.
@@ -386,23 +465,33 @@ with the new relay.
 
 ## 6. Changes in the code
 
+Built in phases 0 and 1:
+
+| Where | What |
+| --- | --- |
+| `server/db.js` | Connection from `DATABASE_URL`, migration runner |
+| `server/migrations/*.sql` | `players` and `lap_records` |
+| `server/api.js` | The `/api` routes and rate limits. `createApi()` gives `handle(req, res)`, the same shape as `handleMpInfo` |
+| `server/names.js`, `server/lapcheck.js` | The name rules and the lap checks |
+| `server/standalone.js` | Calls the API first, before the static files and the fallback to `index.html`. Without `DATABASE_URL`, `/api` answers 404 and the game runs as it did |
+| `vite.config.js` | Mounts the API in dev and preview next to the relay. `/api` is in `navigateFallbackDenylist`, so the service worker never answers it with `index.html`. Defines `__ONLINE__` |
+| `src/flags.js` | The `ONLINE` build flag, in the same pattern as `MULTIPLAYER`: off means the client code is not in the bundle |
+| `src/online/index.js` | API client: profile and token, the outbox in `localStorage`, leaderboard and ghost requests |
+| `src/tracks/rules.js` | Ruleset, length and gold lap per track, as plain data the server can import without three.js |
+| `src/core/ghost.js` | Hands out the recording of the lap just finished, and plays a downloaded ghost in place of the player's own |
+| `src/main.js` | Sends the lap from the `race.on('lap')` handler in Time Trial, shows the rank, starts a race against a board's ghost |
+| `src/ui/react/` | `Online.jsx` and `onlineModel.js`: the leaderboard and profile screens. Main menu entry, a rank line and a Leaderboard button on the Time Trial results |
+| `server/_api_test.mjs` | Plain-Node tests. The API part needs a PostgreSQL in `TEST_DATABASE_URL` and is skipped without one |
+
+Still to do, for phases 2 to 4:
+
 | Where | Change |
 | --- | --- |
-| `server/db.js` (new) | Connection from `DATABASE_URL`, migration runner |
-| `server/migrations/*.sql` (new) | The schema in section 4 |
-| `server/api.js` (new) | The `/api` routes, lap checks, rate limits. Exposed as `handleApi(req, res)`, the same shape as `handleMpInfo` |
-| `server/standalone.js` | Call `handleApi` before the "GET and HEAD only" check and before the fallback to `index.html`. Without `DATABASE_URL`, `/api` answers 404 and the game runs as it does today |
 | `server/relay.js` | The `authenticate` and `onResult` callbacks; remember the room's members when a race starts |
-| `vite.config.js` | Mount the API in dev and preview next to the relay. Add `/api` to `navigateFallbackDenylist`, so the service worker never answers it with `index.html`. Define `__ONLINE__` |
-| `src/flags.js` | An `ONLINE` build flag in the same pattern as `MULTIPLAYER`: off means the client code is stripped from the bundle |
-| `src/online/` (new, `.ts`) | API client: profile and token, an outbox in `localStorage` that retries uploads when the network is back, leaderboard and match requests |
-| `src/tracks/` | A list of track ids and rulesets the server can import without three.js. `src/cars/defs.js` and `LAP_GOLD` already import cleanly in Node |
-| `src/core/ghost.js` | Hand out the recording of the lap just finished (today it is kept only when it beats the local best) and play a downloaded ghost |
-| `src/main.js` | Send the lap from the `race.on('lap')` handler in Time Trial. The host sends `result` in `onRaceOver`. Pass the token to `net.host` and `net.join` |
+| `src/main.js` | The host sends `result` in `onRaceOver`. Pass the token to `net.host` and `net.join` |
 | `src/net/index.js`, `src/types/relay-protocol.d.ts` | The `auth` field and the `result` frame |
-| `src/ui/react/` | Screens: profile (name, matches), leaderboard (from track select and from the Time Trial results), ghost picker |
-| Tests | `server/_api_test.mjs` in the existing plain-Node style. It needs a Postgres: a throwaway container, or PGlite in process |
-| Docs | The README says "no database and no accounts", and its Deployment section describes Vercel + Cloudflare as production: update both. Add the new frames to `docs/CONTRACT-NET.md` |
+| `src/ui/react/` | Matches list in the profile; later the paint editor |
+| Docs | Add the new frames to `docs/CONTRACT-NET.md`. The README's Deployment section still describes Vercel + Cloudflare as production |
 
 ## 7. Coolify
 
@@ -412,10 +501,15 @@ with the new relay.
   somewhere else (S3-compatible storage). A leaderboard lost with a dead disk does not come back.
 - **Same address:** the API is served by the same process and domain as the game and the relay. There is nothing new
   to route in Coolify.
-- **Migrations** run when the app starts, before it listens.
+- **Migrations** run when the app starts, before it listens, inside one transaction. If the database cannot be
+  reached at that moment, the server waits 20 seconds, then serves the game anyway: the API answers 503 and keeps
+  trying in the background, so a database restart does not take the game down.
 - **One instance:** rooms are in the relay's memory, so the app already has to run as a single instance. The database
   does not change that, and a redeploy still closes open rooms.
-- **Build variables:** `VITE_ONLINE=1` next to `VITE_MULTIPLAYER=1`. Both are read at build time.
+- **Build variables:** `VITE_ONLINE=1` next to `VITE_MULTIPLAYER=1`. Both are read at build time. A game built with
+  `VITE_ONLINE=1` on a server without `DATABASE_URL` shows the leaderboards as not set up.
+- **Proxy:** rate limits count per visitor address, read from the `X-Forwarded-For` header Coolify's proxy adds. See
+  `API_PROXY_HOPS` in [Running it](#running-it) if another proxy stands in front.
 - **Size:** small. A match is a few kilobytes with its rows. Ghosts are the bulk: 1,000 players with a ghost on all
   six tracks is about 100 MB before compression.
 
@@ -423,8 +517,8 @@ with the new relay.
 
 | Phase | What | Size |
 | --- | --- | --- |
-| 0 | Foundation: Postgres on Coolify, `server/db.js`, migrations, the `/api` skeleton, the `ONLINE` flag, profiles (create, rename), the client module with token and outbox | Medium |
-| 1 | Leaderboards: rulesets, lap upload and checks, the board screen with class filter and own rank. Then ghost download and "race this ghost" | Medium; most of it is UI |
+| 0 | **Built.** Foundation: `server/db.js`, migrations, the `/api` routes, the `ONLINE` flag, profiles (create, rename, delete), the client module with token and outbox | Medium |
+| 1 | **Built.** Leaderboards: rulesets, lap upload and checks, the board screen with class filter and own rank, ghost download and "race this ghost" | Medium; most of it is UI |
 | 2 | Match history: `auth` and `result` in the relay, the two tables, the matches list in the profile | Medium |
 | 3 | Cloud save and the recovery link | Small |
 | 4 | Custom paint jobs: editor, paint in multiplayer, sync | Large; mostly UI and netcode |
@@ -434,9 +528,13 @@ Each phase can ship without the next one. Phases 1 and 2 do not depend on each o
 
 ## 9. Decisions for you
 
-Hosting is settled: everything runs on Coolify. Four choices are left:
+Hosting is settled: everything runs on Coolify. Two choices were built as recommended and can still be changed:
 
-1. **Names.** Unique (recommended), or free with possible duplicates on the boards.
-2. **Boards.** One per track with a class filter (recommended), or a separate board for every car.
+1. **Names.** Unique. The alternative is free names with possible duplicates on the boards.
+2. **Boards.** One per track with a class filter. The alternative is a separate board for every car; the table
+   already keeps one lap per car, so this would be a change to the query and the screen only.
+
+Two are still open, for the later phases:
+
 3. **Custom cars.** Paint only (recommended), or tuning as well.
 4. **Single-player history.** None (recommended), or a list of recent races kept only on the device.
