@@ -15,10 +15,10 @@ which stack to use, and what has to be built, in order.
 - **Not worth a database:** single-player race history, chat, live room state, device settings.
 - **Rule for all of it:** online is optional. The game keeps working offline and without a profile, as it does now.
 
-> **To confirm first.** This assumes Coolify runs the game as one Node process (`npm run build:mp`, then
-> `npm run serve:mp`), which serves `dist/` and the relay on one port. The README still describes Vercel + Cloudflare
-> as production. If the game stays on Vercel, the API becomes a separate small service on Coolify and the client gets
-> a `VITE_API_URL`, the way it has `VITE_RELAY_URL` today. The tables and the API stay the same.
+> **Hosting.** The game and the relay both run on Coolify. The repo's Node server (`server/standalone.js`) serves
+> both on one port, and the API joins them there, on the same address, so it needs no CORS setup and no extra URL
+> variable. Vercel and the Cloudflare relay are not part of production; the README's Deployment section still says
+> they are and needs an update.
 
 ## Contents
 
@@ -196,8 +196,8 @@ Details:
 - The relay takes one `result` per locked race.
 - `relay.js` stays free of database code. `attachRelay` gets two callbacks: `authenticate(token)` and
   `onResult(room, result)`.
-- The Cloudflare relay (`cloud/`) ignores unknown frames, so nothing breaks there, but races hosted on it are not
-  saved. If it stays in use, the Worker has to forward results to the API with a shared secret.
+- The Cloudflare relay (`cloud/`) is not used in production and is left as it is. It ignores unknown frames, so it
+  keeps working for anyone who deploys it, but races hosted on it are not saved.
 
 ### 3.4 Cloud save (phase 3)
 
@@ -402,7 +402,7 @@ with the new relay.
 | `src/net/index.js`, `src/types/relay-protocol.d.ts` | The `auth` field and the `result` frame |
 | `src/ui/react/` | Screens: profile (name, matches), leaderboard (from track select and from the Time Trial results), ghost picker |
 | Tests | `server/_api_test.mjs` in the existing plain-Node style. It needs a Postgres: a throwaway container, or PGlite in process |
-| Docs | The README says "no database and no accounts": update it, and add the new frames to `docs/CONTRACT-NET.md` |
+| Docs | The README says "no database and no accounts", and its Deployment section describes Vercel + Cloudflare as production: update both. Add the new frames to `docs/CONTRACT-NET.md` |
 
 ## 7. Coolify
 
@@ -410,6 +410,8 @@ with the new relay.
   URL to the app as `DATABASE_URL`.
 - **Backups:** the server is your own machine, so turn on Coolify's scheduled database backups and send them
   somewhere else (S3-compatible storage). A leaderboard lost with a dead disk does not come back.
+- **Same address:** the API is served by the same process and domain as the game and the relay. There is nothing new
+  to route in Coolify.
 - **Migrations** run when the app starts, before it listens.
 - **One instance:** rooms are in the relay's memory, so the app already has to run as a single instance. The database
   does not change that, and a redeploy still closes open rooms.
@@ -432,9 +434,9 @@ Each phase can ship without the next one. Phases 1 and 2 do not depend on each o
 
 ## 9. Decisions for you
 
-1. **Hosting.** Does Coolify run the Node server (`serve:mp`), and are Vercel and the Cloudflare relay still in use?
-   This decides where the API lives and whether the Worker has to forward results.
-2. **Names.** Unique (recommended), or free with possible duplicates on the boards.
-3. **Boards.** One per track with a class filter (recommended), or a separate board for every car.
-4. **Custom cars.** Paint only (recommended), or tuning as well.
-5. **Single-player history.** None (recommended), or a list of recent races kept only on the device.
+Hosting is settled: everything runs on Coolify. Four choices are left:
+
+1. **Names.** Unique (recommended), or free with possible duplicates on the boards.
+2. **Boards.** One per track with a class filter (recommended), or a separate board for every car.
+3. **Custom cars.** Paint only (recommended), or tuning as well.
+4. **Single-player history.** None (recommended), or a list of recent races kept only on the device.
