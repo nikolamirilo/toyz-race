@@ -15,8 +15,9 @@ export type RoomState = Record<string, unknown> & { locked?: boolean };
 
 // client -> server
 export type ClientFrame =
-  | { t: 'host'; name?: string; meta?: Record<string, unknown> }
-  | { t: 'join'; code: string; name?: string; meta?: Record<string, unknown> }
+  /** auth: the player's online token; the relay checks it and saves the player's races (never passed on) */
+  | { t: 'host'; name?: string; meta?: Record<string, unknown>; auth?: string }
+  | { t: 'join'; code: string; name?: string; meta?: Record<string, unknown>; auth?: string }
   | { t: 'meta'; patch: Record<string, unknown> }
   /** host only; `locked: true` means a race is running (joins are still taken: the game makes newcomers spectators) */
   | { t: 'room'; patch: RoomState }
@@ -24,6 +25,8 @@ export type ClientFrame =
   | { t: 'msg'; type: string; data?: unknown; to?: string }
   /** host only */
   | { t: 'kick'; id: string }
+  /** host only, once per locked race: the final standings for the match history (relays without a database ignore it) */
+  | { t: 'result'; trackId: string; laps: number; difficulty: number; entries: ResultEntry[] }
   | { t: 'ping'; n: number }
   | { t: 'leave' };
 
@@ -40,5 +43,20 @@ export type ServerFrame =
   | { t: 'room'; room: RoomState }
   | { t: 'msg'; type: string; data?: unknown; from: string }
   | { t: 'pong'; n: number }
+  /** the race was saved to the match history: what it paid this player */
+  | { t: 'reward'; matchId: number; drops: number; balance: number }
   /** room closed / kicked; the socket is closed right after */
   | { t: 'closed'; reason: string };
+
+/** One car in a `result` frame, in finishing order. Times in ms. */
+export interface ResultEntry {
+  netId: string | null;
+  name: string;
+  carId: string;
+  kind: 'human' | 'bot';
+  finished: boolean;
+  estimated: boolean;
+  finishMs: number | null;
+  bestLapMs: number | null;
+  lapsDone: number;
+}

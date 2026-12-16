@@ -1,4 +1,5 @@
-// Toyz Race — the online API: player profiles and Time Trial leaderboards (docs/DATABASE.md, section 5).
+// Toyz Race — the online API: player profiles, Time Trial leaderboards, multiplayer match history, cloud save, oil
+// drops and the garage (docs/DATABASE.md, section 5).
 //
 // Plain node:http, no framework. server/standalone.js and the Vite dev / preview server mount it under /api when
 // DATABASE_URL is set. Everything is JSON; a request that acts for a player carries `Authorization: Bearer <token>`.
@@ -11,6 +12,16 @@
 //   GET    /api/leaderboards/:trackId?class=Rookie|Amateur|Pro      -> { entries, me, total, ... }
 //   POST   /api/laps           { trackId, ruleset, carId, lapMs, ghost, appVersion }  -> { kept, lapMs, rank, total }
 //   GET    /api/laps/:id/ghost              the recording of one lap on a board
+//   GET    /api/me/matches?before=          the caller's multiplayer races, 20 at a time
+//   GET    /api/matches/:id                 the full standings of one race
+//   GET    /api/me/save, PUT /api/me/save   cloud save: { progress }
+//   GET    /api/me/garage                   oil drops, and per car what is bought and fitted
+//   POST   /api/me/garage/buy  { carId, slot, id }   spend drops on a part, a power or a car's paint shop
+//   PUT    /api/me/garage/:carId { build }  fit parts the player owns
+//   POST   /api/me/claims      { claims }   drops for single-player races, reported by the game (capped a day)
+//
+// Two functions for the relay (server/relay.js), which writes multiplayer races: authenticate(token) and
+// recordMatch(result).
 //
 // An error answers { error: 'code', message: 'Text for the player' } with a fitting status.
 
@@ -20,12 +31,19 @@ import { connect, migrate } from './db.js';
 import { checkName, parseBlocklist } from './names.js';
 import { checkLap } from './lapcheck.js';
 import { TRACK_RULES } from '../src/tracks/rules.js';
+import { CAR_BY_ID } from '../src/cars/defs.js';
+import { buildFor, buyCheck, cleanOwned, notOwned, getPart, PARTS, SLOTS, POWER_IDS } from '../src/cars/tuning.js';
+import { DROPS, matchDrops, cleanClaim, singleDrops } from '../src/online/rewards.js';
 
 /** Rows on a board. */
 export const BOARD_SIZE = 10;
 const CLASSES = ['Rookie', 'Amateur', 'Pro'];
 /** A lap with its recording: four minutes at 15 samples a second is about 230 KB of JSON. */
 const MAX_LAP_BYTES = 400 * 1024;
+/** A cloud save: the progress object is a few KB; this leaves room for years of play. */
+const MAX_SAVE_BYTES = 64 * 1024;
+const MATCH_PAGE = 20;
+const DAY = (d = new Date()) => d.toISOString().slice(0, 10);
 
 // Rate limits, kept in memory (one process serves the game, see docs/DATABASE.md section 7).
 const DEFAULT_LIMITS = {
@@ -36,6 +54,9 @@ const DEFAULT_LIMITS = {
   renamesPerHour: 5, // per profile
   lapsPerMinute: 20, // per profile; one lap takes 13 seconds or more to drive
   ghostsPerMinute: 60, // per address
+  buysPerMinute: 30, // garage purchases and changes, per profile
+  savesPerMinute: 12, // cloud saves, per profile
+  claimsPerMinute: 10, // single-player reward reports, per profile
 };
 
 class HttpError extends Error {
@@ -269,6 +290,37 @@ export function createApi(opts = {}) {
     return player;
   }
 
+  /**
+   * Pay `amount` drops to a player inside transaction `tx`, once per (reason, ref). With `cap`, no more than that is
+   * paid from `reason` in one day (UTC). Returns what was paid (0 when it was paid before or the cap is reached).
+   */
+  async function grant(tx, playerId, amount, reason, ref, cap) {
+    if (!(amount > 0)) return 0;
+    await tx`select 1 from players where id = ${playerId} for update`; // one change of a balance at a time
+    if (cap) {
+      const [{ n }] = await tx`
+        select coalesce(sum(amount), 0)::int as n from drop_events
+        where player_id = ${playerId} and reason = ${reason} and created_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`;
+      amount = Math.min(amount, cap - n);
+      if (amount <= 0) return 0;
+    }
+    const ins = await tx`
+      insert into drop_events (player_id, amount, reason, ref) values (${playerId}, ${amount}, ${reason}, ${ref})
+      on conflict (player_id, reason, ref) do nothing returning id`;
+    if (!ins.length) return 0;
+    await tx`update players set drops = drops + ${amount} where id = ${playerId}`;
+    return amount;
+  }
+  const balanceOf = async (q, playerId) => ((await q`select drops from players where id = ${playerId}`)[0] || { drops: 0 }).drops;
+
+  /** The garage of a player: { carId: { owned, build } } for every car with something bought or fitted. */
+  async function garageOf(q, playerId) {
+    const rows = await q`select car_id, owned, build from garage where player_id = ${playerId}`;
+    const cars = {};
+    for (const r of rows) if (Object.hasOwn(CAR_BY_ID, r.car_id)) cars[r.car_id] = { owned: cleanOwned(r.owned), build: buildFor(r.car_id, r.build) };
+    return cars;
+  }
+
   function slowDown(seconds, message) {
     return new HttpError(429, 'slow_down', message || 'Too many requests. Try again in a moment.', { retryAfter: seconds }, { 'Retry-After': String(seconds) });
   }
@@ -318,11 +370,15 @@ export function createApi(opts = {}) {
         const n = nameFrom(await readJson(req, 4096), ip);
         const token = crypto.randomBytes(32).toString('base64url');
         try {
-          const [row] = await sql`
-            insert into players (name, name_key, token_hash) values (${n.name}, ${n.key}, ${sha256(token)})
-            returning id, name, created_at`;
+          const row = await sql.begin(async (tx) => {
+            const [r] = await tx`
+              insert into players (name, name_key, token_hash) values (${n.name}, ${n.key}, ${sha256(token)})
+              returning id, name, created_at`;
+            r.drops = await grant(tx, r.id, DROPS.welcome, 'welcome', '');
+            return r;
+          });
           limiter.hit(key, L.profilesPerHour, 3600000); // only a profile that was made counts
-          return [201, { id: row.id, name: row.name, createdAt: row.created_at, token }];
+          return [201, { id: row.id, name: row.name, createdAt: row.created_at, token, drops: row.drops }];
         } catch (e) {
           if (isUniqueViolation(e)) throw new HttpError(409, 'name_taken', 'That name is taken. Pick another one.');
           throw e;
@@ -333,7 +389,7 @@ export function createApi(opts = {}) {
       method: 'GET', re: /^\/me$/,
       async run({ req }) {
         const p = await whoIs(req, true);
-        return [200, { id: p.id, name: p.name, createdAt: p.created_at }];
+        return [200, { id: p.id, name: p.name, createdAt: p.created_at, drops: await balanceOf(sql, p.id) }];
       },
     },
     {
@@ -394,6 +450,7 @@ export function createApi(opts = {}) {
         if (c.ok === false) throw new HttpError(c.status, c.error, c.message, { reason: c.reason, current: c.current });
         const { lap } = c;
         const version = typeof body.appVersion === 'string' ? body.appVersion.slice(0, 40) : null;
+        const [before] = await boardRows(lap.trackId, lap.ruleset, null, p.id, 0);
         // kept only when it is faster than the lap this player already has for this car
         const kept = await sql`
           insert into lap_records (player_id, track_id, ruleset, car_id, car_class, lap_ms, ghost, app_version)
@@ -407,6 +464,19 @@ export function createApi(opts = {}) {
           select id, lap_ms from lap_records
           where player_id = ${p.id} and track_id = ${lap.trackId} and ruleset = ${lap.ruleset} and car_id = ${lap.carId}`;
         const [mine] = await boardRows(lap.trackId, lap.ruleset, null, p.id, 0);
+        // progress on the board pays drops: a better lap (once a track a day), the top 10 and first place (once each)
+        const drops = { earned: 0, why: /** @type {string[]} */ ([]), balance: 0 };
+        if (mine && kept.length && (!before || mine.lap_ms < before.lap_ms)) {
+          const rank = Number(mine.pos), was = before ? Number(before.pos) : Infinity;
+          const tr = `${lap.trackId}:${lap.ruleset}`;
+          await sql.begin(async (tx) => {
+            const pay = async (n, reason, ref) => { const got = await grant(tx, p.id, n, reason, ref); if (got) { drops.earned += got; drops.why.push(reason); } };
+            await pay(DROPS.pb, 'pb', `${lap.trackId}:${DAY()}`);
+            if (rank <= BOARD_SIZE && was > BOARD_SIZE) await pay(DROPS.top10, 'top10', tr);
+            if (rank === 1 && was !== 1) await pay(DROPS.record, 'record', tr);
+          });
+        }
+        drops.balance = await balanceOf(sql, p.id);
         return [200, {
           kept: kept.length > 0,
           lapId: Number(row.id),
@@ -414,6 +484,7 @@ export function createApi(opts = {}) {
           bestMs: mine ? mine.lap_ms : null, // ... and in any car: the one on the board
           rank: mine ? Number(mine.pos) : null,
           total: mine ? Number(mine.total) : null,
+          drops,
         }];
       },
     },
@@ -430,7 +501,211 @@ export function createApi(opts = {}) {
         return [200, { lapId: Number(r.id), trackId: r.track_id, ruleset: r.ruleset, carId: r.car_id, name: r.name, lapMs: r.lap_ms, ghost: r.ghost }];
       },
     },
+    // ---------------------------------------------------------------- match history (phase 2)
+    {
+      method: 'GET', re: /^\/me\/matches$/,
+      async run({ req, query }) {
+        const p = await whoIs(req, true);
+        const before = /^\d{1,15}$/.test(query.get('before') || '') ? query.get('before') : null;
+        const rows = await sql`
+          select m.id, m.track_id, m.laps, m.ended_at, e.position, e.car_id, e.finished, e.estimated, e.finish_ms, e.best_lap_ms,
+                 (select count(*) from match_entries x where x.match_id = m.id)::int as cars,
+                 (select count(*) from match_entries x where x.match_id = m.id and not x.is_bot)::int as humans,
+                 (select min(x.best_lap_ms) from match_entries x where x.match_id = m.id) as fastest_lap_ms,
+                 (select d.amount from drop_events d where d.player_id = e.player_id and d.reason = 'match' and d.ref = m.id::text) as drops
+          from match_entries e join matches m on m.id = e.match_id
+          where e.player_id = ${p.id} and (${before}::bigint is null or m.id < ${before}::bigint)
+          order by m.id desc
+          limit ${MATCH_PAGE + 1}`;
+        const list = rows.slice(0, MATCH_PAGE).map((r) => ({
+          id: Number(r.id), trackId: r.track_id, laps: r.laps, endedAt: r.ended_at, position: r.position, cars: r.cars, humans: r.humans,
+          carId: r.car_id, finished: r.finished, estimated: r.estimated, finishMs: r.finish_ms, bestLapMs: r.best_lap_ms,
+          fastestLapMs: r.fastest_lap_ms, drops: r.drops || 0,
+        }));
+        return [200, { matches: list, more: rows.length > MATCH_PAGE }];
+      },
+    },
+    {
+      method: 'GET', re: /^\/matches\/(\d{1,15})$/,
+      async run({ req, m }) {
+        const me = await whoIs(req, false);
+        const [match] = await sql`select id, track_id, laps, difficulty, started_at, ended_at from matches where id = ${m[1]}::bigint`;
+        if (!match) throw new HttpError(404, 'not_found', 'That race is not in the history.');
+        const rows = await sql`select * from match_entries where match_id = ${match.id} order by position`;
+        return [200, {
+          id: Number(match.id), trackId: match.track_id, laps: match.laps, difficulty: match.difficulty,
+          startedAt: match.started_at, endedAt: match.ended_at,
+          entries: rows.map((r) => ({
+            position: r.position, name: r.name, isBot: r.is_bot, carId: r.car_id, finished: r.finished, estimated: r.estimated,
+            finishMs: r.finish_ms, bestLapMs: r.best_lap_ms, lapsDone: r.laps_done, you: !!me && r.player_id === me.id,
+          })),
+        }];
+      },
+    },
+    // ---------------------------------------------------------------- cloud save (phase 3)
+    {
+      method: 'GET', re: /^\/me\/save$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const [r] = await sql`select progress, updated_at from player_saves where player_id = ${p.id}`;
+        return [200, { progress: r ? r.progress : null, updatedAt: r ? r.updated_at : null }];
+      },
+    },
+    {
+      method: 'PUT', re: /^\/me\/save$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const wait = limiter.hit('save:' + p.id, L.savesPerMinute, 60000);
+        if (wait) throw slowDown(wait);
+        const body = await readJson(req, MAX_SAVE_BYTES);
+        const prog = body && body.progress;
+        if (!prog || typeof prog !== 'object' || Array.isArray(prog)) throw new HttpError(400, 'bad_request', 'A save needs a progress object.');
+        const [r] = await sql`
+          insert into player_saves (player_id, progress) values (${p.id}, ${sql.json(prog)})
+          on conflict (player_id) do update set progress = excluded.progress, updated_at = now()
+          returning updated_at`;
+        return [200, { updatedAt: r.updated_at }];
+      },
+    },
+    // ---------------------------------------------------------------- oil drops and the garage (phase 4)
+    {
+      method: 'GET', re: /^\/me\/garage$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        return [200, { drops: await balanceOf(sql, p.id), cars: await garageOf(sql, p.id) }];
+      },
+    },
+    {
+      method: 'POST', re: /^\/me\/garage\/buy$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const wait = limiter.hit('buy:' + p.id, L.buysPerMinute, 60000);
+        if (wait) throw slowDown(wait);
+        const body = await readJson(req, 4096);
+        const carId = String((body && body.carId) || '');
+        const slot = String((body && body.slot) || '');
+        const id = String((body && body.id) || '');
+        if (!Object.hasOwn(CAR_BY_ID, carId)) throw new HttpError(400, 'bad_request', 'Unknown car.');
+        if (slot !== 'paint' && slot !== 'power' && !SLOTS.includes(/** @type {any} */ (slot))) throw new HttpError(400, 'bad_request', 'Unknown part.');
+        return sql.begin(async (tx) => {
+          const [pl] = await tx`select drops from players where id = ${p.id} for update`;
+          const [g] = await tx`select owned, build from garage where player_id = ${p.id} and car_id = ${carId}`;
+          const owned = cleanOwned(g ? g.owned : null);
+          const can = buyCheck(owned, slot, id, carId);
+          if (can.ok === false) {
+            if (can.reason === 'owned') throw new HttpError(409, 'owned', 'You already have that.');
+            if (can.reason === 'needs') throw new HttpError(409, 'needs_part', `Buy ${getPart(slot, can.needs).name} first.`, { needs: can.needs });
+            throw new HttpError(400, 'bad_request', 'Unknown part.');
+          }
+          if (pl.drops < can.price) throw new HttpError(409, 'not_enough', `That costs ${can.price} oil drops. You have ${pl.drops}.`, { price: can.price, drops: pl.drops });
+          const next = slot === 'paint' ? { ...owned, paint: true }
+            : slot === 'power' ? { ...owned, power: POWER_IDS.slice(1).filter((x) => x === id || owned.power.includes(x)) }
+            : { ...owned, [slot]: PARTS[slot].slice(1).map((x) => x.id).filter((x) => x === id || owned[slot].includes(x)) };
+          await tx`insert into drop_events (player_id, amount, reason, ref) values (${p.id}, ${-can.price}, 'buy', ${`${carId}:${slot}:${slot === 'paint' ? 'shop' : id}`})`;
+          const [left] = await tx`update players set drops = drops - ${can.price} where id = ${p.id} returning drops`;
+          await tx`
+            insert into garage (player_id, car_id, owned) values (${p.id}, ${carId}, ${tx.json(next)})
+            on conflict (player_id, car_id) do update set owned = excluded.owned, updated_at = now()`;
+          return [200, { drops: left.drops, price: can.price, carId, car: { owned: cleanOwned(next), build: buildFor(carId, g ? g.build : null) } }];
+        });
+      },
+    },
+    {
+      method: 'PUT', re: /^\/me\/garage\/([a-z0-9_-]{1,32})$/,
+      async run({ req, m }) {
+        const p = await whoIs(req, true);
+        const carId = m[1];
+        if (!Object.hasOwn(CAR_BY_ID, carId)) throw new HttpError(404, 'not_found', 'Unknown car.');
+        const wait = limiter.hit('buy:' + p.id, L.buysPerMinute, 60000);
+        if (wait) throw slowDown(wait);
+        const body = await readJson(req, 4096);
+        const build = buildFor(carId, body && body.build);
+        const [g] = await sql`select owned from garage where player_id = ${p.id} and car_id = ${carId}`;
+        const owned = cleanOwned(g ? g.owned : null);
+        const missing = notOwned(owned, build, carId);
+        if (missing) throw new HttpError(409, 'not_owned', 'Buy that part first.', { missing });
+        await sql`
+          insert into garage (player_id, car_id, build) values (${p.id}, ${carId}, ${sql.json(build)})
+          on conflict (player_id, car_id) do update set build = excluded.build, updated_at = now()`;
+        return [200, { carId, car: { owned, build } }];
+      },
+    },
+    {
+      method: 'POST', re: /^\/me\/claims$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const wait = limiter.hit('claim:' + p.id, L.claimsPerMinute, 60000);
+        if (wait) throw slowDown(wait);
+        const body = await readJson(req, 16384);
+        const list = (Array.isArray(body && body.claims) ? body.claims : []).slice(0, 20).map(cleanClaim).filter(Boolean);
+        let earned = 0;
+        /** @type {string[]} */
+        const done = [];
+        await sql.begin(async (tx) => {
+          for (const c of list) {
+            earned += await grant(tx, p.id, singleDrops(c), 'single', c.id, DROPS.cap.single);
+            done.push(c.id); // a claim past the day's cap is settled too: it pays nothing
+          }
+        });
+        return [200, { earned, drops: await balanceOf(sql, p.id), settled: done }];
+      },
+    },
   ];
+
+  // ---------------------------------------------------------------- for the relay
+  /** The profile behind a token, for a player joining a multiplayer room: { id, name }, or null. */
+  async function authenticate(token) {
+    if (!ready || typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(token)) return null;
+    const [r] = await sql`select id, name from players where token_hash = ${sha256(token)} and not banned`;
+    return r ? { id: r.id, name: r.name } : null;
+  }
+
+  /**
+   * Save one multiplayer race and pay its drops. Called by the relay when a host reports the result of a race it
+   * locked. `entries` are the cars in finishing order; `playerId` is set only for a human the relay saw join with a
+   * valid token. Returns { matchId, rewards: [{ playerId, drops, balance }] }, or null when it could not be saved.
+   * @param {{ roomCode: string, startedAt: Date, trackId: string, laps: number, difficulty: number, hostId?: string | null,
+   *   entries: { playerId?: string | null, name: string, isBot: boolean, carId: string, finished: boolean, estimated?: boolean,
+   *   finishMs?: number | null, bestLapMs?: number | null, lapsDone?: number }[] }} r
+   */
+  async function recordMatch(r) {
+    if (!ready || !r || !Array.isArray(r.entries) || !r.entries.length) return null;
+    const int = (v, lo, hi) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : null);
+    const trackId = String(r.trackId || '').slice(0, 32);
+    const laps = int(r.laps, 1, 99) || 1;
+    const started = r.startedAt instanceof Date && !isNaN(r.startedAt.getTime()) ? r.startedAt : new Date();
+    const seen = new Set();
+    const entries = r.entries.slice(0, 12).map((e, i) => {
+      const pid = typeof e.playerId === 'string' && !seen.has(e.playerId) ? e.playerId : null;
+      if (pid) seen.add(pid);
+      return {
+        position: i + 1, playerId: pid, name: String(e.name || 'Racer').slice(0, 24), isBot: !!e.isBot,
+        carId: String(e.carId || '').slice(0, 32), finished: !!e.finished, estimated: !!e.estimated,
+        finishMs: int(e.finishMs, 0, 2147483647), bestLapMs: int(e.bestLapMs, 0, 2147483647), lapsDone: int(e.lapsDone, 0, 999) || 0,
+      };
+    });
+    const humans = entries.filter((e) => !e.isBot).length;
+    // drops only for a real race: other people in it, and long enough to have been driven
+    const pays = humans >= DROPS.matchHumans && Date.now() - started.getTime() >= laps * DROPS.matchMsPerLap;
+    return sql.begin(async (tx) => {
+      const [m] = await tx`
+        insert into matches (room_code, track_id, laps, difficulty, host_id, started_at)
+        values (${String(r.roomCode || '').slice(0, 8)}, ${trackId}, ${laps}, ${int(r.difficulty, 0, 9) || 0}, ${r.hostId || null}, ${started})
+        returning id`;
+      for (const e of entries) {
+        await tx`
+          insert into match_entries (match_id, position, player_id, name, is_bot, car_id, finished, estimated, finish_ms, best_lap_ms, laps_done)
+          values (${m.id}, ${e.position}, ${e.playerId}, ${e.name}, ${e.isBot}, ${e.carId}, ${e.finished}, ${e.estimated}, ${e.finishMs}, ${e.bestLapMs}, ${e.lapsDone})`;
+      }
+      const rewards = [];
+      for (const e of entries) {
+        if (!e.playerId) continue;
+        const drops = pays ? await grant(tx, e.playerId, matchDrops(e), 'match', String(m.id), DROPS.cap.match) : 0;
+        rewards.push({ playerId: e.playerId, drops, balance: await balanceOf(tx, e.playerId) });
+      }
+      return { matchId: Number(m.id), rewards };
+    });
+  }
 
   async function run(req, res, route, query) {
     try {
@@ -482,6 +757,8 @@ export function createApi(opts = {}) {
     middleware: (req, res, next) => { if (!handle(req, res)) next(); },
     start,
     close,
+    authenticate,
+    recordMatch,
     get ready() { return ready; },
     sql,
   };

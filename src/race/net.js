@@ -584,7 +584,7 @@ export class ClientNet {
         // somebody else's signature power: a visual copy on their car (our own one is already running here)
         if (st === r._pst) return;
         r.powers.use(st, null, true);
-        r._emit('special', car, powerFor(car.def && car.def.id));
+        r._emit('special', car, powerFor(car.def && (car.def.powerCar || car.def.id)));
         break;
       }
       case 'm': if (st === r._pst) r._emit('mud', car); break;

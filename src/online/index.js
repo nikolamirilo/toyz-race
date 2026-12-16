@@ -1,4 +1,5 @@
-// Toyz Race — online client: the player's profile, lap uploads and leaderboards (docs/DATABASE.md; API in server/api.js).
+// Toyz Race — online client: the player's profile, lap uploads, leaderboards, oil drops and the garage, the cloud save
+// and the match history (docs/DATABASE.md; API in server/api.js).
 //
 // The game stays offline-first: nothing here is needed to play. A finished Time Trial lap goes into an outbox kept in
 // localStorage and is sent when the server can be reached, now or days later. Reads (a board, a ghost) simply fail
@@ -11,8 +12,11 @@
 // can be passed in (the tests do).
 
 import { TRACK_RULES, rulesetOf } from '../tracks/rules.js';
+import { buildFor, cleanOwned, isStock } from '../cars/tuning.js';
 
-export const ONLINE_KEYS = { player: 'toyzrace.player', outbox: 'toyzrace.outbox' };
+export const ONLINE_KEYS = { player: 'toyzrace.player', outbox: 'toyzrace.outbox', garage: 'toyzrace.garage', claims: 'toyzrace.claims' };
+/** Single-player results waiting to be reported, at most. */
+const CLAIMS_MAX = 40;
 /** Laps waiting to be sent, at most (the best per track and car; about 20 KB each). */
 const OUTBOX_MAX = 12;
 /** The server keeps no lap longer than this (server/lapcheck.js). */
@@ -23,7 +27,7 @@ const RETRY = [4000, 15000, 60000, 300000];
 /**
  * @typedef {{ id: string, name: string }} OnlineProfile
  * @typedef {{ ok: true } & Record<string, any> | { ok: false, error: string, reason?: string, message: string }} OnlineResult
- * @typedef {{ kept: boolean, lapMs: number, bestMs: number, rank: number | null, total: number, at: number } | { rejected: true, reason: string, message: string, lapMs: number, at: number }} LapResult
+ * @typedef {{ kept: boolean, lapMs: number, bestMs: number, rank: number | null, total: number, drops?: number, at: number } | { rejected: true, reason: string, message: string, lapMs: number, at: number }} LapResult
  */
 
 /**
@@ -53,14 +57,27 @@ export function createOnline(opts = {}) {
   };
 
   // ---------------------------------------------------------------- state
-  /** @type {{ id: string, name: string, token: string, best: Record<string, number> } | null} */
+  /** @type {{ id: string, name: string, token: string, best: Record<string, number>, drops: number | null } | null} */
   let me = null;
   {
     const p = read(ONLINE_KEYS.player);
     if (p && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.token === 'string') {
-      me = { id: p.id, name: p.name, token: p.token, best: p.best && typeof p.best === 'object' ? p.best : {} };
+      me = { id: p.id, name: p.name, token: p.token, best: p.best && typeof p.best === 'object' ? p.best : {}, drops: Number.isFinite(p.drops) ? p.drops : null };
     }
   }
+  /** The garage as last seen from the server, for this profile: { carId: { owned, build } }. */
+  /** @type {Record<string, { owned: any, build: any }>} */
+  let garage = {};
+  {
+    const g = read(ONLINE_KEYS.garage);
+    if (g && me && g.player === me.id && g.cars && typeof g.cars === 'object') {
+      for (const [carId, c] of Object.entries(g.cars)) if (c && typeof c === 'object') garage[carId] = { owned: cleanOwned(c.owned), build: buildFor(carId, c.build) };
+    }
+  }
+  /** Single-player results not yet reported. */
+  let claims = (() => { const c = read(ONLINE_KEYS.claims); return Array.isArray(c) ? c.slice(-CLAIMS_MAX) : []; })();
+  /** The last drops earned, for the menus to show ({ drops, why, at }), or null. */
+  let earned = null;
   /** @type {Record<string, { trackId: string, ruleset: number, carId: string, lapMs: number, ghost: { s: number[], color?: string, accent?: string }, at: number }>} */
   let outbox = {};
   {
@@ -85,11 +102,18 @@ export function createOnline(opts = {}) {
   const emit = () => { for (const cb of [...listeners]) { try { cb(); } catch (e) { console.warn(e); } } };
   const saveMe = () => write(ONLINE_KEYS.player, me);
   const saveOutbox = () => write(ONLINE_KEYS.outbox, Object.keys(outbox).length ? outbox : null);
+  const saveGarage = () => write(ONLINE_KEYS.garage, me ? { player: me.id, cars: garage } : null);
+  const saveClaims = () => write(ONLINE_KEYS.claims, claims.length ? claims : null);
+  /** The server told the balance: keep it (it is shown offline too). */
+  const setDrops = (n) => { if (me && Number.isFinite(n) && n !== me.drops) { me.drops = n; saveMe(); return true; } return false; };
+  const noteEarned = (n, why) => { if (n > 0) earned = { drops: n, why, at: Date.now() }; };
   const keyOf = (trackId, carId) => trackId + ':' + carId;
 
   function forget() {
     me = null;
     saveMe();
+    garage = {};
+    saveGarage();
     boards.clear();
     emit();
   }
@@ -100,10 +124,10 @@ export function createOnline(opts = {}) {
    * it could not be reached.
    * @param {string} method
    * @param {string} path
-   * @param {{ body?: any, auth?: boolean }} [o]
+   * @param {{ body?: any, auth?: boolean, headers?: Record<string, string> | null }} [o]
    */
-  async function call(method, path, { body, auth = false } = {}) {
-    const headers = {};
+  async function call(method, path, { body, auth = false, headers: extra = null } = {}) {
+    const headers = { ...(extra || {}) };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (auth && me) headers.Authorization = 'Bearer ' + me.token;
     const ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -159,7 +183,10 @@ export function createOnline(opts = {}) {
           if (outbox[key] === lap) delete outbox[key]; // a faster lap may have arrived while this one was on its way
           saveOutbox();
           if (me) { me.best[key] = r.body.lapMs; saveMe(); }
-          results[lap.trackId] = { kept: !!r.body.kept, lapMs: lap.lapMs, bestMs: r.body.bestMs, rank: r.body.rank ?? null, total: r.body.total, at: Date.now() };
+          const d = r.body.drops || {};
+          setDrops(d.balance);
+          noteEarned(d.earned | 0, 'leaderboard');
+          results[lap.trackId] = { kept: !!r.body.kept, lapMs: lap.lapMs, bestMs: r.body.bestMs, rank: r.body.rank ?? null, total: r.body.total, drops: d.earned | 0, at: Date.now() };
           for (const k of [...boards.keys()]) if (k.startsWith(lap.trackId + '|')) boards.delete(k);
           emit();
         } else if (r.status === 401) {
@@ -183,7 +210,33 @@ export function createOnline(opts = {}) {
     }
   }
 
-  const wake = () => { if (Object.keys(outbox).length && me) { attempt = 0; flush(); } };
+  /** Report the single-player results that are waiting. */
+  let claiming = false;
+  async function flushClaims() {
+    if (claiming || !me || !claims.length || state === 'disabled') return;
+    claiming = true;
+    try {
+      const batch = claims.slice(0, 20);
+      const r = await call('POST', '/me/claims', { auth: true, body: { claims: batch } });
+      if (r.status === 200) {
+        const done = new Set(Array.isArray(r.body.settled) ? r.body.settled : []);
+        claims = claims.filter((c) => !done.has(c.id));
+        saveClaims();
+        setDrops(r.body.drops);
+        noteEarned(r.body.earned | 0, 'race');
+        emit();
+      } else if (r.status === 401) {
+        forget();
+      } else if (r.status >= 400 && r.status < 500 && r.status !== 404 && r.status !== 429) {
+        claims = claims.filter((c) => !batch.includes(c)); // the server will never take these
+        saveClaims();
+      }
+    } finally {
+      claiming = false;
+    }
+  }
+
+  const wake = () => { if (Object.keys(outbox).length && me) { attempt = 0; flush(); } flushClaims(); };
   if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('online', wake);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
@@ -192,6 +245,12 @@ export function createOnline(opts = {}) {
   const online = {
     /** The profile on this device, or null. */
     get profile() { return me ? { id: me.id, name: me.name } : null; },
+    /** The profile's secret, for the multiplayer relay (which saves races to the match history), or null. */
+    get authToken() { return me ? me.token : null; },
+    /** The oil drop balance as last seen from the server, or null (no profile, or not known yet). */
+    get drops() { return me && Number.isFinite(me.drops) ? me.drops : null; },
+    /** The last drops earned in this session ({ drops, why: 'leaderboard' | 'race' | 'match', at }), or null. */
+    get lastEarned() { return earned; },
     /** 'unknown' | 'ok' | 'disabled' (no database on this server) | 'down' (database not reachable) */
     get state() { return state; },
     /** Laps waiting to be sent (all tracks, or one). */
@@ -209,12 +268,15 @@ export function createOnline(opts = {}) {
       if (!me) { await call('GET', '/status'); return; }
       const r = await call('GET', '/me', { auth: true });
       if (r.status === 200 && me) {
-        if (r.body.name && r.body.name !== me.name) { me.name = r.body.name; saveMe(); emit(); }
+        let changed = setDrops(r.body.drops);
+        if (r.body.name && r.body.name !== me.name) { me.name = r.body.name; saveMe(); changed = true; }
+        if (changed) emit();
       } else if (r.status === 401) {
         forget();
         return;
       }
       if (r.status === 200 || r.status === 0) flush();
+      if (r.status === 200) { flushClaims(); online.loadGarage(); }
     },
 
     /** @returns {Promise<OnlineResult>} `{ ok: true, profile }` */
@@ -222,11 +284,15 @@ export function createOnline(opts = {}) {
       if (me) return { ok: false, error: 'exists', message: 'This device already has a profile.' };
       const r = await call('POST', '/players', { body: { name } });
       if (r.status !== 201) return failure(r);
-      me = { id: r.body.id, name: r.body.name, token: r.body.token, best: {} };
+      me = { id: r.body.id, name: r.body.name, token: r.body.token, best: {}, drops: Number.isFinite(r.body.drops) ? r.body.drops : null };
       saveMe();
+      garage = {};
+      saveGarage();
       boards.clear();
+      noteEarned(me.drops || 0, 'welcome');
       emit();
       flush(); // laps driven before the profile existed
+      flushClaims();
       return { ok: true, profile: online.profile };
     },
     /** @returns {Promise<OnlineResult>} `{ ok: true, profile }` */
@@ -277,6 +343,146 @@ export function createOnline(opts = {}) {
     },
     /** Try now to send what is waiting (resolves when done or given up for the moment). */
     flush,
+
+    // ---------------------------------------------------------------- oil drops
+    /**
+     * A single-player race or session ended: report it for its few drops (src/online/rewards.js). Kept until the
+     * server has it. `r`: { mode, position, total, finished, medal }.
+     */
+    claim(r) {
+      if (state === 'disabled') return false;
+      const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+      claims.push({ id, mode: r.mode, position: r.position | 0, total: r.total | 0, finished: !!r.finished, medal: r.medal || null });
+      if (claims.length > CLAIMS_MAX) claims = claims.slice(-CLAIMS_MAX);
+      saveClaims();
+      flushClaims();
+      return true;
+    },
+    /** The relay saved a multiplayer race: `{ matchId, drops, balance }` from its 'reward' message. */
+    noteReward(r) {
+      if (!r || !me) return;
+      setDrops(r.balance);
+      noteEarned(r.drops | 0, 'match');
+      emit();
+    },
+
+    // ---------------------------------------------------------------- the garage
+    /** What is bought and fitted for one car: { owned, build } (stock and nothing bought when there is nothing). */
+    carGarage(carId) {
+      const c = garage[carId];
+      return c ? { owned: cleanOwned(c.owned), build: buildFor(carId, c.build) } : { owned: cleanOwned(null), build: buildFor(carId, null) };
+    },
+    /** The build to race with in this car, or null for a stock car. */
+    buildFor(carId) {
+      const c = me ? garage[carId] : null;
+      return c && !isStock(c.build) ? buildFor(carId, c.build) : null;
+    },
+    /** Read the garage and the balance from the server. @returns {Promise<OnlineResult>} */
+    async loadGarage() {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('GET', '/me/garage', { auth: true });
+      if (r.status !== 200) return failure(r);
+      garage = {};
+      for (const [carId, c] of Object.entries(r.body.cars || {})) garage[carId] = { owned: cleanOwned(c.owned), build: buildFor(carId, c.build) };
+      saveGarage();
+      setDrops(r.body.drops);
+      emit();
+      return { ok: true };
+    },
+    /**
+     * Buy a part ('engine' | 'boost' | 'spoiler' | 'wheels'), another car's power ('power', id: car id) or the paint
+     * shop ('paint') for one car. @returns {Promise<OnlineResult>} `{ ok: true, drops }`
+     */
+    async buy(carId, slot, id) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('POST', '/me/garage/buy', { auth: true, body: { carId, slot, id } });
+      if (r.status !== 200) {
+        if (r.body && Number.isFinite(r.body.drops)) { setDrops(r.body.drops); emit(); }
+        return failure(r);
+      }
+      garage[carId] = { owned: cleanOwned(r.body.car.owned), build: buildFor(carId, r.body.car.build) };
+      saveGarage();
+      setDrops(r.body.drops);
+      emit();
+      return { ok: true, drops: r.body.drops };
+    },
+    /** Fit owned parts, a power and a paint to one car. @returns {Promise<OnlineResult>} */
+    async fit(carId, build) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('PUT', '/me/garage/' + encodeURIComponent(carId), { auth: true, body: { build } });
+      if (r.status !== 200) return failure(r);
+      garage[carId] = { owned: cleanOwned(r.body.car.owned), build: buildFor(carId, r.body.car.build) };
+      saveGarage();
+      emit();
+      return { ok: true };
+    },
+
+    // ---------------------------------------------------------------- cloud save
+    /** The progress saved for this profile, or null. @returns {Promise<OnlineResult>} `{ ok: true, progress }` */
+    async pullSave() {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('GET', '/me/save', { auth: true });
+      if (r.status !== 200) return failure(r);
+      return { ok: true, progress: r.body.progress && typeof r.body.progress === 'object' ? r.body.progress : null };
+    },
+    /** Store this progress for the profile. @returns {Promise<OnlineResult>} */
+    async pushSave(progress) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('PUT', '/me/save', { auth: true, body: { progress } });
+      return r.status === 200 ? { ok: true } : failure(r);
+    },
+
+    // ---------------------------------------------------------------- match history
+    /**
+     * This player's multiplayer races, newest first, 20 at a time: `{ ok: true, matches: [...], more }`. `before`: the
+     * id of the last match of the previous page.
+     * @returns {Promise<OnlineResult>}
+     */
+    async matches(before) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('GET', '/me/matches' + (before ? '?before=' + encodeURIComponent(before) : ''), { auth: true });
+      return r.status === 200 ? { ok: true, matches: r.body.matches || [], more: !!r.body.more } : failure(r);
+    },
+    /** One race with every car in it: `{ ok: true, match }`. @returns {Promise<OnlineResult>} */
+    async match(id) {
+      const r = await call('GET', '/matches/' + encodeURIComponent(id), { auth: true });
+      return r.status === 200 ? { ok: true, match: r.body } : failure(r);
+    },
+
+    // ---------------------------------------------------------------- the profile on another device
+    /**
+     * A link that opens this profile on another device (or on this one after its data was cleared). The secret is
+     * after '#', so it never reaches a server log. Anyone with the link can use the profile.
+     */
+    deviceLink(origin) {
+      if (!me) return null;
+      const o = origin || (typeof location !== 'undefined' ? location.origin + location.pathname : '');
+      return `${o}#profile=${me.token}`;
+    },
+    /**
+     * Check a secret from a device link: `{ ok: true, profile: { id, name } }`. Does not change anything here.
+     * @returns {Promise<OnlineResult>}
+     */
+    async checkLink(token) {
+      if (!/^[A-Za-z0-9_-]{20,128}$/.test(String(token || ''))) return { ok: false, error: 'bad_link', message: 'This link is not complete.' };
+      const r = await call('GET', '/me', { headers: { Authorization: 'Bearer ' + token } });
+      if (r.status === 401) return { ok: false, error: 'profile_gone', message: 'This profile no longer exists.' };
+      if (r.status !== 200) return failure(r);
+      return { ok: /** @type {const} */ (true), profile: { id: String(r.body.id), name: String(r.body.name) } };
+    },
+    /** Use the profile of a device link on this device, in place of the one here (if any). @returns {Promise<OnlineResult>} */
+    async useLink(token) {
+      const c = await online.checkLink(token);
+      if (!c.ok) return c;
+      me = { id: c.profile.id, name: c.profile.name, token: String(token), best: {}, drops: null };
+      saveMe();
+      garage = {};
+      saveGarage();
+      boards.clear();
+      emit();
+      await online.start();
+      return { ok: true, profile: online.profile };
+    },
 
     /**
      * A track's board: `{ ok: true, board: { trackId, ruleset, class, total, entries: [{ rank, lapId, name, carId,
