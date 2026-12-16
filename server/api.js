@@ -30,8 +30,9 @@ const MAX_LAP_BYTES = 400 * 1024;
 // Rate limits, kept in memory (one process serves the game, see docs/DATABASE.md section 7).
 const DEFAULT_LIMITS = {
   ipPerMinute: 240, // every request, per address
-  profilesPerHour: 10, // profiles created, per address
-  nameTriesPer10Min: 40, // names tried (create or rename), per address
+  // Every player needs a name before multiplayer, and a room of friends or a classroom shares one address.
+  profilesPerHour: 30, // profiles created, per address
+  nameTriesPer10Min: 120, // names tried (create or rename), per address
   renamesPerHour: 5, // per profile
   lapsPerMinute: 20, // per profile; one lap takes 13 seconds or more to drive
   ghostsPerMinute: 60, // per address

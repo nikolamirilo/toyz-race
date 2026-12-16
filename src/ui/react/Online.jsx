@@ -1,4 +1,4 @@
-// Online screens: leaderboards and the player's profile. Only in a build with the ONLINE flag (src/flags.js).
+// Online screens: leaderboards and the player's name. Only in a build with the ONLINE flag (src/flags.js).
 // State and actions are in onlineModel.js; these components render them, like the screens in Menu.jsx.
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
@@ -41,7 +41,7 @@ export function Boards({ m, kit }) {
   };
   const goLabel = ob.busy ? 'Loading…' : cur ? (cur.you ? 'Race your ghost' : 'Race ' + cur.name + "'s ghost") : ob.err ? 'Try again' : 'Race a ghost';
   const go = kit.button('go', goLabel, null, m.raceGhost, cx('tr-go', !cur && !ob.err && 'tr-off'), { skip: () => !m.boardRows().length && !m.ob.err });
-  const prof = kit.button('profile', profile ? 'Profile: ' + profile.name : 'Create profile', null, () => m.openProfile('boards'), 'tr-small');
+  const prof = kit.button('profile', profile ? 'Name: ' + profile.name : 'Choose your name', null, () => m.openProfile('boards'), 'tr-small');
   const back = kit.button('back', 'Back', null, () => m.backs.boards(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.boards(); };
   prof.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
@@ -60,7 +60,7 @@ export function Boards({ m, kit }) {
   const pending = online.pending(ob.trackId);
   let status;
   if (ob.msg) status = <span className={ob.msgErr ? 'err' : ''}>{ob.msgErr ? '⚠ ' : ''}{ob.msg}</span>;
-  else if (!profile) status = <span>Create a profile to put your Time Trial laps on the boards.</span>;
+  else if (!profile) status = <span>Choose a name to put your Time Trial laps on the boards.</span>;
   else if (pending) status = <span>Your lap is waiting to be sent.</span>;
   else if (board && !board.me && board.total) status = <span>You have no lap on this board yet. Drive a Time Trial{ob.cls ? ' in a ' + ob.cls + ' car' : ''}.</span>;
   else status = <span />;
@@ -126,10 +126,12 @@ export function Boards({ m, kit }) {
   );
 }
 
-// ================================================================ profile
+// ================================================================ the player's name
+// One screen for choosing the name (first start, or before the leaderboards and multiplayer) and for changing it.
 export function Profile({ m, kit }) {
   const { pf, online } = m;
   const profile = online.profile;
+  const skip = m.canSkipName();
   const name = kit.text('pname', 'Driver name', {
     get: () => m.pf.draft,
     set: m.setProfileDraft,
@@ -138,13 +140,19 @@ export function Profile({ m, kit }) {
     enterHint: 'done',
     placeholder: 'Your name',
   });
-  const save = kit.button('save', pf.busy ? 'One moment…' : profile ? 'Change name' : 'Create profile', null, m.submitProfile, 'tr-go');
+  const save = kit.button('save', pf.busy ? 'One moment…' : profile ? 'Change name' : 'Save name', null, m.submitProfile, 'tr-go');
   const del = kit.button('delete', pf.confirm ? 'Yes, delete it' : 'Delete profile', null, m.deleteProfile, cx('tr-small', pf.confirm && 'tr-danger'), { hidden: !profile });
+  const later = kit.button('later', 'Play without a name', null, m.skipName, 'tr-small', { hidden: !skip });
   const back = kit.button('back', 'Back', null, () => m.backs.profile(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.profile(); };
-  del.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
-  back.left = () => { if (!online.profile) return false; m.nav.focus(m.nav.indexOf('delete')); return true; };
-  const items = [name, save, del, back];
+  del.right = later.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
+  back.left = () => {
+    const to = online.profile ? 'delete' : m.canSkipName() ? 'later' : '';
+    if (!to) return false;
+    m.nav.focus(m.nav.indexOf(to));
+    return true;
+  };
+  const items = [name, save, del, later, back];
   useItems(m, items);
   useLayoutEffect(() => {
     m.refs.profileInput = name.input.current;
@@ -153,19 +161,21 @@ export function Profile({ m, kit }) {
   return (
     <div className="tr-screen on tr-mp tr-profile tr-left">
       <div className="tr-side">
-        <div className="tr-head"><BackBtn onBack={m.back} /><h2>Profile</h2>{profile ? <span className="tr-chip y">{profile.name}</span> : null}</div>
+        <div className="tr-head"><BackBtn onBack={m.back} /><h2>{profile ? 'Your name' : 'Choose your name'}</h2>{profile ? <span className="tr-chip y">{profile.name}</span> : null}</div>
         <div className="tr-mp-form">
           <div className="tr-rows" data-r="name"><Item it={name} i={0} nav={m.nav} /></div>
           <div data-r="host"><Item it={save} i={1} nav={m.nav} /></div>
           <div className={cx('tr-mp-msg', pf.msg && pf.msgErr && 'err')} role="status">{pf.msg ? (pf.msgErr ? '⚠ ' : '') + pf.msg : ''}</div>
           <div className="tr-pf-info">
             {profile
-              ? <>Your name is shown next to your lap times. The profile lives on this device: clearing the browser's site data loses it.</>
-              : <>Pick the name the leaderboards show for you. Each name can be taken once. No email, no password: the profile lives on this device.</>}
+              ? <>This is your name on the leaderboards and in multiplayer. No other player can have it. It is saved on this device: clearing the browser's site data loses it.</>
+              : <>This is your name on the leaderboards and in multiplayer. Each name can be taken once, and you can change it later in Options. No email, no password: it is saved on this device.</>}
+            {skip ? <> If the server can't be reached, you can play now and choose a name later.</> : null}
           </div>
           <div className="tr-pf-foot">
             {profile ? <Item it={del} i={2} nav={m.nav} /> : null}
-            <Item it={back} i={3} nav={m.nav} />
+            {skip ? <Item it={later} i={3} nav={m.nav} /> : null}
+            <Item it={back} i={4} nav={m.nav} />
           </div>
         </div>
       </div>

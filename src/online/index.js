@@ -114,9 +114,11 @@ export function createOnline(opts = {}) {
       try { json = await res.json(); } catch (e) { json = null; }
       // An answer that is not the API's (a proxy's error page, another app on this address) counts as no answer.
       if (res.status !== 204 && (json == null || typeof json !== 'object')) return { status: 0, body: null, retryAfter: 0 };
+      const was = state;
       if (res.status === 404 && json && json.error === 'online_disabled') state = 'disabled';
       else if (res.status === 503) state = 'down';
       else state = 'ok';
+      if (state !== was) emit(); // the menus ask for a name only when the server can give one
       return { status: res.status, body: json, retryAfter: Number(res.headers.get('retry-after')) || 0 };
     } catch (e) {
       return { status: 0, body: null, retryAfter: 0 };
@@ -199,9 +201,12 @@ export function createOnline(opts = {}) {
     /** Called after the profile, the outbox or a lap result changed. Returns a function that removes the listener. */
     onChange(cb) { listeners.add(cb); return () => listeners.delete(cb); },
 
-    /** Check the stored profile with the server and send what is waiting. Call once when the game starts. */
+    /**
+     * Check the stored profile with the server and send what is waiting. Without a profile it only asks whether the
+     * server keeps leaderboards at all, which sets `state`. Call once when the game starts.
+     */
     async start() {
-      if (!me) return;
+      if (!me) { await call('GET', '/status'); return; }
       const r = await call('GET', '/me', { auth: true });
       if (r.status === 200 && me) {
         if (r.body.name && r.body.name !== me.name) { me.name = r.body.name; saveMe(); emit(); }
@@ -226,7 +231,7 @@ export function createOnline(opts = {}) {
     },
     /** @returns {Promise<OnlineResult>} `{ ok: true, profile }` */
     async rename(name) {
-      if (!me) return { ok: false, error: 'no_profile', message: 'Create a profile first.' };
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
       const r = await call('PATCH', '/me', { auth: true, body: { name } });
       if (r.status !== 200) return failure(r);
       if (me) { me.name = r.body.name; saveMe(); }

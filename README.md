@@ -223,7 +223,9 @@ npm run build:online
 DATABASE_URL=postgres://user:password@127.0.0.1:5432/toyz npm run serve:mp
 ```
 
-- A profile is a unique name and a secret token kept on the device. There is no email and no password.
+- The game asks for a name at the first start. It is unique, it is the player's name on the boards and in
+  multiplayer, and it can be changed from Options. A secret token kept on the device proves whose name it is; there
+  is no email and no password.
 - Every finished Time Trial lap is checked by the server against its ghost recording before it goes on a board.
 - Laps driven offline wait on the device and are sent later.
 

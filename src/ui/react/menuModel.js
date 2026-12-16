@@ -264,10 +264,18 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     store.saveSel();
     m.go('car', { index: 0 });
   };
+  /** Leave the title screen. An online build asks a new player for a name first (onlineModel.js). */
+  m.start = () => {
+    if (m.askName && m.askName('main')) return;
+    m.go('main');
+  };
   m.openMp = () => {
     mp.msg = '';
+    if (m.askName && m.askName('mp', { index: MP_HOST_I })) return;
     m.go('mp', { index: MP_HOST_I });
   };
+  /** The name sent to a multiplayer room: the player's online name when there is one. */
+  m.mpName = () => (m.online && m.online.profile ? cleanName(m.online.profile.name) : settings.playerName);
   m.openOptions = (from) => { m.returnTo = from || 'main'; m.go('options', { index: 0 }); };
   m.openControls = (from) => { m.returnTo = from || 'main'; m.go('controls', { index: 0 }); };
 
@@ -356,6 +364,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   };
   m.mpToCar = (purpose) => {
     if (blockOffline()) return;
+    // the screen was opened while offline, so the name was not asked for yet
+    if (m.askName && m.askName('mp', { index: purpose === 'join' ? MP_JOIN_I : MP_HOST_I })) return;
     mp.msg = '';
     mp.purpose = purpose;
     m.go('car', { index: 0 });
@@ -406,8 +416,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     mp.msg = '';
     m.go('mp');
     // After go(): the integrator may answer synchronously with showLobby() / showMpError().
-    if (host) fn({ playerName: settings.playerName, carId: sel.carId });
-    else fn({ code: mp.code, playerName: settings.playerName, carId: sel.carId });
+    if (host) fn({ playerName: m.mpName(), carId: sel.carId });
+    else fn({ code: mp.code, playerName: m.mpName(), carId: sel.carId });
   };
   /** The network came or went: refresh the offline notice. */
   m.onNetworkChange = () => {
@@ -541,10 +551,20 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   const screenKey = (e) => {
     if (m.current === 'title') {
       if (e.key === 'Enter' || e.key === ' ') {
-        if (!e.repeat) { sound('ui-select'); m.go('main'); }
+        if (!e.repeat) { sound('ui-select'); m.start(); }
         return true;
       }
       return false;
+    }
+    if (m.current === 'profile' && m.refs.profileInput) {
+      // Typing with the name row / save button highlighted goes straight into the name field.
+      const it = m.nav.current();
+      if (it && (it.id === 'pname' || it.id === 'save') && !e.ctrlKey && !e.metaKey && !e.altKey && /^[\p{L}\p{N}]$/u.test(e.key)) {
+        m.nav.focus(0, true);
+        m.refs.profileInput.focus();
+        m.refs.profileInput.select(); // a name that is there is replaced, not appended to
+        return 'pass';
+      }
     }
     if (m.current === 'mp') {
       if (mp.busy) {
@@ -613,7 +633,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       mp.msg = '';
       const jc = opts && opts.joinCode != null ? cleanCode(opts.joinCode) : '';
       if (jc) mp.code = jc;
-      m.go('mp', { index: jc ? MP_JOIN_I : MP_HOST_I });
+      const at = { index: jc ? MP_JOIN_I : MP_HOST_I };
+      if (!(m.askName && m.askName('mp', at))) m.go('mp', at);
     } else if (name === 'boards' && m.online) m.openBoards(opts && opts.trackId);
     else if (name === 'profile' && m.online) m.openProfile('main');
     else m.go(name);

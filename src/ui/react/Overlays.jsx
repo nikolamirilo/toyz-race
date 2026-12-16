@@ -142,7 +142,7 @@ function RewardIcon({ r, medal }) {
  */
 function boardLine(online, trackId) {
   if (!online || !trackId || online.state === 'disabled') return null;
-  if (!online.profile) return { title: 'Leaderboard', text: 'Create a profile to post your lap times', hot: false };
+  if (!online.profile) return { title: 'Leaderboard', text: 'Choose a name to post your lap times', hot: false };
   const r = online.lapResult(trackId);
   if (online.pending(trackId)) return { title: 'Leaderboard', text: online.state === 'ok' ? 'Sending your lap…' : 'Your lap is sent when the server can be reached', hot: false };
   if (!r) return null;

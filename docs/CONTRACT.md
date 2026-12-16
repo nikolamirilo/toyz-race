@@ -242,6 +242,8 @@ Online builds (`ONLINE` in `src/flags.js`, see `docs/DATABASE.md`) add, all opti
 
 ```js
 createUI(root, { ..., online });   // the client from src/online/index.js: main menu gets "Leaderboards", plus the 'boards' and 'profile' screens
+// A player without a name gets the 'profile' (name) screen before 'main' (on leaving the title), 'boards' and 'mp';
+// getMenuScreen() then answers 'profile'. Not while offline, and not when the server has no database.
 ui.showMenu('boards', { trackId }); // open the leaderboard of one track
 // handlers.onLeaderboard()         "Leaderboard" button on the Time Trial results
 // config.ghost                     onStart(config) from a board: { lapId, trackId, name, carId, lap /* s */, s, color, accent }, the lap to race against

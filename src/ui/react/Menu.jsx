@@ -36,7 +36,7 @@ function Title({ m }) {
   useItems(m, []);
   return (
     <div className="tr-screen on tr-title">
-      <div className="tr-title-in" onClick={() => { m.sound('ui-select'); m.go('main'); }}>
+      <div className="tr-title-in" onClick={() => { m.sound('ui-select'); m.start(); }}>
         <Logo />
         <div className="tr-tagline">Pocket-size racers<i>◆</i>Full-size mayhem</div>
         <div className="tr-press tr-if-keys">Press <i className="tr-key">ENTER</i> to start</div>
@@ -46,6 +46,9 @@ function Title({ m }) {
     </div>
   );
 }
+
+/** True when names come from the server (an online build on a server that keeps them): no free-text name field then. */
+const onlineNames = (m) => !!(ONLINE && m.online && m.online.state !== 'disabled');
 
 // ================================================================ main
 function Main({ m, kit }) {
@@ -409,9 +412,9 @@ function Options({ m, kit, bump }) {
     kit.selector('ghost', 'Time trial ghost', { options: onOff, get: () => store.getSettings().ghost, set: (v) => set('ghost')(!!v) }),
     kit.selector('haptics', 'Vibration', { options: onOff, get: () => store.getSettings().haptics, set: (v) => set('haptics')(!!v) }),
     touchOnly(kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' })),
-    // with a profile the name is the one on the leaderboards: it is changed there, where the server can say if it is free
-    ONLINE && m.online && m.online.profile
-      ? kit.action('name', 'Driver name', { value: m.online.profile.name, act: () => m.openProfile('options') })
+    // an online build has one name, unique on the server: it is set on its own screen, where the server can say if it is free
+    onlineNames(m)
+      ? kit.action('name', 'Driver name', { value: m.online.profile ? m.online.profile.name : 'Choose…', act: () => m.openProfile('options') })
       : kit.text('name', 'Driver name', { get: () => settings.playerName, set: m.setPlayerName }),
     pg && 'unlockAll' in pg ? kit.selector('unlock', 'Unlock all paints', { options: onOff, get: () => !!pg.unlockAll, set: (v) => { try { pg.unlockAll = !!v; } catch (e) { /* read-only */ } }, cls: 'tr-unlockall' }) : null,
     updateRow(kit, pwa),
@@ -499,7 +502,9 @@ function Controls({ m, kit }) {
 // ================================================================ multiplayer: name / host / join
 function Multiplayer({ m, kit }) {
   const { mp } = m;
-  const name = kit.text('name', 'Driver name', { get: () => m.settings.playerName, set: m.setPlayerName });
+  const name = onlineNames(m)
+    ? kit.action('name', 'Driver name', { value: m.online.profile ? m.online.profile.name : 'Choose…', act: () => m.openProfile('mp') })
+    : kit.text('name', 'Driver name', { get: () => m.settings.playerName, set: m.setPlayerName });
   const host = kit.button('host', 'Host a game', 'Open a room, share the code', () => m.mpToCar('host'));
   const code = kit.text('code', 'Room code', {
     get: () => mp.code,
