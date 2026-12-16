@@ -1112,6 +1112,7 @@ function updateHUD() {
   hud.ghostDelta = game.ghostDelta;
   hud.airborne = !car.onGround && (car.airTime || 0) > 0.15;
   hud.minimap.points = game.track.minimap;
+  hud.minimap.heading = car.heading; // the minimap turns heading-up
   const cars = hud.minimap.cars;
   cars.length = race.cars.length;
   for (let i = 0; i < race.cars.length; i++) {

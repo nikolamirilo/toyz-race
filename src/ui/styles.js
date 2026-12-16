@@ -258,7 +258,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-h-speed.boost .tr-h-boost{background:var(--pink); color:#fff; box-shadow:0 0 1.2em rgba(255,61,119,.8); animation:tr-flick .12s steps(2) infinite}
 @keyframes tr-flick{50%{filter:brightness(1.35)}}
 .tr-h-map{position:absolute; left:calc(1.4em + var(--sal)); bottom:calc(1.2em + var(--sab)); width:14.5em; height:14.5em; background:rgba(11,15,34,.6); border:.14em solid var(--ink); border-radius:1.1em; overflow:hidden}
-.tr-h-map canvas{position:absolute; inset:0; width:100%; height:100%; display:block}
+.tr-h-map canvas{position:absolute; inset:0; width:100%; height:100%; display:block; will-change:transform}
 .tr-h-alerts{position:absolute; left:50%; top:31%; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:.6em}
 .tr-h-wrong,.tr-h-jam{transform:skewX(-8deg); display:none; align-items:center; gap:.5em; padding:.3em 1.1em .24em; background:var(--pink); color:#fff; border:.16em solid var(--ink); border-radius:.6em; box-shadow:0 .25em 0 var(--ink); font-size:2em; letter-spacing:.08em; white-space:nowrap}
 .tr-h-wrong.on{display:flex; animation:tr-blink .5s steps(1) infinite}
@@ -785,10 +785,13 @@ html.tr-touch .tr-cartile, html.tr-touch .tr-trktile{min-height:44px}
 html.tr-touch .tr-chat.race{left:50%; bottom:auto; top:calc(6.4em + var(--sat)); width:24em; transform:translateX(-50%); align-items:center}
 html.tr-touch .tr-chat.race .tr-chat-l{align-self:center}
 html.tr-touch .tr-chat.race .tr-chat-bar{width:100%}
-html.tr-touch .tr-chat.race .tr-chat-open{align-self:center}
 html.tr-touch .tr-chat.race:not(.open) .tr-chat-l:nth-last-child(n+4){display:none}
 html.tr-touch .tr-spec{bottom:calc(4.8em + var(--sab))}
 html.tr-touch .tr-chat-open{min-width:44px; min-height:44px; justify-content:center}
+/* the closed-chat button joins the reset / camera / pause row (3 buttons of --tb, .5em gaps) */
+html.tr-touch .tr-chat-open-tc{position:absolute; top:calc(.6em + var(--sat)); right:calc(1em + var(--sar) + 3 * var(--tb) + 1.5em); width:var(--tb); height:var(--tb); padding:0; border-radius:.75em; background:rgba(11,15,34,.72); font-size:1em}
+html.tr-touch .tr-chat-open-tc span{font-size:1.3em; line-height:1}
+html.tr-touch .tr-chat-open-tc:active{background:var(--yellow)}
 html.tr-touch .tr-chat-in{min-height:40px}
 html.tr-touch .tr-chat-send{min-height:40px}
 html.tr-touch .tr-spec-arrow{width:max(44px,2.6em); height:max(44px,2.6em)}

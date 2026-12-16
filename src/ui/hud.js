@@ -101,6 +101,10 @@ export function createHUD(node, fx) {
   let mapBg = null; // offscreen canvas with the static track outline
   let mapScale = 1, mapOx = 0, mapOy = 0;
   let mapLastDraw = 0;
+  // heading-up: the canvas turns (CSS transform, every frame) so the player's direction of travel points up
+  let mapRot = null; // current rotation, radians (null = not set yet: snap to the target)
+  let mapRotShown = NaN;
+  let mapRotAt = 0;
 
   function measureMap() {
     // layout size (not the bounding rect): unaffected by a rotated / scaled stage
@@ -135,12 +139,17 @@ export function createHUD(node, fx) {
         if (p[1] > maxZ) maxZ = p[1];
       }
     }
-    const pad = mapPx * 0.13;
-    const w = Math.max(1e-3, maxX - minX);
-    const h = Math.max(1e-3, maxZ - minZ);
-    mapScale = Math.min((mapPx - pad * 2) / w, (mapPx - pad * 2) / h);
-    mapOx = (mapPx - w * mapScale) / 2 - minX * mapScale;
-    mapOy = (mapPx - h * mapScale) / 2 - minZ * mapScale;
+    // fit the track's bounding circle (not its box): the map turns with the car and must never clip
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    let rad = 1e-3;
+    for (const list of [points, ...branches]) {
+      for (let i = 0; i < list.length; i++) rad = Math.max(rad, Math.hypot(list[i][0] - cx, list[i][1] - cz));
+    }
+    const pad = mapPx * 0.07;
+    mapScale = (mapPx / 2 - pad) / rad;
+    mapOx = mapPx / 2 - cx * mapScale;
+    mapOy = mapPx / 2 - cz * mapScale;
 
     const trace = () => {
       c.beginPath();
@@ -213,8 +222,28 @@ export function createHUD(node, fx) {
     }
   }
 
+  function turnMap(heading, now) {
+    if (typeof heading !== 'number' || !isFinite(heading)) return;
+    // forward in the world is (sin h, cos h) on the canvas (x right, z down); rotating by h - PI points it up
+    const target = heading - Math.PI;
+    const dt = Math.min(0.1, Math.max(0, (now - mapRotAt) / 1000));
+    mapRotAt = now;
+    if (mapRot == null) mapRot = target;
+    else {
+      let diff = (target - mapRot) % 6.2832;
+      if (diff > Math.PI) diff -= 6.2832;
+      else if (diff < -Math.PI) diff += 6.2832;
+      mapRot += diff * (1 - Math.exp(-dt * 7)); // smoothed: a spin-out or a wobble does not whip the map around
+    }
+    if (!(Math.abs(mapRot - mapRotShown) < 0.003)) {
+      mapRotShown = mapRot;
+      canvas.style.transform = 'rotate(' + mapRot.toFixed(4) + 'rad)';
+    }
+  }
+
   function drawMap(mm, now) {
     if (!g || !mm || !mm.points) return;
+    turnMap(mm.heading, now);
     if (now - mapLastDraw < MAP_INTERVAL_MS) return;
     mapLastDraw = now;
     if (!mapPx) measureMap();
@@ -256,6 +285,21 @@ export function createHUD(node, fx) {
       g.beginPath();
       g.arc(x, y, r * 1.45 + mapPx * 0.014, 0, 6.2832);
       g.stroke();
+      // nose: a small arrow in the direction of travel (points up once the map has turned)
+      if (typeof mm.heading === 'number' && isFinite(mm.heading)) {
+        const fx = Math.sin(mm.heading), fy = Math.cos(mm.heading);
+        const tip = r * 3.4, base = r * 2.1, half = r * 0.95;
+        g.beginPath();
+        g.moveTo(x + fx * tip, y + fy * tip);
+        g.lineTo(x + fx * base - fy * half, y + fy * base + fx * half);
+        g.lineTo(x + fx * base + fy * half, y + fy * base - fx * half);
+        g.closePath();
+        g.fillStyle = '#ffffff';
+        g.fill();
+        g.lineWidth = mapPx * 0.008;
+        g.strokeStyle = '#0b0f22';
+        g.stroke();
+      }
     }
   }
 
@@ -543,6 +587,7 @@ export function createHUD(node, fx) {
   }
 
   function reset() {
+    mapRot = null; // a new race snaps the minimap to the new heading
     clearFx();
     clearTimeout(flashTimer);
     clearTimeout(flashTimer2);

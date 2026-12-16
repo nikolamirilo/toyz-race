@@ -157,12 +157,18 @@ export function MpLayer({ chat, menu, touch }) {
           />
           <button type="button" className="tr-chat-send" tabIndex={-1} onPointerDown={(e) => e.preventDefault()} onClick={() => chat.submit()}>Send</button>
         </div>
-        {inRace && !chat.open ? (
+        {inRace && !chat.open && !touch ? (
           <button type="button" className="tr-chat-open" title="Chat (T)" onClick={() => chat.openInput()}>
-            <span aria-hidden="true">💬</span>{touch ? null : <i className="tr-key">T</i>}
+            <span aria-hidden="true">💬</span><i className="tr-key">T</i>
           </button>
         ) : null}
       </div>
+      {/* phones: the chat button sits in the top-right row, next to reset / camera / pause */}
+      {touch && inRace && !chat.open ? (
+        <button type="button" className="tr-chat-open tr-chat-open-tc" aria-label="Chat" onClick={() => chat.openInput()}>
+          <span aria-hidden="true">💬</span>
+        </button>
+      ) : null}
       {spec ? (
         <div className="tr-spec">
           <button type="button" className="tr-spec-arrow" aria-label="Previous car" onClick={() => chat.spectate(-1)}>◀</button>
