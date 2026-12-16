@@ -6,6 +6,7 @@ import { fmtTime, fmtLap, ordinal, CHAMPIONSHIP_POINTS } from '../util.js';
 import { Nav } from './store.js';
 import { Item, Hints, Lock, Medal, CarSvg } from './items.jsx';
 import { ONLINE } from '../../flags.js';
+import { DropIcon } from './Drops.jsx';
 
 export { CHAMPIONSHIP_POINTS };
 const cx = (...a) => a.filter(Boolean).join(' ');
@@ -204,6 +205,8 @@ export function Results({ results, kit, online = null }) {
   }
   const rec = recordLabel(d.newRecord, mode);
   const board = ONLINE && tt ? boardLine(online, d.trackId) : null;
+  // oil drops this race earned: the server answers a moment after this screen opens
+  const earned = ONLINE && online && online.lastEarned && d.endedAt && online.lastEarned.at >= d.endedAt && online.lastEarned.why !== 'welcome' ? online.lastEarned : null;
 
   // ---- standings
   const leader = standings.find((s) => s.finished && s.finishTime != null);
@@ -260,8 +263,8 @@ export function Results({ results, kit, online = null }) {
                 </tbody>
               </table>
             </div>
-            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length || board ? undefined : { display: 'none' }}>
-            {stunt || medal || rewards.length || board ? (
+            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length || board || earned ? undefined : { display: 'none' }}>
+            {stunt || medal || rewards.length || board || earned ? (
               <div className="tr-card tr-res-rew">
                 {stunt ? (
                   <div className={cx('tr-rw-score', newBest && 'best')}>
@@ -280,6 +283,12 @@ export function Results({ results, kit, online = null }) {
                   <div className={cx('tr-rw-medal tr-rw-board', board.hot && 'hot')}>
                     <i className="tr-rw-globe" aria-hidden="true">#</i>
                     <span><b>{board.title}</b><small>{board.text}</small></span>
+                  </div>
+                ) : null}
+                {earned ? (
+                  <div className="tr-rw-medal tr-rw-drops">
+                    <DropIcon className="tr-rw-dropic" />
+                    <span><b>+{earned.drops} oil drops</b><small>{online.drops != null ? online.drops.toLocaleString() + ' in the garage' : 'Spend them in the garage'}</small></span>
                   </div>
                 ) : null}
                 {rewards.length ? (

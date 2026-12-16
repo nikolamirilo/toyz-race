@@ -22,7 +22,8 @@ import { createStandaloneServer } from './standalone.js';
 import { attachRelay } from './relay.js';
 import WebSocket from 'ws';
 import { DROPS, matchDrops, singleDrops, cleanClaim } from '../src/online/rewards.js';
-import { PARTS, POWER_PRICE, PAINT_PRICE } from '../src/cars/tuning.js';
+import { PARTS, POWER_PRICE, PAINT_PRICE, tunedDef, looksOnly, buildFor } from '../src/cars/tuning.js';
+import { mergeProgress } from '../src/core/progress.js';
 import { TRACK_RULES } from '../src/tracks/rules.js';
 import { TRACKS, buildTrack } from '../src/tracks/index.js';
 import * as carsModule from '../src/cars/index.js';
@@ -245,6 +246,36 @@ await test('keeps valid paint colours and drops anything else', () => {
 });
 
 // ------------------------------------------------------------------------------------------------ API
+console.log('\nGarage and saves');
+await test('parts change the numbers the physics reads, and Time Trial keeps only the paint', () => {
+  const def = carsModule.CAR_BY_ID.pipsqueak;
+  const paint = { color: '#7a3ff2', accent: '#ffd23f', finish: 'pearl' };
+  const build = buildFor('pipsqueak', { engine: 'stage2', boost: 'nitro', spoiler: 'gt', wheels: 'chunky', power: 'needlenine', paint });
+  const t = tunedDef(def, build);
+  assert.ok(t.acceleration > def.acceleration && t.gripFactor > def.gripFactor && t.mass > def.mass);
+  assert.equal(t.boostPower, 1.3);
+  assert.equal(t.powerCar, 'needlenine');
+  assert.equal(tunedDef(def, buildFor('pipsqueak', null)), def); // stock: the definition itself
+  const tt = looksOnly(build);
+  assert.deepEqual(tt.paint, paint);
+  assert.equal(tunedDef(def, tt), def); // paint changes no number
+  const car = new carsModule.Car('pipsqueak', { build });
+  assert.equal(car.def.acceleration, t.acceleration);
+});
+await test('two copies of the progress merge without asking', () => {
+  const a = { v: 1, races: 5, wins: 2, laps: { garden: 30, snow: 40 }, carFinish: { x: 2 }, carGold: { x: true }, stunt: { p: 100 }, paint: { x: 'red' }, unlockAll: true };
+  const b = { v: 1, races: 7, wins: 1, laps: { garden: 28, beach: 50 }, carFinish: { x: 1, y: 3 }, carGold: { y: true }, stunt: { p: 150 }, paint: { x: 'blue', y: 'g' } };
+  const m = mergeProgress(a, b);
+  assert.deepEqual([m.races, m.wins], [7, 2]);
+  assert.deepEqual(m.laps, { garden: 28, beach: 50, snow: 40 });
+  assert.deepEqual(m.carFinish, { x: 2, y: 3 });
+  assert.deepEqual(m.carGold, { x: true, y: true });
+  assert.deepEqual(m.stunt, { p: 150 });
+  assert.deepEqual(m.paint, { x: 'red', y: 'g' }); // this device's choice wins
+  assert.equal(m.unlockAll, true);
+  assert.deepEqual(mergeProgress(m, m), m);
+});
+
 const DB_URL = process.env.TEST_DATABASE_URL;
 if (!DB_URL) {
   skipped++;
@@ -619,7 +650,7 @@ if (!DB_URL) {
       const entries = [
         { playerId: ivy.id, name: 'Ivy', isBot: false, carId: 'needlenine', finished: true, finishMs: 95000, bestLapMs: 30500, lapsDone: 3 },
         { playerId: null, name: 'Guest', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 99000, bestLapMs: 31000, lapsDone: 3 },
-        { playerId: jon.id, name: 'Jonny', isBot: false, carId: 'brassknuckle', finished: false, estimated: true, finishMs: 120000, bestLapMs: 33000, lapsDone: 2 },
+        { playerId: jon.id, name: 'Jonny', isBot: false, carId: 'brassknuckle', finished: true, estimated: true, finishMs: 120000, bestLapMs: 33000, lapsDone: 2 },
         { playerId: null, name: 'Bot', isBot: true, carId: 'pipsqueak', finished: true, finishMs: 101000, bestLapMs: 32000, lapsDone: 3 },
       ];
       const saved = await D.api.recordMatch({ roomCode: 'ABCD', startedAt: started, trackId: 'garden', laps: 3, difficulty: 2, hostId: ivy.id, entries });
@@ -865,6 +896,39 @@ if (!DB_URL) {
       // a player may change the spelling of their own name
       assert.deepEqual([(await a.rename('UNIQUE ONE')).ok, a.profile.name], [true, 'UNIQUE ONE']);
       for (const on of [a, b, c]) assert.equal((await on.deleteProfile()).ok, true);
+    });
+    await test('client: drops, the garage, single-player rewards and the device link', async () => {
+      const d = device();
+      const on = client(d);
+      assert.equal((await on.createProfile('Garagist')).ok, true);
+      assert.equal(on.drops, DROPS.welcome);
+      assert.equal(on.lastEarned.why, 'welcome');
+      assert.equal(on.buildFor('pipsqueak'), null);
+      const no = await on.buy('pipsqueak', 'boost', 'nitro');
+      assert.deepEqual([no.ok, no.error], [false, 'not_enough']);
+      assert.equal((await on.buy('pipsqueak', 'engine', 'stage1')).ok, true);
+      assert.equal(on.drops, DROPS.welcome - PARTS.engine[1].price);
+      assert.equal(on.buildFor('pipsqueak'), null); // bought, not fitted yet
+      assert.equal((await on.fit('pipsqueak', { engine: 'stage1' })).ok, true);
+      assert.equal(on.buildFor('pipsqueak').engine, 'stage1');
+      on.claim({ mode: 'race', position: 1, total: 6, finished: true, medal: null });
+      await until(() => on.lastEarned && on.lastEarned.why === 'race', 'the claim');
+      assert.equal(on.lastEarned.drops, DROPS.single[0]);
+      // the garage is kept on the device and read again by a new client
+      assert.equal(client(d).buildFor('pipsqueak').engine, 'stage1');
+      // the device link opens the same profile on another device, with its garage
+      const link = on.deviceLink('https://game.example/');
+      const token = link.split('#profile=')[1];
+      const other = client(device());
+      assert.deepEqual((await other.checkLink(token)).profile, on.profile);
+      assert.equal((await other.checkLink('nope')).ok, false);
+      assert.equal((await other.useLink(token)).ok, true);
+      await until(() => other.buildFor('pipsqueak'), 'the garage on the other device');
+      assert.equal(other.profile.id, on.profile.id);
+      assert.equal(other.drops, on.drops);
+      // the cloud save
+      assert.equal((await on.pushSave({ v: 1, races: 9 })).ok, true);
+      assert.deepEqual((await other.pullSave()).progress, { v: 1, races: 9 });
     });
     await test('client: a server without a database turns the online features off quietly', async () => {
       const server = http.createServer((req, res) => { if (!apiDisabled(req, res)) res.writeHead(404).end(); });

@@ -700,7 +700,8 @@ export function createApi(opts = {}) {
       const rewards = [];
       for (const e of entries) {
         if (!e.playerId) continue;
-        const drops = pays ? await grant(tx, e.playerId, matchDrops(e), 'match', String(m.id), DROPS.cap.match) : 0;
+        // a time estimated when the race ended (the car never crossed the line) pays like a car that did not finish
+        const drops = pays ? await grant(tx, e.playerId, matchDrops({ position: e.position, finished: e.finished && !e.estimated }), 'match', String(m.id), DROPS.cap.match) : 0;
         rewards.push({ playerId: e.playerId, drops, balance: await balanceOf(tx, e.playerId) });
       }
       return { matchId: Number(m.id), rewards };

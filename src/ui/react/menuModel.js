@@ -37,8 +37,8 @@ export const MODE_ROWS = {
 /** multiplayer: cars on the grid (humans + bots); the relay lets up to 8 humans into a room */
 export const MAX_SEATS = MAX_OPPONENTS + 1;
 export const MAX_LINKS = 3;
-const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp', leaderboards: 'boards', leaderboard: 'boards' };
-const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : [], ONLINE ? ['boards', 'profile'] : []);
+const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp', leaderboards: 'boards', leaderboard: 'boards', history: 'matches' };
+const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : [], ONLINE ? ['boards', 'profile', 'garage', 'matches'] : []);
 
 /** Everything but multiplayer runs from the service-worker cache; multiplayer needs the relay server. */
 export const MP_OFFLINE_MSG = "You're offline. Multiplayer needs a network connection; Single Race, Championship and Time Trial work offline.";
@@ -227,7 +227,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   // ---- navigation
   m.go = (name, opts = {}) => {
     name = SCREEN_ALIASES[name] || name;
-    if (!SCREENS.includes(name) || ((name === 'boards' || name === 'profile') && !m.online)) name = SCREENS.includes(name) ? 'main' : 'title';
+    if (!SCREENS.includes(name) || (['boards', 'profile', 'garage', 'matches'].includes(name) && !m.online)) name = SCREENS.includes(name) ? 'main' : 'title';
     blurInput();
     if (m.current) m.index[m.current] = m.nav.index;
     // leaving the car screen with a locked car highlighted: fall back to the last open one
@@ -636,7 +636,10 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       const at = { index: jc ? MP_JOIN_I : MP_HOST_I };
       if (!(m.askName && m.askName('mp', at))) m.go('mp', at);
     } else if (name === 'boards' && m.online) m.openBoards(opts && opts.trackId);
+    else if (name === 'profile' && m.online && opts && opts.link) m.openLink(opts.link);
     else if (name === 'profile' && m.online) m.openProfile('main');
+    else if (name === 'garage' && m.online) m.openGarage();
+    else if (name === 'matches' && m.online) m.openMatches('main');
     else m.go(name);
   };
   m.hide = () => {

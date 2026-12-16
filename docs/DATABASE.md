@@ -1,7 +1,8 @@
 # Toyz Race — database
 
-Status: phases 0 and 1 are built (player profiles, Time Trial leaderboards, shared ghosts). Phases 2 to 4 are still
-a proposal. [Running it](#running-it) says how to switch the built part on.
+Status: all four phases are built: player profiles, Time Trial leaderboards with shared ghosts, multiplayer match
+history, the cloud save with a device link, and the garage with oil drops. [Running it](#running-it) says how to
+switch it on.
 
 Without a database, progress lives in the browser's `localStorage`, rooms live in the relay's memory, and a
 multiplayer result is gone once the results screen closes. This document says where a database earns its place,
@@ -12,7 +13,7 @@ which stack to use, and what is built and what is left, in order.
 - **Stack:** plain PostgreSQL as a Coolify database, plus a small JSON API inside the Node server that already serves
   the game and the relay (`server/standalone.js`). Self-hosted Supabase is more than this needs ([section 2](#2-stack)).
 - **Worth a database, in this order:** player profiles, Time Trial leaderboards with shared ghosts, multiplayer match
-  history, cloud save. Custom cars come last, and the database is the small part of that feature.
+  history, cloud save, and the garage (parts, powers and paint bought with oil drops, the game's currency).
 - **Not worth a database:** single-player race history, chat, live room state, device settings.
 - **Rule for all of it:** online is optional. The game keeps working offline and without a profile, as it does now.
 
@@ -37,7 +38,8 @@ The online part is off unless both switches are set. Neither changes anything fo
 1. Add a PostgreSQL database to the project the game is in. Leave it off the public network.
 2. In the game's environment variables, add `DATABASE_URL` with the database's internal URL, and `VITE_ONLINE=1` as
    a build variable next to `VITE_MULTIPLAYER=1`.
-3. Redeploy. The server log says `Online API on /api - database ready`, and the main menu has a Leaderboards entry.
+3. Redeploy. The server log says `Online API on /api - database ready`, and the main menu has Garage and
+   Leaderboards entries.
 4. Turn on scheduled backups for the database and send them to storage outside that server.
 
 There are no queries to run by hand. The tables come from the numbered files in `server/migrations/`, which the
@@ -58,8 +60,15 @@ update lap_records set hidden = true where id = 123;
 delete from lap_records where id = 123;
 -- block a profile: off every board, no new laps
 update players set banned = true where name = 'Somebody';
--- free a name: delete the profile and its laps
+-- free a name: delete the profile with its laps, drops, garage and save (its races stay, under the name raced)
 delete from players where name = 'Somebody';
+-- give or take oil drops: always together with a row in the ledger
+with p as (select id from players where name = 'Somebody')
+  insert into drop_events (player_id, amount, reason, ref) select id, 100, 'admin', '2026-12-16 #1' from p;
+update players set drops = drops + 100 where name = 'Somebody';
+-- where a player's drops came from
+select reason, sum(amount), count(*) from drop_events
+  where player_id = (select id from players where name = 'Somebody') group by reason;
 ```
 
 ## Contents
@@ -279,6 +288,9 @@ Details:
   `onResult(room, result)`.
 - The Cloudflare relay (`cloud/`) is not used in production and is left as it is. It ignores unknown frames, so it
   keeps working for anyone who deploys it, but races hosted on it are not saved.
+- The relay shows a player under their profile's name once it has checked the token, whatever name the client sent.
+- **Built as:** the list is on the Multiplayer screen ("Match history"). It shows place, track, date, best lap (with a
+  mark when it was the race's fastest) and the drops the race paid; the selected race's full standings are under it.
 
 ### 3.4 Cloud save (phase 3)
 
@@ -293,37 +305,77 @@ merges and uploads. The server stores the object as `jsonb` with a size limit an
 
 Settings stay per device: quality, frame rate and touch options describe the device, not the player.
 
-### 3.5 Custom cars (phase 4)
+**Built as:** when the game starts with a profile, it reads the saved copy, merges it into this device's
+(`mergeProgress` in `src/core/progress.js`) and sends the result back. After that every change is sent a few seconds
+later. The chosen paints and the "unlock all" switch are this device's.
 
-"Custom car" can mean three things, with very different costs:
+**The device link** (the recovery link of section 3.1) is on the name screen: "Use on another device" shows
+`https://<game>/#profile=<token>`. Opening it asks "Use <name> on this device?" and then takes over the profile with
+its drops, garage and progress. The token is after `#`, so it never reaches a server log, and the game removes it from
+the address bar at once. Anyone with the link can use the profile, and the screen says so.
 
-| Kind | What it takes | Verdict |
+### 3.5 Oil drops and the garage (phase 4)
+
+The first proposal was paint only. The garage that was built goes further, as asked: paint, parts that change the
+numbers, and another car's signature power, all bought with **oil drops**, a currency the server keeps.
+
+**Earning drops** (`src/online/rewards.js`, one table for the server and the game):
+
+| Source | Drops | Limits |
 | --- | --- | --- |
-| **Paint:** any colour, accent and finish on one of the 16 bodies | `createCarMesh(carId, color, accent, { finish })` already takes all of it. It needs an editor screen, and multiplayer has to carry the paint: today everyone races in stock colours, because the room `meta` only holds `carId`. | Do this |
-| **Tuning:** move points between speed, acceleration, grip and weight | It changes the physics. Tuned cars would have to stay off the leaderboards or get their own. In multiplayer each client simulates its own car, so the values could not be trusted. | Not now |
-| **Parts:** swap spoilers, wheels, bumpers | The 16 bodies are 16 hand-written builder functions in `src/cars/mesh.js`. Parts would mean rewriting them. | Not now |
+| A new profile | 150 | once; profiles made before this phase got the same |
+| Multiplayer race | 50 / 40 / 30 / 20 by place, 5 without a finish | only with 2 or more humans and at least 12 s a lap since the start; 600 a day |
+| Leaderboard: a better lap | 15 | once per track a day |
+| Leaderboard: first time in the top 10 | 60 | once per track |
+| Leaderboard: first time first | 200 | once per track |
+| Single-player race | 8 / 5 / 4 by place, 2 for any other finish; 2 for a Time Trial or Stunt Park session; +5 for a new medal | 80 a day |
 
-For paint jobs the database does little: a `liveries` table, so a player's garage follows their profile. The garage
-itself is saved in `localStorage` first, like everything else, so it works offline and without a profile. Sharing a
-paint job by code can come later from the same table.
+Multiplayer and the boards pay the most because the server stands behind them: the relay knows who raced, and every
+lap passes the lap checks. Single player pays little and has the lowest cap, because the game reports those races
+itself and nothing can check them. A time estimated when a race ended (the car never crossed the line) pays like a
+car that did not finish, so sitting still earns 5.
 
-One design question comes with it. Each car has three paints to unlock today (finish a race, win a race, gold medal).
-A free colour picker makes them pointless, unless the paint shop for a car is itself something to unlock.
+**Spending them** (`src/cars/tuning.js`, also shared): each purchase is for one car.
+
+| Slot | Parts (price) | Effect |
+| --- | --- | --- |
+| Engine | Stage 1 (100), Stage 2 (250), Stage 3 (600), each needing the one before | top speed +2 / 4 / 6 %, acceleration +5 / 10 / 15 % |
+| Turbo / nitro | Turbo (200), Nitro (450) | acceleration, and a stronger boost from pickups and powers (+10 / +30 %) |
+| Spoiler | Lip (60), Wing (150), GT wing (350) | grip +4 / 8 / 12 %; the bigger wings cost a little top speed |
+| Wheels | Sport (80), Chunky (200), Slicks (250) | steering, grip, or weight and grip |
+| Power | any other car's signature power (300) | the car fires that power instead of its own |
+| Paint | the paint shop (80) | any colour, trim colour and finish |
+
+Parts are drawn on the car (`src/cars/mesh.js`: spoilers and wheel styles) and change the numbers the physics reads
+(`tunedDef`). The garage screen shows the stat bars moving as parts are tried on; ENTER buys (after a second press)
+or fits.
+
+**Fairness.** Parts count in races, championships, elimination, Stunt Park and multiplayer. Time Trial runs every car
+on its stock numbers with the player's paint (`looksOnly`), so leaderboard laps stay comparable and the lap checks
+are unchanged. In multiplayer each player's build travels in the room `meta`, and every machine builds the cars from
+it, so everyone sees the same parts and paint.
+
+**Server side.** The balance is a column on `players`, and every change is a row in `drop_events`, unique per
+(player, reason, ref): a reward cannot be paid twice and a part cannot be bought twice. A purchase locks the player's
+row, so two purchases at once cannot spend the same drops. The garage (`garage` table) is checked on every fit: only
+owned parts can be fitted.
+
+**Stock paints stay.** The three paints per car that are unlocked by playing (finish, win, gold) are still there
+for players without a profile or offline. The paint shop is per car and costs drops.
 
 ### 3.6 What stays out of the database
 
 - **Single-player races, one by one.** There are many of them, they are against bots, and they are played offline, so
   each one would have to be queued and uploaded later. The totals worth keeping (races, wins, podiums, medals, best
-  laps) are already in `progress` and travel with the cloud save. Time Trial bests go to the leaderboard.
+  laps) are already in `progress` and travel with the cloud save. Time Trial bests go to the leaderboard. Each race
+  is reported once for its oil drops, and only the drops are kept.
 - **Chat.** The game tells players that chat is not saved. Keep it that way.
 - **Live room state.** Rooms last minutes and belong in the relay's memory.
 - **Settings.** Per device.
 
 ## 4. Schema
 
-Times are whole milliseconds. `players` and `lap_records` exist (`server/migrations/001_players.sql` and
-`002_lap_records.sql`) and are tested on PostgreSQL 16. The other four tables are the proposal for phases 2 to 4;
-they were run with sample rows on PGlite and get their own migration files when those phases are built.
+Times are whole milliseconds. Every table below exists (`server/migrations/001…005`) and is tested on PostgreSQL 16.
 
 ```sql
 -- A player profile. No email and no password: the device holds a secret token.
@@ -390,18 +442,27 @@ create table player_saves (
   updated_at timestamptz not null default now()
 );
 
--- Custom paint jobs (last phase).
-create table liveries (
+-- Oil drops: the balance on players, every change in a ledger.
+alter table players add column drops int not null default 0 check (drops >= 0);
+create table drop_events (
   id         bigint generated always as identity primary key,
   player_id  uuid not null references players (id) on delete cascade,
-  car_id     text not null,
-  name       text not null check (char_length(name) between 1 and 24),
-  color      text not null check (color  ~ '^#[0-9a-f]{6}$'),
-  accent     text not null check (accent ~ '^#[0-9a-f]{6}$'),
-  finish     text not null check (finish in ('gloss', 'metallic', 'pearl', 'satin', 'matte')),
-  created_at timestamptz not null default now()
+  amount     int  not null,           -- + earned, - spent
+  reason     text not null,           -- welcome | match | pb | top10 | record | single | buy
+  ref        text not null,           -- what for: a match id, track:day, car:slot:part ...
+  created_at timestamptz not null default now(),
+  unique (player_id, reason, ref)
 );
-create index liveries_player on liveries (player_id);
+
+-- What a player bought for each car, and what is fitted.
+create table garage (
+  player_id  uuid not null references players (id) on delete cascade,
+  car_id     text not null,
+  owned      jsonb not null default '{}',
+  build      jsonb not null default '{}',
+  updated_at timestamptz not null default now(),
+  primary key (player_id, car_id)
+);
 ```
 
 Saving a lap keeps it only when it is faster than the stored one:
@@ -448,8 +509,8 @@ At this size the boards need no cache and no materialised view.
 
 ## 5. API
 
-Everything is under `/api`, in JSON. A request that needs a profile sends `Authorization: Bearer <token>`. The first
-six rows are built (`server/api.js`); the last four belong to phases 2 to 4.
+Everything is under `/api`, in JSON. A request that needs a profile sends `Authorization: Bearer <token>`. All of it
+is built (`server/api.js`).
 
 | Request | Does |
 | --- | --- |
@@ -459,20 +520,27 @@ six rows are built (`server/api.js`); the last four belong to phases 2 to 4.
 | `GET /api/leaderboards/:trackId?class=` | `{ trackId, ruleset, class, total, entries, me }`. `entries` is the top 10: `{ rank, lapId, name, carId, lapMs, setAt, you }`. With a token, `me` is the caller's own row |
 | `POST /api/laps` | Send a Time Trial lap: `{ trackId, ruleset, carId, lapMs, ghost: { s, color, accent } }`. Answers `{ kept, lapId, lapMs, bestMs, rank, total }`; 422 `lap_rejected` with a `reason` when it fails a check; 409 `ruleset` when the game is out of date |
 | `GET /api/laps/:id/ghost` | The recording of one lap on a board: `{ lapId, trackId, ruleset, carId, name, lapMs, ghost }` |
-| `GET /api/me/matches?before=` | Match history, 20 at a time |
-| `GET /api/matches/:id` | Full standings of one match |
-| `GET /api/me/save`, `PUT /api/me/save` | Cloud save |
-| `GET /api/me/liveries`, `PUT /api/me/liveries` | Garage |
+| `GET /api/me/matches?before=` | Match history, 20 at a time: `{ matches: [{ id, trackId, position, cars, humans, carId, finished, finishMs, bestLapMs, fastestLapMs, drops }], more }` |
+| `GET /api/matches/:id` | Full standings of one match, with `you` on the caller's row |
+| `GET /api/me/save`, `PUT /api/me/save` | Cloud save: `{ progress }`, at most 64 KB |
+| `GET /api/me/garage` | `{ drops, cars: { carId: { owned, build } } }` |
+| `POST /api/me/garage/buy` | `{ carId, slot, id }` with `slot` a part slot, `power` or `paint`. Answers `{ drops, price, car }`; 409 `not_enough`, `owned` or `needs_part` |
+| `PUT /api/me/garage/:carId` | Fit `{ build }`; 409 `not_owned` with the part that is missing |
+| `POST /api/me/claims` | Report single-player results `{ claims: [{ id, mode, position, total, finished, medal }] }` (20 at most). Answers `{ earned, drops, settled }` |
+
+`POST /api/players` and `GET /api/me` also give the balance (`drops`), and `POST /api/laps` answers with
+`drops: { earned, why, balance }`.
 
 Other answers: 401 without a valid token, 403 `banned`, 413 for a body over the limit (400 KB for a lap), 429
 `slow_down` with `Retry-After`, 503 `unavailable` while the database is down, and 404 `online_disabled` on a server
 without `DATABASE_URL`.
 
-The relay protocol (WebSocket, not HTTP) gets two additions. Older relays ignore both, and older clients keep working
-with the new relay.
+The relay protocol (WebSocket, not HTTP) has three additions (`src/types/relay-protocol.d.ts`). Older relays ignore
+them, and older clients keep working with the new relay.
 
-- `host` and `join` get an optional `auth` field with the token.
-- A new host-only frame, `{ t: 'result', … }`.
+- `host` and `join` take an optional `auth` field with the token.
+- A host-only frame, `{ t: 'result', trackId, laps, difficulty, entries }`, once per locked race.
+- From the relay, `{ t: 'reward', matchId, drops, balance }` to each player with a profile once the race is saved.
 
 ## 6. Changes in the code
 
@@ -494,15 +562,22 @@ Built in phases 0 and 1:
 | `src/ui/react/` | `Online.jsx` and `onlineModel.js`: the leaderboard and profile screens. Main menu entry, a rank line and a Leaderboard button on the Time Trial results |
 | `server/_api_test.mjs` | Plain-Node tests. The API part needs a PostgreSQL in `TEST_DATABASE_URL` and is skipped without one |
 
-Still to do, for phases 2 to 4:
+Built in phases 2 to 4:
 
-| Where | Change |
+| Where | What |
 | --- | --- |
-| `server/relay.js` | The `authenticate` and `onResult` callbacks; remember the room's members when a race starts |
-| `src/main.js` | The host sends `result` in `onRaceOver`. Pass the token to `net.host` and `net.join` |
-| `src/net/index.js`, `src/types/relay-protocol.d.ts` | The `auth` field and the `result` frame |
-| `src/ui/react/` | Matches list in the profile; later the paint editor |
-| Docs | Add the new frames to `docs/CONTRACT-NET.md`. The README's Deployment section still describes Vercel + Cloudflare as production |
+| `server/migrations/003…005` | `matches` and `match_entries`, `player_saves`, the drop balance with `drop_events`, and `garage` |
+| `server/api.js` | The routes above, `grant()` for every drop paid, and `authenticate` / `recordMatch` for the relay |
+| `server/relay.js`, `server/standalone.js`, `vite.config.js` | The relay checks tokens, notes who is in a race when the host locks the room, and saves the host's `result` |
+| `src/online/rewards.js`, `src/cars/tuning.js` | What earns drops; the parts, prices and their effect. Plain data shared by the server and the game |
+| `src/cars/car.js`, `src/cars/mesh.js`, `src/race/` | A car takes a `build`: tuned numbers, the chosen power, parts drawn on the body. Remote cars carry their build |
+| `src/online/index.js` | Balance, garage cache, purchases and fitting, single-player claims (kept until sent), cloud save, match history, device link |
+| `src/core/progress.js` | `mergeProgress`, `data` and `adopt` for the cloud save |
+| `src/main.js` | Builds go into races (stock numbers in Time Trial), the host sends `result`, rewards are shown, the cloud save syncs, `#profile=` links open |
+| `src/ui/react/` | `Drops.jsx` (the oil drop icon), the Garage and Match history screens and the device link in `Online.jsx`, the balance on the main menu, "+N oil drops" on the results |
+
+Not done: the README's Deployment section still describes Vercel + Cloudflare as production, and
+`docs/CONTRACT-NET.md` does not list the new relay frames yet (the type file does).
 
 ## 7. Coolify
 
@@ -530,9 +605,9 @@ Still to do, for phases 2 to 4:
 | --- | --- | --- |
 | 0 | **Built.** Foundation: `server/db.js`, migrations, the `/api` routes, the `ONLINE` flag, profiles (create, rename, delete), the client module with token and outbox | Medium |
 | 1 | **Built.** Leaderboards: rulesets, lap upload and checks, the board screen with class filter and own rank, ghost download and "race this ghost" | Medium; most of it is UI |
-| 2 | Match history: `auth` and `result` in the relay, the two tables, the matches list in the profile | Medium |
-| 3 | Cloud save and the recovery link | Small |
-| 4 | Custom paint jobs: editor, paint in multiplayer, sync | Large; mostly UI and netcode |
+| 2 | **Built.** Match history: `auth` and `result` in the relay, the two tables, the list on the Multiplayer screen | Medium |
+| 3 | **Built.** Cloud save and the device link | Small |
+| 4 | **Built.** Oil drops and the garage: parts, powers and paint, in single player and multiplayer | Large |
 | Later | Stunt Park boards. A weekly challenge (one track, one class, a board that resets). "Players you raced with". Email or passkey login | |
 
 Each phase can ship without the next one. Phases 1 and 2 do not depend on each other.
@@ -545,7 +620,11 @@ Hosting is settled: everything runs on Coolify. Two choices were built as recomm
 2. **Boards.** One per track with a class filter. The alternative is a separate board for every car; the table
    already keeps one lap per car, so this would be a change to the query and the screen only.
 
-Two are still open, for the later phases:
+Settled by building them:
 
-3. **Custom cars.** Paint only (recommended), or tuning as well.
-4. **Single-player history.** None (recommended), or a list of recent races kept only on the device.
+3. **Custom cars.** Paint, parts that change the numbers, and powers, bought with oil drops; stock numbers in Time
+   Trial.
+4. **Single-player history.** Not kept; single-player races only pay drops.
+
+Open, to tune after real play: the drop amounts and prices (one table each, in `src/online/rewards.js` and
+`src/cars/tuning.js`; the server reads the same files, so a change is one redeploy).

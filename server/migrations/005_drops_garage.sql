@@ -12,6 +12,7 @@ alter table players add column drops int not null default 0 check (drops >= 0);
 --   record   track:ruleset            first time first on a track
 --   single   claim id                 a single-player race, reported by the game
 --   buy      car:slot:part            a part, a power or a paint shop, bought for one car
+--   admin    free text                given or taken by hand (docs/DATABASE.md, Moderation)
 create table drop_events (
   id         bigint generated always as identity primary key,
   player_id  uuid not null references players (id) on delete cascade,

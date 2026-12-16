@@ -726,6 +726,7 @@ function onRaceOver(standings) {
     multiplayer: MULTIPLAYER && mp.active ? { isHost: net.isHost } : undefined,
     medal: prog ? prog.medal : null, rewards: prog ? prog.rewards : [], score,
     stuntBest: game.mode === 'stunt' ? progress.stuntBest(game.track.id) : null,
+    endedAt: game.raceEndedAt, // the results show the oil drops the server pays after this
   });
 }
 
@@ -1022,17 +1023,6 @@ const ui = createUI(document.getElementById('ui-root'), {
     onUiSound(name) { audio.unlock(); audio.play(name); },
   },
 });
-
-// Oil drops earned by the race that just ended (the server answers a moment after the results screen opens).
-if (ONLINE) {
-  let shownDrops = 0;
-  online.onChange(() => {
-    const e = online.lastEarned;
-    if (!e || e.at === shownDrops || game.state !== 'results' || !(e.at >= (game.raceEndedAt || 0))) return;
-    shownDrops = e.at;
-    if (ui.showDrops) ui.showDrops({ drops: e.drops, balance: online.drops });
-  });
-}
 
 // Cloud save (docs/DATABASE.md 3.4): the progress of a profile is kept on the server too. At the start the two
 // copies are merged; after that every change is sent, a few seconds later.
@@ -1343,8 +1333,12 @@ applySettings(ui.getSettings());
 if (!game.quality) { game.quality = 'medium'; applyQuality('medium'); }
 loadTrack(TRACKS[0].id);
 if (ONLINE) online.start(); // check the profile with the server, send laps that were waiting
+// a device link (#profile=<secret>): offer to use that profile here. The secret leaves the address bar at once.
+const linkToken = ONLINE ? (/[#&]profile=([A-Za-z0-9_-]{20,128})/.exec(location.hash) || [])[1] : null;
+if (linkToken) try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* keep going */ }
 const joinCode = (new URLSearchParams(location.search).get('join') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
-if (MULTIPLAYER && joinCode.length === 4) { game.preview.screen = 'mp'; ui.showMenu('mp', { joinCode }); } else ui.showMenu('title');
+if (linkToken) ui.showMenu('profile', { link: linkToken });
+else if (MULTIPLAYER && joinCode.length === 4) { game.preview.screen = 'mp'; ui.showMenu('mp', { joinCode }); } else ui.showMenu('title');
 audio.startMusic('menu');
 requestAnimationFrame(frame);
 }
