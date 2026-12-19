@@ -560,6 +560,18 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-drops b{font-family:var(--display); font-weight:900; font-style:italic; color:#f0c6ff; letter-spacing:.03em}
 .tr-chip.tr-drops{background:#241034; border-color:#c04dff; color:#f0c6ff}
 .tr-hello-drops{margin-left:.9em; font-size:1.05em}
+/* the wallet: always on screen in the menus, top right, so the player knows what they can spend */
+.tr-wallet{position:absolute; top:calc(1em + var(--sat)); right:calc(1.4em + var(--sar)); z-index:5; display:flex; align-items:center; gap:.55em; padding:.38em .95em .34em .55em; border-radius:2em; background:linear-gradient(180deg,#4a1a70,#241034); border:.16em solid var(--ink); box-shadow:0 .22em 0 var(--ink), 0 0 0 .12em #c04dff inset, 0 0 1.2em rgba(192,77,255,.45); pointer-events:auto; cursor:default; font-size:1.25em}
+.tr-wallet .tr-drop{width:1.55em; height:1.55em}
+.tr-wallet b{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.15em; color:#fff; letter-spacing:.03em; -webkit-text-stroke:.05em var(--ink); paint-order:stroke fill}
+.tr-wallet small{display:block; font-size:.5em; font-weight:800; letter-spacing:.18em; text-transform:uppercase; color:#e3b6ff; line-height:1}
+.tr-wallet span{display:flex; flex-direction:column; align-items:flex-start}
+.tr-wallet.bump{animation:tr-wallet-bump .6s cubic-bezier(.2,1.4,.3,1)}
+@keyframes tr-wallet-bump{0%{transform:scale(1)}30%{transform:scale(1.18)}100%{transform:scale(1)}}
+.tr-wallet em{position:absolute; right:.6em; top:100%; margin-top:.2em; font-style:normal; font-family:var(--display); font-weight:900; font-size:.8em; pointer-events:none; animation:tr-wallet-delta 1.6s ease-out both}
+.tr-wallet em.up{color:var(--green)} .tr-wallet em.down{color:#ffb0c6}
+@keyframes tr-wallet-delta{0%{opacity:0; transform:translateY(-.4em)}15%{opacity:1; transform:none}75%{opacity:1}100%{opacity:0; transform:translateY(.5em)}}
+.tr-title ~ .tr-wallet, .tr-menu:not(.on) .tr-wallet{display:none}
 .tr-rw-drops .tr-rw-dropic{width:1.9em; height:1.9em}
 .tr-rw-drops b{color:#f0c6ff}
 .tr-garage .tr-side, .tr-matches .tr-side{gap:.5em; top:calc(1.1em + var(--sat))}
@@ -573,7 +585,13 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-gg-row .tr-row{padding-right:7.6em}
 .tr-gg-tag{position:absolute; right:.7em; top:50%; transform:translateY(-50%); display:inline-flex; align-items:center; gap:.25em; padding:.18em .5em .12em; border-radius:.45em; background:rgba(255,255,255,.1); color:var(--muted); font-family:var(--display); font-weight:900; font-style:italic; font-size:.72em; letter-spacing:.06em; text-transform:uppercase; pointer-events:none}
 .tr-gg-tag.on{background:var(--teal); color:var(--ink)}
-.tr-gg-tag.buy{background:#241034; color:#f0c6ff; box-shadow:0 0 0 .12em #c04dff}
+button.tr-gg-tag{pointer-events:auto; cursor:pointer; border:0; margin:0; font-size:.8em; padding:.32em .65em .26em; -webkit-tap-highlight-color:transparent; transition:transform .1s, filter .1s}
+button.tr-gg-tag:hover{filter:brightness(1.2); transform:translateY(-50%) scale(1.06)}
+button.tr-gg-tag:active{transform:translateY(-50%) scale(.96)}
+.tr-gg-tag.fit{background:var(--yellow); color:var(--ink)}
+.tr-gg-tag.buy{background:#3a1458; color:#fff; box-shadow:0 0 0 .14em #c04dff, 0 0 .7em rgba(192,77,255,.55)}
+.tr-gg-tag.buy.ask{background:var(--green); color:var(--ink); box-shadow:0 0 0 .14em #fff, 0 0 .9em rgba(110,224,106,.8); animation:tr-pulse 1s ease-in-out infinite}
+.tr-gg-tag.buy.busy{opacity:.6; pointer-events:none}
 .tr-gg-tag.off{opacity:.55}
 .tr-mh-detail{padding:.45em .65em; max-height:14em; overflow:auto}
 .tr-matches td small{display:block; font-size:.72em; font-weight:600; color:var(--muted)}

@@ -145,7 +145,8 @@ export function Garage({ m, kit }) {
     const hidden = (row === 'accent' || row === 'finish') && !gg.draft.paint;
     const it = kit.selector(row, label, { options: () => m.garageOptions(row), get: () => m.garageValue(row), set: (v) => m.setGarageValue(row, v), wrap: true, hidden });
     it.enter = () => m.garageEnter(row);
-    it.click = () => {};
+    // a tap or click on the row buys / fits what it shows, like ENTER (the arrows still change the option)
+    it.click = () => { m.sound('ui-select'); m.garageEnter(row); };
     return it;
   });
   const back = kit.button('back', 'Back', null, () => m.backs.garage(), 'tr-small');
@@ -154,12 +155,25 @@ export function Garage({ m, kit }) {
   useItems(m, items);
   const focused = items[m.nav.index];
   const fRow = focused && focused.id !== 'car' && focused.id !== 'back' ? focused.id : null;
-  const tag = (row) => {
+  // the tag on the right of a row is a button of its own: Buy (then Confirm), or Fit
+  const press = (row, i) => (e) => {
+    e.stopPropagation();
+    m.nav.focus(i, true);
+    m.sound('ui-select');
+    m.garageEnter(row);
+  };
+  const tag = (row, i) => {
     const s = m.garageState(row);
     if (s.state === 'fitted') return <em className="tr-gg-tag on">Fitted</em>;
-    if (s.state === 'owned') return <em className="tr-gg-tag">Owned · ENTER to fit</em>;
+    if (s.state === 'owned') return <button type="button" className="tr-gg-tag fit" onClick={press(row, i)}>Fit</button>;
     if (s.state === 'needs') return <em className="tr-gg-tag off">Needs {s.needs}</em>;
-    return <em className={cx('tr-gg-tag buy', online.drops != null && online.drops < s.price && 'off')}><DropIcon />{s.price}</em>;
+    const poor = online.drops != null && online.drops < s.price;
+    const asking = gg.confirm === s.slot + ':' + s.id;
+    return (
+      <button type="button" className={cx('tr-gg-tag buy', poor && 'off', asking && 'ask', gg.busy && 'busy')} onClick={press(row, i)} title={poor ? 'Not enough oil drops' : 'Buy'}>
+        {asking ? 'Confirm' : 'Buy'}<DropIcon />{s.price}
+      </button>
+    );
   };
   const effect = fRow && SLOTS.includes(/** @type {any} */ (fRow)) ? partEffect(def, fRow, gg.draft[fRow]) : '';
   const powerCar = fRow === 'power' ? m.cars.find((c) => c.id === (gg.draft.power === 'own' ? gg.carId : gg.draft.power)) : null;
@@ -188,7 +202,7 @@ export function Garage({ m, kit }) {
         </div>
         <div className="tr-rows tr-gg-rows">
           {rows.map((it, i) => (
-            it.hidden ? null : <div key={it.id} className="tr-gg-row"><Item it={it} i={i + 1} nav={m.nav} />{tag(it.id)}</div>
+            it.hidden ? null : <div key={it.id} className="tr-gg-row"><Item it={it} i={i + 1} nav={m.nav} />{tag(it.id, i + 1)}</div>
           ))}
         </div>
         <div className={cx('tr-mp-msg', gg.msg && gg.msgErr && 'err')} role="status">
@@ -199,7 +213,7 @@ export function Garage({ m, kit }) {
         </div>
         <div className="tr-pf-foot"><Item it={back} i={items.length - 1} nav={m.nav} /></div>
       </div>
-      <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Try on'], [['ENTER'], 'Buy / fit'], [['ESC'], 'Back']]} />
+      <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Try on'], [['ENTER'], 'Buy / fit · or tap the price'], [['ESC'], 'Back']]} />
     </div>
   );
 }

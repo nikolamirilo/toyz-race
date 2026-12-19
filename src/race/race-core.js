@@ -103,7 +103,7 @@ export class RaceCore {
     this.track = track;
     // multiplayer role (a network race is always a plain 'race': no new modes, original items, no hazards)
     const netCfg = opts.net && (opts.net.role === 'host' || opts.net.role === 'client') && mode !== 'timetrial' ? opts.net : null;
-    this.mode = mode === 'timetrial' ? 'timetrial' : netCfg ? 'race' : mode === 'elimination' || mode === 'stunt' ? mode : 'race';
+    this.mode = mode === 'timetrial' ? 'timetrial' : netCfg ? 'race' : mode === 'elimination' ? mode : 'race';
     this.stuntTime = Math.max(1, +opts.stuntTime || 120);
     this.laps = Math.max(1, laps | 0);
     this.difficulty = Math.min(MAX_DIFFICULTY, Math.max(0, difficulty | 0));

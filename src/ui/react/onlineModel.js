@@ -390,7 +390,7 @@ export function attachOnline(m, { online, store, bump }) {
     const what = s.slot === 'paint' ? 'the paint shop for this car' : m.garageOptions(row).find((x) => x.value === s.id).label;
     const have = online.drops == null ? 0 : online.drops;
     if (have < s.price) return gsay(`${what[0].toUpperCase() + what.slice(1)} costs ${s.price} oil drops. You have ${have}.`, true);
-    if (gg.confirm !== key) { gg.confirm = key; return gsay(`Buy ${what} for ${s.price} oil drops? Press again to buy.`, false); }
+    if (gg.confirm !== key) { gg.confirm = key; return gsay(`Buy ${what} for ${s.price} oil drops? Tap Confirm (or press ENTER again) to buy.`, false); }
     gg.confirm = '';
     gg.busy = true;
     gsay('Buying…', false);

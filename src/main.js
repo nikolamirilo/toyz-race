@@ -157,27 +157,39 @@ function resize() {
 stage.onChange(resize);
 
 // ---------------------------------------------------------------- track handling
-function loadTrack(id) {
-  if (game.track && game.track.id === id) return game.track;
-  if (game.track) {
-    scene.remove(game.track.group);
-    try { game.track.dispose(); } catch (e) { console.warn(e); }
-  }
+// Every track is built once and kept (src/tracks builds them synchronously: geometry, canvas textures, and then
+// the GPU has to compile their shaders). The boot loader builds them all up front, so picking another track in a
+// menu, or starting a race on it, only swaps one group for another.
+const trackCache = new Map();
+function getTrack(id) {
+  const hit = trackCache.get(id);
+  if (hit) return hit;
   const track = buildTrack(id);
-  game.track = track;
-  scene.add(track.group);
-  scene.background = track.background || new THREE.Color(0x87b5e0);
-  scene.fog = track.fog || null;
   // The visible barrier sits outside ±halfWidth (kerb strip in between) while cars clamp their
   // centre at halfWidth - radius, so widen the physics band until bodywork just touches the wall.
   const pad = Math.min(1.3, track.wallOffset - 0.2);
   const sample0 = track.sample, project0 = track.project;
   track.sample = (t, out, branch) => { const r = sample0(t, out, branch); r.halfWidth += pad; return r; };
   track.project = (p, hint, out) => { const r = project0(p, hint, out); r.halfWidth += pad; return r; };
-  setupSunShadow(track);
   gfx.prepareTrack(track);
-  // build every shader of the new track now, not the first time each prop comes into view
-  gfx.precompile();
+  trackCache.set(id, track);
+  if (track.id !== id) trackCache.set(track.id, track);
+  return track;
+}
+
+function loadTrack(id) {
+  if (game.track && game.track.id === id) return game.track;
+  if (game.track) scene.remove(game.track.group);
+  const track = getTrack(id);
+  game.track = track;
+  scene.add(track.group);
+  scene.background = track.background || new THREE.Color(0x87b5e0);
+  scene.fog = track.fog || null;
+  // a race may have switched them off (time trial, multiplayer); startRace sets them again for its own mode
+  if (track.setHazardsEnabled) track.setHazardsEnabled(true);
+  setupSunShadow(track);
+  // build every shader of the new track the first time it is shown, not the first time each prop comes into view
+  if (!track.userCompiled) { track.userCompiled = true; gfx.precompile(); }
   skids.clear();
   trails.clear();
   perf.reset();
@@ -245,7 +257,7 @@ function onPreview(p) {
       if (game.state !== 'menu') return;
       clearPreviewCar();
       loadTrack(wantTrack);
-    }, 220);
+    }, trackCache.has(wantTrack) ? 0 : 220);
   }
 }
 
@@ -281,7 +293,7 @@ function startRace(config) {
   game.config = config;
   const track = loadTrack(config.trackId);
   const networked = !!config.net;
-  const mode = !networked && ['timetrial', 'elimination', 'stunt'].includes(config.mode) ? config.mode : 'race';
+  const mode = !networked && ['timetrial', 'elimination'].includes(config.mode) ? config.mode : 'race';
   const timetrial = mode === 'timetrial';
   const paint = networked ? null : progress.paintFor(config.carId, config.paintId || progress.getPaint(config.carId));
   const race = new Race({
@@ -290,7 +302,7 @@ function startRace(config) {
     playerCarId: config.carId,
     playerName: config.playerName || 'You',
     laps: config.laps || track.defaultLaps || 3,
-    opponents: timetrial || mode === 'stunt' ? 0 : Math.max(0, Math.min(11, config.opponents ?? 7)), // 12 cars at most
+    opponents: timetrial ? 0 : Math.max(0, Math.min(11, config.opponents ?? 7)), // 12 cars at most
     difficulty: config.difficulty ?? 1,
     mode,
     playerColor: paint && paint.id !== 'stock' ? paint.color : undefined,
@@ -436,7 +448,7 @@ function wireRace(race) {
     if (car !== race.player) return;
     // photo finish: someone right on the player's bumper (or just ahead) when the line is crossed
     const close = race.cars.some((c) => c !== car && c.mesh.visible !== false && c.pos.distanceTo(car.pos) < 9);
-    if (game.mode !== 'stunt' && game.mode !== 'elimination') slowMo(close ? 1.7 : 0.9, close ? 0.25 : 0.4);
+    if (game.mode !== 'elimination') slowMo(close ? 1.7 : 0.9, close ? 0.25 : 0.4);
     if (close && game.mode !== 'timetrial') popup('PHOTO FINISH!', { kind: 'bonus' });
     haptics.pulse(0.6, 120);
     audio.play(position === 1 ? 'win' : 'finish');
@@ -725,7 +737,7 @@ function onRaceOver(standings) {
     standings, mode: cfg.mode, trackName: game.track.name, trackId: game.track.id, newRecord, championship,
     multiplayer: MULTIPLAYER && mp.active ? { isHost: net.isHost } : undefined,
     medal: prog ? prog.medal : null, rewards: prog ? prog.rewards : [], score,
-    stuntBest: game.mode === 'stunt' ? progress.stuntBest(game.track.id) : null,
+    stuntBest: null,
     endedAt: game.raceEndedAt, // the results show the oil drops the server pays after this
   });
 }
@@ -1325,13 +1337,86 @@ setInterval(() => {
 }, 33);
 
 // ---------------------------------------------------------------- boot
-function boot() {
+/** @returns {Promise<void>} */
+const nextFrame = () => new Promise((res) => { requestAnimationFrame(() => res(undefined)); });
+const bootEl = document.getElementById('boot');
+function bootProgress(k, text) {
+  if (!bootEl) return;
+  const bar = bootEl.querySelector('.bar i'), label = bootEl.querySelector('small');
+  if (bar) /** @type {HTMLElement} */ (bar).style.width = Math.round(Math.min(1, Math.max(0, k)) * 100) + '%';
+  if (label) label.textContent = text || '';
+}
+function bootDone() {
+  if (!bootEl) return;
+  bootEl.classList.add('done');
+  setTimeout(() => bootEl.remove(), 600);
+}
+
+/**
+ * Build every track and draw each once with culling off (gfx.precompile), so all their shaders and textures are on
+ * the GPU; warm the cars too. Behind the loader, one track per frame, so the page keeps breathing.
+ */
+async function preloadEverything() {
+  const ids = TRACKS.map((t) => t.id);
+  const steps = ids.length + 1;
+  for (let i = 0; i < ids.length; i++) {
+    bootProgress(i / steps, 'Building ' + TRACKS[i].name);
+    await nextFrame();
+    try {
+      loadTrack(ids[i]);
+      const s = game.track.sample(0);
+      camera.position.set(s.pos.x, s.pos.y + 6, s.pos.z);
+      camera.lookAt(game.track.center || s.pos);
+      gfx.render(0);
+    } catch (e) { console.warn('preload ' + ids[i], e); }
+  }
+  bootProgress(ids.length / steps, 'Warming up the cars');
+  await nextFrame();
+  try {
+    // one of every car (they share their materials by paint finish): parked out of sight for two frames
+    const g = new THREE.Group();
+    for (const c of CARS) g.add(createCarMesh(c.id));
+    gfx.warm(g);
+    gfx.render(0);
+    await nextFrame();
+    gfx.render(0);
+  } catch (e) { console.warn('preload cars', e); }
+  loadTrack(ids[0]);
+  bootProgress(1, 'Ready');
+}
+
+/** Car-select portraits for every car, made in idle moments after boot (each one is a small synchronous render). */
+function preloadCarThumbs() {
+  const queue = [];
+  for (const c of CARS) {
+    queue.push([c.id, undefined, undefined]);
+    const p = progress.paintFor(c.id, progress.getPaint(c.id));
+    if (p && p.id !== 'stock') queue.push([c.id, p.color, p.accent]);
+  }
+  /** @type {(fn: (dl: { timeRemaining(): number }) => void) => void} */
+  const idle = window.requestIdleCallback ? (fn) => { window.requestIdleCallback(fn); } : (fn) => { setTimeout(() => fn({ timeRemaining: () => 8 }), 30); };
+  const step = (dl) => {
+    if (!carThumbs) { setTimeout(() => idle(step), 200); return; }
+    do {
+      const job = queue.shift();
+      if (!job) return;
+      const c = CARS.find((x) => x.id === job[0]);
+      try { c.thumb(job[1] || c.color, job[2] || c.accent); } catch (e) { /* the tile draws its SVG car */ }
+    } while (dl && dl.timeRemaining && dl.timeRemaining() > 6);
+    idle(step);
+  };
+  idle(step);
+}
+
+async function boot() {
 gfx.init();
 loadCarThumbs();
 resize();
 applySettings(ui.getSettings());
 if (!game.quality) { game.quality = 'medium'; applyQuality('medium'); }
-loadTrack(TRACKS[0].id);
+await preloadEverything();
+bootDone();
+preloadCarThumbs();
 if (ONLINE) online.start(); // check the profile with the server, send laps that were waiting
 // a device link (#profile=<secret>): offer to use that profile here. The secret leaves the address bar at once.
 const linkToken = ONLINE ? (/[#&]profile=([A-Za-z0-9_-]{20,128})/.exec(location.hash) || [])[1] : null;

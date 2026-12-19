@@ -124,7 +124,7 @@ function recordLabel(newRecord, mode) {
 const delay = (s) => ({ animationDelay: s.toFixed(2) + 's' });
 const fmtScore = (n) => (n == null || !isFinite(n) ? '—' : Math.round(n).toLocaleString('en-US'));
 const MEDAL_NAME = { gold: 'Gold medal', silver: 'Silver medal', bronze: 'Bronze medal' };
-const MODE_CHIP = { race: ['o', 'Single Race'], timetrial: ['', 'Time Trial'], elimination: ['p', 'Elimination'], stunt: ['y', 'Stunt Park'] };
+const MODE_CHIP = { race: ['o', 'Single Race'], timetrial: ['', 'Time Trial'], elimination: ['p', 'Elimination'] };
 
 /** Icon of a reward row: { kind: 'car' | 'paint' | 'medal', title, text, color?, medal? } */
 function RewardIcon({ r, medal }) {
