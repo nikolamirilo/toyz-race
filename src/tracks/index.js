@@ -8,8 +8,12 @@ import { toyshop } from './toyshop.js';
 import { beach } from './beach.js';
 import { snow } from './snow.js';
 import { bedroom } from './bedroom.js';
+import { desert } from './desert.js';
+import { blocky } from './blocky.js';
+import { galaxy } from './galaxy.js';
+import { forest } from './forest.js';
 
-const DEFS = [garden, kitchen, snow, toyshop, bedroom, beach];
+const DEFS = [garden, kitchen, snow, toyshop, bedroom, beach, desert, blocky, galaxy, forest];
 
 const meta = (d) => {
   const line = buildCenterline(d);

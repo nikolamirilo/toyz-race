@@ -16,7 +16,7 @@ const fail = (id, msg) => { failures++; console.log(`  FAIL [${id}] ${msg}`); };
 const ok = (c, id, msg) => { if (!c) fail(id, msg); };
 const wrapT = (d) => { d = Math.abs(d) % 1; return Math.min(d, 1 - d); };
 
-ok(TRACKS.length === 6, 'index', 'TRACKS must have 6 entries');
+ok(TRACKS.length === 10, 'index', 'TRACKS must have 10 entries');
 const only = process.argv.slice(2);           // (optional: track ids to check, all of them by default)
 for (const meta of TRACKS) {
   if (only.length && !only.includes(meta.id)) continue;

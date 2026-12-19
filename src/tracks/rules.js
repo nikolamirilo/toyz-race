@@ -21,6 +21,10 @@ export const TRACK_RULES = {
   toyshop: { ruleset: 1, length: 800, goldLap: 25.2 },
   bedroom: { ruleset: 1, length: 605, goldLap: 18.3 },
   beach: { ruleset: 1, length: 702, goldLap: 22.3 },
+  desert: { ruleset: 1, length: 669, goldLap: 20.8 },
+  blocky: { ruleset: 1, length: 628, goldLap: 18.6 },
+  galaxy: { ruleset: 1, length: 694, goldLap: 20.7 },
+  forest: { ruleset: 1, length: 740, goldLap: 23.2 },
 };
 
 /** Current ruleset of a track, or 0 for a track without an entry (its laps are not sent to a leaderboard). */

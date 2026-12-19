@@ -1,7 +1,8 @@
 # Toyz Race
 
 A 3D arcade racer for the browser with toy RC cars. You race tiny cars through giant everyday places: a bedroom,
-a kitchen, a garden, a beach, a snowy yard and a toy shop at night. It installs as an app (PWA), plays offline in
+a kitchen, a garden, a beach, a snowy yard, a toy shop at night, a desert bazaar, a blocky valley, a moon and a
+pine forest. It installs as an app (PWA), plays offline in
 single player, and has online multiplayer for up to 8 people per room. With a database it adds player names,
 leaderboards, match history and a garage paid for with oil drops, the game's currency.
 
@@ -25,11 +26,11 @@ and the cars and tracks are built in code, so the game needs nothing from the ne
 
 ## Features
 
-- **6 tracks**: Bedtime Bash, Breakfast Blitz, Buttercup Backyard, Sandcastle Sunset, Frosty Flurry and
-  Midnight Megamart. Each has alternate routes, jump ramps, boost pads, surfaces like sand, ice and mud, and props
+- **10 tracks**: Bedtime Bash, Breakfast Blitz, Buttercup Backyard, Sandcastle Sunset, Frosty Flurry,
+  Midnight Megamart, Sunbaked Bazaar, Blocky Valley, Stardust Circuit and Whispering Woods. Each has alternate routes, jump ramps, boost pads, surfaces like sand, ice and mud, and props
   you can knock around.
 - **16 cars** in three classes (Rookie, Amateur, Pro). Every car has a signature power and unlockable paint jobs.
-- **5 modes**: Single Race, Championship, Time Trial (with ghost replays), Elimination and Stunt Park.
+- **4 modes**: Single Race, Championship, Time Trial (with ghost replays) and Elimination.
 - **14 items**, such as Fizz Rocket, Goo Blob, Bubble Shield and Paper Glider. There is also a style meter you fill
   with drifts and stunts.
 - **AI opponents** at several difficulty levels, up to 12 cars per race.
@@ -329,7 +330,7 @@ A connected gamepad also works for driving.
 │   ├── flags.js             build-time flags (MULTIPLAYER, ONLINE, app version)
 │   ├── core/                renderer and post-processing, camera, input, adaptive resolution, frame-rate limit,
 │   │                        skid marks, trails, ghosts, saved progress, glTF model loading
-│   ├── tracks/              the six tracks and the track builder (road, branches, ramps, surfaces)
+│   ├── tracks/              the ten tracks and the track builder (road, branches, ramps, surfaces)
 │   ├── cars/                car definitions, arcade physics, AI drivers, collisions, car meshes,
 │   │                        tuning.js (garage parts, prices and their effect)
 │   ├── race/                race rules: laps, positions, modes, items, weapons, powers, stunts,

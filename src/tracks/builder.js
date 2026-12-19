@@ -1342,6 +1342,14 @@ export const KICK_KINDS = {
   block: { rest: 0.75, height: 1.5, mass: 0.24, bounce: 0.4, roll: false },
   shell: { rest: 0.76, height: 1.6, mass: 0.12, bounce: 0.35, roll: false },
   wetfloor: { rest: 1.2, height: 2.9, mass: 0.18, bounce: 0.3, roll: false },
+  crate: { rest: 0.72, height: 1.45, mass: 0.26, bounce: 0.35, roll: false },
+  jar: { rest: 0.85, height: 2.2, mass: 0.14, bounce: 0.3, roll: false },
+  cube: { rest: 0.72, height: 1.45, mass: 0.22, bounce: 0.45, roll: false },
+  melon: { rest: 0.72, height: 1.45, mass: 0.2, bounce: 0.4, roll: false },
+  orb: { rest: 1, height: 2, mass: 0.1, bounce: 0.8, roll: true },
+  canister: { rest: 1.05, height: 2.1, mass: 0.16, bounce: 0.45, roll: false },
+  pinecone: { rest: 0.9, height: 1.8, mass: 0.12, bounce: 0.35, roll: false },
+  acorn: { rest: 0.8, height: 1.7, mass: 0.12, bounce: 0.5, roll: true },
 };
 
 function buildKickables(ctx) {
