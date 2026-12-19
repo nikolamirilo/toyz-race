@@ -75,6 +75,12 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-btn{position:relative; display:flex; align-items:center; justify-content:space-between; gap:1em; padding:.62em 1.1em .58em 1.2em; background:rgba(22,29,62,.9); border:.17em solid var(--ink); border-radius:.75em; box-shadow:0 .26em 0 var(--ink); color:var(--cream); cursor:pointer; pointer-events:auto; transition:transform .13s cubic-bezier(.2,.9,.3,1.4),background .1s,color .1s}
 .tr-btn-l{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:1.25em; letter-spacing:.03em; white-space:nowrap}
 .tr-btn-s{font-size:.82em; color:var(--muted); text-align:right; font-weight:600}
+.tr-btn-ic{flex:none; display:grid; place-items:center; width:1.9em; height:1.9em; margin-right:-.45em; border-radius:.55em; background:rgba(0,0,0,.28)}
+.tr-btn-ic + .tr-btn-l{margin-right:auto}
+.tr-btn-icsvg{width:1.45em; height:1.45em; display:block; overflow:visible}
+.tr-ic-acc{fill:var(--orange); stroke:none}
+.tr-btn.tr-focus .tr-btn-ic{background:rgba(11,15,34,.14)}
+.tr-btn.tr-focus .tr-ic-acc{fill:#fff6e0}
 .tr-btn.tr-focus{background:var(--yellow); color:var(--ink); transform:translateX(.7em); box-shadow:0 .26em 0 var(--ink),0 0 0 .14em var(--cream),0 0 1.4em rgba(255,208,46,.45)}
 .tr-btn.tr-focus .tr-btn-s{color:#5a4a10}
 .tr-btn.tr-off{opacity:.55}
@@ -141,8 +147,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-main .tr-side{width:36%; min-width:31em; max-width:36em; justify-content:center; gap:1.3em; top:calc(1em + var(--sat))}
 .tr-main .tr-logo{font-size:5.2em; margin-bottom:.05em}
 .tr-main .tr-list{padding-right:1.2em}
-.tr-hello{font-size:.9em; font-weight:700; color:var(--muted); letter-spacing:.04em; margin-top:-.4em; padding-left:.3em; text-shadow:0 .08em .2em rgba(0,0,0,.8)}
-.tr-hello b{color:var(--yellow)}
+.tr-main .tr-logo-strip{display:none}
 
 /* ------------------------------------------------------------------ car select */
 .tr-cargrid{display:grid; grid-template-columns:repeat(4,1fr); gap:.55em}
@@ -153,8 +158,8 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-cartile span{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.72em; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%}
 .tr-cartile.sel{background:var(--cream); color:var(--ink); transform:translateY(-.2em) rotate(-1.5deg); box-shadow:0 .4em 0 var(--ink)}
 .tr-cartile.sel::after{content:""; position:absolute; inset:-.42em; border-radius:1.05em; border:.17em solid var(--cream); opacity:.35}
-.tr-focus > .tr-cartile.sel, .tr-focus > .tr-trktile.sel{background:var(--yellow)}
-.tr-focus > .tr-cartile.sel::after, .tr-focus > .tr-trktile.sel::after{border-color:var(--yellow); opacity:1; animation:tr-ring 1s ease-in-out infinite}
+.tr-focus > .tr-cartile.sel{background:var(--yellow)}
+.tr-focus > .tr-cartile.sel::after{border-color:var(--yellow); opacity:1; animation:tr-ring 1s ease-in-out infinite}
 @keyframes tr-ring{50%{opacity:.45}}
 .tr-cardetail{display:flex; flex-direction:column; gap:.55em}
 .tr-cd-top{display:flex; align-items:center; justify-content:space-between; gap:.8em}
@@ -169,16 +174,38 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-stats b{font-family:var(--display); font-weight:900; font-style:italic; font-size:.9em; min-width:1.4em; text-align:right; font-variant-numeric:tabular-nums}
 
 /* ------------------------------------------------------------------ track select */
-.tr-trkgrid{display:grid; grid-template-columns:repeat(2,1fr); gap:.55em}
-.tr-trktile{position:relative; display:flex; align-items:center; gap:.7em; padding:.5em .8em; border-radius:.8em; background:rgba(22,29,62,.88); border:.16em solid var(--ink); box-shadow:0 .22em 0 var(--ink); cursor:pointer; pointer-events:auto; transition:transform .13s cubic-bezier(.2,.9,.3,1.4),background .1s}
-.tr-trktile.sel{background:var(--cream); color:var(--ink); transform:translateY(-.15em); box-shadow:0 .37em 0 var(--ink)}
-.tr-trktile.sel::after{content:""; position:absolute; inset:-.42em; border-radius:1.05em; border:.17em solid var(--cream); opacity:.35}
+.tr-trkpick{position:relative; display:flex; align-items:center; gap:.5em; padding:.45em .5em 1.05em; border-radius:.9em; background:var(--cream); color:var(--ink); border:.17em solid var(--ink); box-shadow:0 .3em 0 var(--ink); pointer-events:auto; touch-action:pan-y; transition:background .1s}
+.tr-trkpick::after{content:""; position:absolute; inset:-.42em; border-radius:1.15em; border:.17em solid var(--cream); opacity:.35; pointer-events:none}
+.tr-trkpick.tr-focus{background:var(--yellow)}
+.tr-trkpick.tr-focus::after{border-color:var(--yellow); opacity:1; animation:tr-ring 1s ease-in-out infinite}
+.tr-pick-arr{flex:none; display:grid; place-items:center; width:2.4em; height:2.4em; border-radius:.65em; background:var(--navy); color:var(--cream); border:.15em solid var(--ink); box-shadow:0 .18em 0 var(--ink); font-style:normal; font-size:1.05em; cursor:pointer}
+.tr-pick-arr:hover{background:var(--orange); color:#fff}
+.tr-pick-arr:active{transform:translateY(.12em); box-shadow:0 .06em 0 var(--ink)}
+.tr-pick-mid{flex:1; min-width:0; display:flex; align-items:center; gap:.7em; animation:tr-pick-in .22s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes tr-pick-in{from{opacity:0; transform:translateX(.8em)}to{opacity:1; transform:none}}
+.tr-pick-mid > .tr-trknum{width:2.2em; height:2.2em; font-size:1.05em}
+.tr-pick-txt{flex:1; min-width:0; display:flex; flex-direction:column; gap:.15em}
+.tr-pick-txt .tr-trkname{font-size:1.45em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.tr-pick-sub{display:flex; align-items:center; gap:.8em}
+.tr-pick-n{font-family:var(--display); font-weight:900; font-style:italic; font-size:.78em; letter-spacing:.06em; opacity:.6}
+.tr-pick-mid > .tr-medal{font-size:.95em; flex:none}
+.tr-pick-dots{position:absolute; left:0; right:0; bottom:.35em; display:flex; justify-content:center; gap:.32em}
+.tr-pick-dots i{width:.5em; height:.5em; border-radius:50%; background:rgba(11,15,34,.22); cursor:pointer; transition:width .15s,background .15s}
+.tr-pick-dots i.on{width:1.3em; border-radius:.3em; background:var(--orange)}
 .tr-trknum{display:grid; place-items:center; flex:none; width:1.9em; height:1.9em; border-radius:50%; background:var(--orange); color:#fff; border:.15em solid var(--ink); font-family:var(--display); font-weight:900; font-style:italic; font-size:1em}
 .tr-trkname{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.98em; line-height:1.05; letter-spacing:.02em}
 .tr-stars{display:inline-flex; gap:.08em; font-size:.85em; line-height:1}
 .tr-stars i{font-style:normal; color:rgba(128,128,150,.45)}
 .tr-stars i.on{color:var(--orange); text-shadow:0 0 .02em var(--ink)}
 .tr-trkdetail{display:flex; flex-direction:column; gap:.45em}
+.tr-td-top{display:flex; gap:.9em; align-items:center}
+.tr-td-info{flex:1; min-width:0; display:flex; flex-direction:column; gap:.45em}
+.tr-td-map{flex:none; width:6.2em; height:6.2em; overflow:visible; animation:tr-pick-in .25s ease-out}
+.tr-td-map path{fill:none; stroke-linejoin:round; stroke-linecap:round}
+.tr-td-map .o{stroke:var(--ink); stroke-width:9}
+.tr-td-map .f{stroke:var(--cream); stroke-width:5.5}
+.tr-td-map .d{stroke:#3a4474; stroke-width:1.4; stroke-dasharray:3 4}
+.tr-td-map .s{fill:var(--orange); stroke:var(--ink); stroke-width:2}
 .tr-td-desc{font-size:.95em; color:var(--cream); opacity:.9; min-height:2.5em; line-height:1.3}
 .tr-td-meta{display:flex; gap:1.6em; align-items:flex-end}
 .tr-meta{display:flex; flex-direction:column; gap:.1em}
@@ -559,9 +586,19 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-drops{display:inline-flex; align-items:center; gap:.3em; white-space:nowrap}
 .tr-drops b{font-family:var(--display); font-weight:900; font-style:italic; color:#f0c6ff; letter-spacing:.03em}
 .tr-chip.tr-drops{background:#241034; border-color:#c04dff; color:#f0c6ff}
-.tr-hello-drops{margin-left:.9em; font-size:1.05em}
 /* the wallet: always on screen in the menus, top right, so the player knows what they can spend */
-.tr-wallet{position:absolute; top:calc(1em + var(--sat)); right:calc(1.4em + var(--sar)); z-index:5; display:flex; align-items:center; gap:.55em; padding:.38em .95em .34em .55em; border-radius:2em; background:linear-gradient(180deg,#4a1a70,#241034); border:.16em solid var(--ink); box-shadow:0 .22em 0 var(--ink), 0 0 0 .12em #c04dff inset, 0 0 1.2em rgba(192,77,255,.45); pointer-events:auto; cursor:default; font-size:1.25em}
+.tr-topbar{position:absolute; top:calc(1em + var(--sat)); right:calc(1.4em + var(--sar)); z-index:5; display:flex; align-items:center; gap:.6em; font-size:1.25em; pointer-events:none}
+.tr-menu:not(.on) .tr-topbar{display:none}
+.tr-pill{display:flex; align-items:center; gap:.55em; padding:.38em .95em .34em .5em; border-radius:2em; background:linear-gradient(180deg,#26306a,#141b3a); border:.16em solid var(--ink); box-shadow:0 .22em 0 var(--ink), 0 0 0 .12em rgba(255,255,255,.14) inset; pointer-events:auto; white-space:nowrap}
+.tr-pill b{display:block; font-family:var(--display); font-weight:900; font-style:italic; font-size:1.15em; color:#fff; letter-spacing:.03em; line-height:1; -webkit-text-stroke:.05em var(--ink); paint-order:stroke fill; max-width:9em; overflow:hidden; text-overflow:ellipsis}
+.tr-pill small{display:block; font-size:.5em; font-weight:800; letter-spacing:.18em; text-transform:uppercase; color:var(--muted); line-height:1.3}
+.tr-pill-ic{display:grid; place-items:center; width:1.55em; height:1.55em; color:var(--cream)}
+.tr-pill-ic .tr-btn-icsvg{width:1.4em; height:1.4em}
+.tr-pill-driver b{color:var(--yellow)}
+.tr-pill-stats{gap:1em; padding-left:.8em}
+.tr-pill-stats > span{display:flex; align-items:center; gap:.4em}
+.tr-pill-stats .tr-medal{font-size:.62em}
+.tr-wallet{position:relative; display:flex; align-items:center; gap:.55em; padding:.38em .95em .34em .55em; border-radius:2em; background:linear-gradient(180deg,#4a1a70,#241034); border:.16em solid var(--ink); box-shadow:0 .22em 0 var(--ink), 0 0 0 .12em #c04dff inset, 0 0 1.2em rgba(192,77,255,.45); pointer-events:auto; cursor:default}
 .tr-wallet .tr-drop{width:1.55em; height:1.55em}
 .tr-wallet b{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.15em; color:#fff; letter-spacing:.03em; -webkit-text-stroke:.05em var(--ink); paint-order:stroke fill}
 .tr-wallet small{display:block; font-size:.5em; font-weight:800; letter-spacing:.18em; text-transform:uppercase; color:#e3b6ff; line-height:1}
@@ -571,7 +608,6 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-wallet em{position:absolute; right:.6em; top:100%; margin-top:.2em; font-style:normal; font-family:var(--display); font-weight:900; font-size:.8em; pointer-events:none; animation:tr-wallet-delta 1.6s ease-out both}
 .tr-wallet em.up{color:var(--green)} .tr-wallet em.down{color:#ffb0c6}
 @keyframes tr-wallet-delta{0%{opacity:0; transform:translateY(-.4em)}15%{opacity:1; transform:none}75%{opacity:1}100%{opacity:0; transform:translateY(.5em)}}
-.tr-title ~ .tr-wallet, .tr-menu:not(.on) .tr-wallet{display:none}
 .tr-rw-drops .tr-rw-dropic{width:1.9em; height:1.9em}
 .tr-rw-drops b{color:#f0c6ff}
 .tr-garage .tr-side, .tr-matches .tr-side{gap:.5em; top:calc(1.1em + var(--sat))}
@@ -638,10 +674,6 @@ button.tr-gg-tag:active{transform:translateY(-50%) scale(.96)}
 .tr-medal.bronze{background:radial-gradient(circle at 35% 30%,#ffd9b0,#e08a45 55%,#a85a22)}
 .tr-medal.none{background:rgba(255,255,255,.07); border-style:dashed; border-color:rgba(255,255,255,.28); box-shadow:none}
 /* main menu: progress summary next to the driver name */
-.tr-hello{display:flex; align-items:center; justify-content:space-between; gap:.8em; flex-wrap:wrap; padding-right:1.4em}
-.tr-sum{display:flex; align-items:center; gap:.9em; font-size:.92em; white-space:nowrap}
-.tr-sum > span{display:inline-flex; align-items:center; gap:.3em}
-.tr-sum .tr-medal{font-size:.7em}
 .tr-main .tr-list{gap:.42em}
 /* car select: locked tiles, lock hint, signature power, paint row */
 .tr-cartile.locked .tr-carsvg, .tr-cartile.locked .tr-carimg{filter:grayscale(1) brightness(.5); opacity:.75}
@@ -677,7 +709,6 @@ button.tr-gg-tag:active{transform:translateY(-50%) scale(.96)}
 .tr-pname.locked{animation:tr-nudge .4s ease-out}
 .tr-pname.locked b{color:var(--muted)}
 /* track select: medal on the tile, feature chips, medal targets */
-.tr-trktile > .tr-medal{margin-left:auto; font-size:.85em}
 .tr-td-feat{display:flex; flex-wrap:wrap; gap:.35em}
 .tr-fchip{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.66em; letter-spacing:.08em; padding:.28em .65em .22em; border-radius:2em; background:rgba(25,211,197,.16); border:.12em solid rgba(25,211,197,.55); color:#9ff3ec; white-space:nowrap}
 .tr-td-targets{display:flex; align-items:center; gap:.9em; flex-wrap:wrap; padding-top:.35em; border-top:.1em solid var(--line)}
@@ -824,7 +855,8 @@ html.tr-touch .tr-slider{height:44px}
 html.tr-touch .tr-input{min-height:34px}
 html.tr-touch .tr-lb-link{min-height:44px}
 html.tr-touch .tr-lb-link:nth-child(n+3){display:none}
-html.tr-touch .tr-cartile, html.tr-touch .tr-trktile{min-height:44px}
+html.tr-touch .tr-cartile{min-height:44px}
+html.tr-touch .tr-pick-arr{min-width:44px; min-height:44px}
 /* race chat: top centre under the item box (the bottom corners belong to the thumbs, the phone keyboard covers the bottom half) */
 html.tr-touch .tr-chat.race{left:50%; bottom:auto; top:calc(6.4em + var(--sat)); width:24em; transform:translateX(-50%); align-items:center}
 html.tr-touch .tr-chat.race .tr-chat-l{align-self:center}
@@ -907,7 +939,9 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-main .tr-btn-s{display:none}
   .tr-main .tr-btn.tr-focus{transform:none}
   .tr-main .tr-btn.tr-focus::before{display:none}
-  .tr-hello{margin-top:-.2em}
+  .tr-topbar{top:calc(.7em + var(--sat)); right:calc(1em + var(--sar)); font-size:1em; gap:.45em}
+  .tr-pill, .tr-wallet{padding:.3em .75em .26em .4em}
+  .tr-pill-stats{gap:.75em; padding-left:.6em}
 
   /* car select */
   /* sixteen cars: one picture strip of 8 x 2, the name is in the card below */
@@ -925,8 +959,16 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-bar{height:.75em}
 
   /* track select */
-  .tr-trkgrid{gap:.45em}
-  .tr-trktile{padding:.3em .7em}
+  .tr-trkpick{padding:.3em .4em .85em}
+  .tr-pick-arr{width:2.1em; height:2.1em}
+  .tr-pick-txt .tr-trkname{font-size:1.2em}
+  .tr-pick-mid > .tr-trknum{width:1.9em; height:1.9em; font-size:.95em}
+  .tr-pick-dots{bottom:.28em}
+  .tr-pick-dots i{width:.42em; height:.42em}
+  .tr-pick-dots i.on{width:1.1em}
+  .tr-td-map{width:4.6em; height:4.6em}
+  .tr-td-top{gap:.6em}
+  .tr-td-info{gap:.3em}
   .tr-trkdetail{gap:.3em}
   .tr-td-desc{font-size:.85em; min-height:0; line-height:1.2; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
   .tr-td-meta{gap:1.2em}
@@ -1052,9 +1094,11 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-res-btns{padding:0 0 .1em}
 
   /* ---- progression screens */
-  .tr-hello{padding-right:0}
-  .tr-main .tr-list{gap:.45em .8em}
-  .tr-main .tr-btn{padding-top:.5em; padding-bottom:.5em}
+  .tr-main .tr-list{gap:.4em .7em}
+  .tr-main .tr-btn{padding:.34em .8em .3em .5em; border-radius:.65em}
+  .tr-main .tr-btn-l{font-size:1.05em}
+  .tr-main .tr-btn-ic{width:1.65em; height:1.65em; margin-right:-.5em}
+  .tr-main .tr-btn-icsvg{width:1.2em; height:1.2em}
   .tr-cd-lock{font-size:.85em; min-height:0}
   .tr-cardetail{display:grid; grid-template-columns:1fr 1fr; gap:.3em .8em; align-items:center}
   .tr-cardetail > .tr-cd-top, .tr-cardetail > .tr-cd-tag, .tr-cardetail > .tr-cd-lock{grid-column:1 / -1}
