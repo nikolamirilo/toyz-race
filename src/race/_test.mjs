@@ -1046,34 +1046,13 @@ section('feel: stunts, combo, meter fill and spend');
   t.race.dispose();
 }
 
-// ------------------------------------------------------------------ F6. stunt mode
-section('feel: stunt mode (score attack)');
+// ------------------------------------------------------------------ F6. stunt mode (removed)
+section('feel: stunt mode is gone');
 {
-  const f = feel({ mode: 'stunt', stuntTime: 4, opponents: 5, laps: 1 }, null, { pickups: true });
-  ok(f.race.mode === 'stunt' && f.race.cars.length === 1 && f.race.pickups === null, 'stunt mode: one car, no crates');
-  ok(f.race.info(f.car).timeLeft === 4 && f.race.info(f.car).special !== null, 'timeLeft = stuntTime before GO, meter available');
-  runCountdown(f.race);
-  f.car.script = { speed: 150 };
-  f.car.next = { driftBoost: 1 }; f.race.update(DT, null);
-  sim(f.race, 2);
-  ok(near(f.race.info(f.car).timeLeft, 4 - f.race.time, 1e-9) && f.race.info(f.car).timeLeft < 2 && f.race.info(f.car).score === 60, 'timeLeft counts down, score = style total');
-  f.car.next = { driftBoost: 3 }; f.race.update(DT, null);
-  let g = 0; while (!f.ev('finish').length && g++ < 600) f.race.update(DT, null);
-  ok(near(f.race.time, 4, 0.02) && f.ev('finish').length === 1 && f.ev('finish')[0][1] === f.car && f.ev('finish')[0][2] === 1, "time up -> 'finish' (car, 1) at " + f.race.time.toFixed(2) + ' s');
-  ok(f.ev('lap').length >= 1 && f.ev('finalLap').length === 0, 'laps are counted (' + f.ev('lap').length + ') but do not end the session');
-  ok(f.race.state === 'finished' && f.st.ai && f.race.info(f.car).timeLeft === 0, 'state finished, autopilot, timeLeft 0');
-  const score = f.st.score;
-  ok(score === 60 + 260 * 2, 'score ' + score + ' (60 + 260 x2 combo)');
-  f.car.next = { driftBoost: 3 }; f.race.update(DT, null);
-  ok(f.st.score === score, 'nothing scores after the buzzer');
-  ok(f.ev('raceOver').length === 0, 'raceOver follows after a beat');
-  sim(f.race, 2);
-  const over = f.ev('raceOver');
-  ok(over.length === 1 && over[0][1].length === 1 && over[0][1][0].score === score && over[0][1][0].finished && over[0][1][0].finishTime === 4 && over[0][1][0].isPlayer && over[0][1][0].position === 1,
-    "'raceOver' with a single entry carrying the score");
-  ok(f.race.standings()[0].score === score, 'standings().score');
-  checkFinite(f.race, 'stunt mode'); f.race.dispose(); ok(f.scene.children.length === 0, 'dispose clean (stunt)');
-  const dflt = feel({ mode: 'stunt' }); ok(dflt.race.stuntTime === 120 && dflt.race.info(dflt.car).timeLeft === 120, 'stuntTime defaults to 120 s'); dflt.race.dispose();
+  // Stunt Park was taken out of the game: an old save or a stale link asking for it gets a normal race.
+  const f = feel({ mode: 'stunt', opponents: 3, laps: 1 });
+  ok(f.race.mode === 'race' && f.race.cars.length === 4 && f.race.info(f.car).timeLeft === null, "mode 'stunt' falls back to a race");
+  f.race.dispose();
 }
 
 // ------------------------------------------------------------------ F7. hoops
@@ -1505,15 +1484,6 @@ section('feel: new modes on the real modules');
     r.race.dispose();
     ok(r.scene.children.length === 1, 'dispose leaves only the track (' + r.scene.children.map((c) => c.type + ':' + c.name + ':' + (c.children ? c.children.length : 0)).join(', ') + ')');
     r.track.dispose();
-  }
-  {
-    const r = session('kitchen', { mode: 'stunt', stuntTime: 40, opponents: 7 }, 60);
-    const i = r.race.info(r.race.player), table = r.race.standings();
-    ok(r.over && r.okF && r.race.cars.length === 1, 'stunt: a solo session that ends on the clock, no NaN');
-    ok(near(r.race.time, 40 + 1.6, 0.05) && i.timeLeft === 0 && i.finished && table.length === 1 && table[0].score === i.score && i.score > 0,
-      'time up after 40 s, the score is in the table (' + i.score + ')');
-    ok((r.n.stunt || 0) > 0 && (r.n.hoop || 0) > 0 && !r.n.pickup, 'tricks and hoops score, no crates (' + JSON.stringify(r.n) + ')');
-    r.race.dispose(); r.track.dispose();
   }
   {
     const r = session('toyshop', { mode: 'race', opponents: 7, laps: 2 }, 200);

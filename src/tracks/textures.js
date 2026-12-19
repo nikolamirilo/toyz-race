@@ -36,6 +36,9 @@ export const drawRoad = (style) => (g, w, h) => {
     sand: { base: '#e3c98f', sp: ['#d6ba7c', '#efdcaa', '#c9ab6c', '#f5e6bf'], edge: '#ffffff', dash: null },
     tiles: { base: '#e9e4dc', sp: [], edge: '#2b6fd6', dash: '#2b6fd6' },
     lake: { base: '#bfe4f6', sp: ['#d6f0fb', '#a9d6ee', '#e9f8ff', '#98cbe6'], edge: '#ffffff', dash: null },
+    flagstone: { base: '#cfae7a', sp: [], edge: '#f4e6c8', dash: null },
+    pixel: { base: '#8a8a8a', sp: [], edge: '#f2f2f2', dash: '#f2d23a' },
+    moss: { base: '#6e5a3c', sp: ['#5e4c32', '#7d6847', '#4f6b34', '#8a7550', '#5a7a3a'], edge: '#e8dcc0', dash: null },
   }[style];
   g.fillStyle = S.base;
   g.fillRect(0, 0, w, h);
@@ -72,6 +75,32 @@ export const drawRoad = (style) => (g, w, h) => {
     g.fillStyle = '#a9a39a';
     for (let x = 0; x <= n; x++) g.fillRect(x * tw - 2, 0, 4, h);
     for (let y = 0; y <= 8; y++) g.fillRect(0, y * th - 2, w, 4);
+  } else if (style === 'flagstone') {
+    // big sandstone slabs, offset row to row, sand in the joints
+    const rows = 6, rh = h / rows;
+    const tones = ['#d6b582', '#c9a670', '#dcbf8e', '#c2a06a', '#d1ad78'];
+    for (let y = 0; y < rows; y++) {
+      const n = 3 + (y % 2), sw = w / n, off = (y % 2) * sw * 0.5;
+      for (let x = -1; x < n; x++) {
+        g.fillStyle = tones[(x + 7 * y + 20) % tones.length];
+        g.fillRect(off + x * sw + 3, y * rh + 3, sw - 6, rh - 6);
+      }
+    }
+    speckle(g, w, h, 7000, ['#b8955c', '#e8cfa0', '#a8854f'], 1, 3, 0.45);
+    g.globalAlpha = 0.12;
+    g.fillStyle = '#5a3d24';
+    for (const x of [0.3, 0.36, 0.63, 0.7]) g.fillRect(x * w - 7, 0, 14, h);
+    g.globalAlpha = 1;
+  } else if (style === 'pixel') {
+    // blocky cobblestone: a 16 x 16 grid of grey cells, every one its own shade
+    const n = 16, cw = w / n, ch = h / n;
+    const tones = ['#7a7a7a', '#8e8e8e', '#6b6b6b', '#9a9a9a', '#838383', '#5f5f5f'];
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      g.fillStyle = tones[(x * 7 + y * 13 + ((x * y) % 5)) % tones.length];
+      g.fillRect(x * cw, y * ch, cw, ch);
+    }
+    g.fillStyle = 'rgba(0,0,0,0.18)';
+    for (let y = 0; y < n; y += 2) for (let x = (y / 2) % 2; x < n; x += 3) g.fillRect(x * cw, y * ch + ch - 3, cw * 2, 3);
   } else if (style === 'lake') {
     // clear frozen lake: smooth blue ice, frosty patches and white cracks
     speckle(g, w, h, 5000, S.sp, 2, 7, 0.45);
@@ -89,11 +118,11 @@ export const drawRoad = (style) => (g, w, h) => {
     }
     g.globalAlpha = 1;
   } else {
-    if (style === 'gravel' || style === 'dirt' || style === 'snow' || style === 'sand') {
+    if (style === 'gravel' || style === 'dirt' || style === 'snow' || style === 'sand' || style === 'moss') {
       // packed path: coarse pebbles, no lane markings
       speckle(g, w, h, 16000, S.sp, 1.5, style === 'gravel' ? 6 : 4, 0.8);
       g.globalAlpha = 0.18;
-      g.fillStyle = { gravel: '#7d705a', dirt: '#4d3520', snow: '#9fb4cc', sand: '#a88a52' }[style];
+      g.fillStyle = { gravel: '#7d705a', dirt: '#4d3520', snow: '#9fb4cc', sand: '#a88a52', moss: '#3a2a18' }[style];
       for (const x of [0.32, 0.68]) g.fillRect(x * w - 14, 0, 28, h); // worn wheel ruts
       g.globalAlpha = 1;
     } else speckle(g, w, h, 9000, S.sp, 1, 3, 0.55);
