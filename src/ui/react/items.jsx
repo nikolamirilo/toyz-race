@@ -95,7 +95,7 @@ export function makeKit({ sound, bump }) {
 export function Button({ it, nav, i }) {
   const b = nav.bind(it, i);
   return (
-    <div className={cx('tr-btn', it.cls, it.off && 'tr-off', b.focused && 'tr-focus')} role="button" onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
+    <div className={cx('tr-btn', it.cls, it.icon && 'tr-has-ic tr-c-' + it.icon, it.off && 'tr-off', b.focused && 'tr-focus')} role="button" onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
       {it.icon ? <span className="tr-btn-ic"><MenuIcon name={it.icon} /></span> : null}
       <span className="tr-btn-l">{it.label}</span>
       {it.sub ? <span className="tr-btn-s">{it.sub}</span> : null}

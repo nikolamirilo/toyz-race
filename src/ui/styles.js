@@ -71,31 +71,44 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-card{background:var(--panel); border:.14em solid var(--line); border-radius:1em; padding:.9em 1.1em; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); box-shadow:0 .5em 1.4em rgba(0,0,0,.35)}
 .tr-list{display:flex; flex-direction:column; gap:.55em}
 
-/* buttons */
-.tr-btn{position:relative; display:flex; align-items:center; justify-content:space-between; gap:1em; padding:.62em 1.1em .58em 1.2em; background:rgba(22,29,62,.9); border:.17em solid var(--ink); border-radius:.75em; box-shadow:0 .26em 0 var(--ink); color:var(--cream); cursor:pointer; pointer-events:auto; transition:transform .13s cubic-bezier(.2,.9,.3,1.4),background .1s,color .1s}
-.tr-btn-l{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:1.25em; letter-spacing:.03em; white-space:nowrap}
-.tr-btn-s{font-size:.82em; color:var(--muted); text-align:right; font-weight:600}
-.tr-btn-ic{flex:none; display:grid; place-items:center; width:1.9em; height:1.9em; margin-right:-.45em; border-radius:.55em; background:rgba(0,0,0,.28)}
+/* buttons: glossy toy blocks. A light edge on top, a solid ink "block" under, and a shine that sweeps across the
+   one that gets focus. Main-menu buttons (.tr-has-ic) also carry their mode's colour (--c) in a strip on the left
+   and on the sticker tile behind the icon. */
+.tr-c-race{--c:#ff6b1a} .tr-c-mp{--c:#9b5cff} .tr-c-champ{--c:#ffb703} .tr-c-elim{--c:#ff3d77} .tr-c-tt{--c:#19d3c5}
+.tr-c-garage{--c:#3fbf5a} .tr-c-boards{--c:#3b82f6} .tr-c-options{--c:#b48cff} .tr-c-controls{--c:#9be02e} .tr-c-driver{--c:#ff6b1a}
+.tr-btn{--bg:linear-gradient(180deg,#2c3a7a 0%,#1c2656 52%,#151c42 100%); --edge:rgba(255,255,255,.2); position:relative; display:flex; align-items:center; justify-content:space-between; gap:1em; padding:.62em 1.1em .58em 1.2em; background:var(--bg); border:.17em solid var(--ink); border-radius:.8em; box-shadow:inset 0 .13em 0 var(--edge), inset 0 -.22em 0 rgba(0,0,0,.28), 0 .3em 0 var(--ink), 0 .5em .9em rgba(0,0,0,.32); color:var(--cream); cursor:pointer; pointer-events:auto; transition:transform .16s cubic-bezier(.2,.9,.3,1.5),box-shadow .12s,color .1s}
+.tr-btn::after{content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; background:linear-gradient(105deg,transparent 38%,rgba(255,255,255,.55) 48%,rgba(255,255,255,.15) 54%,transparent 62%) no-repeat; background-size:260% 100%; background-position:120% 0; opacity:0}
+.tr-btn-l{position:relative; z-index:1; font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:1.25em; letter-spacing:.03em; white-space:nowrap; text-shadow:.04em .07em 0 rgba(0,0,0,.45)}
+.tr-btn-s{position:relative; z-index:1; font-size:.82em; color:var(--muted); text-align:right; font-weight:600}
+.tr-btn.tr-has-ic{padding-left:.75em; box-shadow:inset .32em 0 0 var(--c), inset 0 .13em 0 var(--edge), inset 0 -.22em 0 rgba(0,0,0,.28), 0 .3em 0 var(--ink), 0 .5em .9em rgba(0,0,0,.32)}
+.tr-btn-ic{position:relative; z-index:1; flex:none; display:grid; place-items:center; width:2.15em; height:2.15em; margin:-.3em -.35em -.3em .15em; border-radius:.6em; background:radial-gradient(120% 90% at 30% 15%,rgba(255,255,255,.45),transparent 55%),var(--c,var(--orange)); border:.15em solid var(--ink); box-shadow:inset 0 -.18em 0 rgba(0,0,0,.25), 0 .16em 0 var(--ink); transform:rotate(-6deg); transition:transform .22s cubic-bezier(.2,.9,.3,1.6)}
 .tr-btn-ic + .tr-btn-l{margin-right:auto}
-.tr-btn-icsvg{width:1.45em; height:1.45em; display:block; overflow:visible}
-.tr-ic-acc{fill:var(--orange); stroke:none}
-.tr-btn.tr-focus .tr-btn-ic{background:rgba(11,15,34,.14)}
-.tr-btn.tr-focus .tr-ic-acc{fill:#fff6e0}
-.tr-btn.tr-focus{background:var(--yellow); color:var(--ink); transform:translateX(.7em); box-shadow:0 .26em 0 var(--ink),0 0 0 .14em var(--cream),0 0 1.4em rgba(255,208,46,.45)}
+.tr-btn-icsvg{width:1.55em; height:1.55em; display:block; overflow:visible; filter:drop-shadow(0 .07em 0 rgba(11,15,34,.55))}
+.tr-btn.tr-focus{--bg:linear-gradient(180deg,#ffe878 0%,#ffd02e 55%,#f4b400 100%); --edge:rgba(255,255,255,.7); color:var(--ink); transform:translateX(.7em); box-shadow:inset 0 .13em 0 var(--edge), inset 0 -.22em 0 rgba(150,90,0,.3), 0 .3em 0 var(--ink), 0 0 0 .14em var(--cream), 0 0 1.5em rgba(255,208,46,.5)}
+.tr-btn.tr-has-ic.tr-focus{box-shadow:inset .32em 0 0 var(--c), inset 0 .13em 0 var(--edge), inset 0 -.22em 0 rgba(150,90,0,.3), 0 .3em 0 var(--ink), 0 0 0 .14em var(--cream), 0 0 1.5em rgba(255,208,46,.5)}
+.tr-btn.tr-focus .tr-btn-l{text-shadow:.04em .06em 0 rgba(255,255,255,.55)}
+.tr-btn.tr-focus::after{animation:tr-shine .75s ease-out .05s 1}
+.tr-btn.tr-focus .tr-btn-ic{animation:tr-pop .42s cubic-bezier(.2,.9,.3,1.6) 1 both}
+@keyframes tr-shine{0%{opacity:1; background-position:120% 0}100%{opacity:1; background-position:-20% 0}}
+@keyframes tr-pop{0%{transform:rotate(-6deg) scale(1)}45%{transform:rotate(8deg) scale(1.28)}100%{transform:rotate(-3deg) scale(1.12)}}
 .tr-btn.tr-focus .tr-btn-s{color:#5a4a10}
 .tr-btn.tr-off{opacity:.55}
 .tr-ver{opacity:.6; font-weight:600; letter-spacing:0; text-transform:none}
 .tr-btn.tr-off.tr-focus{opacity:.8}
 .tr-btn.tr-focus::before{content:""; position:absolute; left:-1.05em; top:50%; margin-top:-.45em; border:.45em solid transparent; border-left:.7em solid var(--yellow); filter:drop-shadow(0 0 .1em var(--ink)); animation:tr-nudge .7s ease-in-out infinite}
 @keyframes tr-nudge{50%{transform:translateX(.2em)}}
-.tr-btn.tr-go{background:var(--orange); justify-content:center; color:#fff}
-.tr-btn.tr-go .tr-btn-l{font-size:1.4em; text-shadow:.05em .07em 0 var(--ink)}
-.tr-btn.tr-go.tr-focus{background:var(--yellow); color:var(--ink); transform:scale(1.03)}
-.tr-btn.tr-go.tr-focus .tr-btn-l{text-shadow:none}
+/* the big action buttons (Start race, Confirm...): racing stripes that roll along */
+.tr-btn.tr-go, .tr-btn.tr-danger{background:linear-gradient(-45deg,rgba(255,255,255,.13) 25%,transparent 25% 50%,rgba(255,255,255,.13) 50% 75%,transparent 75%) 0 0 / 1.5em 1.5em, var(--bg); animation:tr-stripes 1.1s linear infinite}
+.tr-btn.tr-go{--bg:linear-gradient(180deg,#ff9a4d 0%,#ff6b1a 50%,#e2520a 100%); --edge:rgba(255,255,255,.45); justify-content:center; color:#fff}
+.tr-btn.tr-go .tr-btn-l{font-size:1.4em; text-shadow:.05em .07em 0 var(--ink); -webkit-text-stroke:.03em var(--ink)}
+.tr-btn.tr-go.tr-focus{--bg:linear-gradient(180deg,#ffe878 0%,#ffd02e 55%,#f4b400 100%); --edge:rgba(255,255,255,.7); color:var(--ink); transform:scale(1.04)}
+.tr-btn.tr-go.tr-focus .tr-btn-l{text-shadow:.04em .06em 0 rgba(255,255,255,.55); -webkit-text-stroke:0}
 .tr-btn.tr-go.tr-focus::before{display:none}
+@keyframes tr-stripes{to{background-position:1.5em 0, 0 0}}
 .tr-btn.tr-small{padding:.4em 1em .36em}
 .tr-btn.tr-small .tr-btn-l{font-size:1em}
-.tr-btn:active{transform:translateY(.16em); box-shadow:0 .1em 0 var(--ink)}
+.tr-btn:active, .tr-btn.tr-focus:active{transform:translateY(.2em); box-shadow:inset 0 .13em 0 var(--edge), inset 0 -.12em 0 rgba(0,0,0,.25), 0 .1em 0 var(--ink)}
+.tr-btn:active .tr-btn-ic{transform:rotate(-3deg) scale(.95); animation:none}
 
 /* rows (selectors / sliders / inputs) */
 .tr-row{display:flex; align-items:center; justify-content:space-between; gap:1em; padding:.42em .7em .42em 1em; border-radius:.7em; border:.14em solid transparent; background:rgba(255,255,255,.05); cursor:pointer; pointer-events:auto; transition:background .1s,border-color .1s}
@@ -178,9 +191,9 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-trkpick::after{content:""; position:absolute; inset:-.42em; border-radius:1.15em; border:.17em solid var(--cream); opacity:.35; pointer-events:none}
 .tr-trkpick.tr-focus{background:var(--yellow)}
 .tr-trkpick.tr-focus::after{border-color:var(--yellow); opacity:1; animation:tr-ring 1s ease-in-out infinite}
-.tr-pick-arr{flex:none; display:grid; place-items:center; width:2.4em; height:2.4em; border-radius:.65em; background:var(--navy); color:var(--cream); border:.15em solid var(--ink); box-shadow:0 .18em 0 var(--ink); font-style:normal; font-size:1.05em; cursor:pointer}
-.tr-pick-arr:hover{background:var(--orange); color:#fff}
-.tr-pick-arr:active{transform:translateY(.12em); box-shadow:0 .06em 0 var(--ink)}
+.tr-pick-arr{flex:none; display:grid; place-items:center; width:2.4em; height:2.4em; border-radius:.7em; background:linear-gradient(180deg,#2c3a7a 0%,#1c2656 52%,#151c42 100%); color:var(--cream); border:.15em solid var(--ink); box-shadow:inset 0 .12em 0 rgba(255,255,255,.22), inset 0 -.18em 0 rgba(0,0,0,.3), 0 .2em 0 var(--ink); font-style:normal; font-size:1.05em; text-shadow:0 .08em 0 var(--ink); cursor:pointer; transition:transform .15s cubic-bezier(.2,.9,.3,1.5)}
+.tr-pick-arr:hover{background:linear-gradient(180deg,#ff9a4d 0%,#ff6b1a 50%,#e2520a 100%); color:#fff; transform:scale(1.08)}
+.tr-pick-arr:active{transform:translateY(.14em); box-shadow:inset 0 .12em 0 rgba(255,255,255,.22), 0 .06em 0 var(--ink)}
 .tr-pick-mid{flex:1; min-width:0; display:flex; align-items:center; gap:.7em; animation:tr-pick-in .22s cubic-bezier(.2,.9,.3,1.2)}
 @keyframes tr-pick-in{from{opacity:0; transform:translateX(.8em)}to{opacity:1; transform:none}}
 .tr-pick-mid > .tr-trknum{width:2.2em; height:2.2em; font-size:1.05em}
@@ -577,7 +590,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-pf-foot .tr-btn{min-width:9em; justify-content:center}
 .tr-pf-foot .tr-btn.tr-focus{transform:scale(1.03)}
 .tr-pf-foot .tr-btn.tr-focus::before{display:none}
-.tr-btn.tr-danger, .tr-btn.tr-danger.tr-focus{background:var(--pink); color:#fff}
+.tr-btn.tr-danger, .tr-btn.tr-danger.tr-focus{--bg:linear-gradient(180deg,#ff7aa3 0%,#ff3d77 52%,#e01c5a 100%); --edge:rgba(255,255,255,.45); color:#fff}
 .tr-rw-globe{flex:none; width:1.9em; height:1.9em; display:grid; place-items:center; border-radius:50%; background:var(--teal); color:var(--ink); border:.14em solid var(--ink); font-family:var(--display); font-weight:900; font-style:normal}
 .tr-rw-board.hot .tr-rw-globe{background:var(--yellow)}
 
@@ -592,8 +605,8 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-pill{display:flex; align-items:center; gap:.55em; padding:.38em .95em .34em .5em; border-radius:2em; background:linear-gradient(180deg,#26306a,#141b3a); border:.16em solid var(--ink); box-shadow:0 .22em 0 var(--ink), 0 0 0 .12em rgba(255,255,255,.14) inset; pointer-events:auto; white-space:nowrap}
 .tr-pill b{display:block; font-family:var(--display); font-weight:900; font-style:italic; font-size:1.15em; color:#fff; letter-spacing:.03em; line-height:1; -webkit-text-stroke:.05em var(--ink); paint-order:stroke fill; max-width:9em; overflow:hidden; text-overflow:ellipsis}
 .tr-pill small{display:block; font-size:.5em; font-weight:800; letter-spacing:.18em; text-transform:uppercase; color:var(--muted); line-height:1.3}
-.tr-pill-ic{display:grid; place-items:center; width:1.55em; height:1.55em; color:var(--cream)}
-.tr-pill-ic .tr-btn-icsvg{width:1.4em; height:1.4em}
+.tr-pill-ic{display:grid; place-items:center; width:1.7em; height:1.7em; border-radius:.55em; background:radial-gradient(120% 90% at 30% 15%,rgba(255,255,255,.45),transparent 55%),var(--c,var(--orange)); border:.13em solid var(--ink); box-shadow:inset 0 -.15em 0 rgba(0,0,0,.25), 0 .12em 0 var(--ink); transform:rotate(-6deg)}
+.tr-pill-ic .tr-btn-icsvg{width:1.3em; height:1.3em}
 .tr-pill-driver b{color:var(--yellow)}
 .tr-pill-stats{gap:1em; padding-left:.8em}
 .tr-pill-stats > span{display:flex; align-items:center; gap:.4em}
@@ -663,7 +676,7 @@ button.tr-gg-tag:active{transform:translateY(-50%) scale(.96)}
 .tr-spec-mid small{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; letter-spacing:.18em; font-size:.72em; color:var(--pink)}
 .tr-spec-mid b{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.35em; color:var(--cream); max-width:12em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .tr-spec-mid em{font-style:normal; font-size:.72em; font-weight:700; color:var(--muted); letter-spacing:.04em}
-.tr-spec-arrow{display:grid; place-items:center; width:2.6em; height:2.6em; font-size:1em; color:var(--ink); background:var(--yellow); border:.16em solid var(--ink); border-radius:50%; box-shadow:0 .16em 0 var(--ink); cursor:pointer}
+.tr-spec-arrow{display:grid; place-items:center; width:2.6em; height:2.6em; font-size:1em; color:var(--ink); background:radial-gradient(110% 80% at 35% 15%,rgba(255,255,255,.6),transparent 55%),linear-gradient(180deg,#ffe878,#ffd02e 55%,#f4b400); border:.16em solid var(--ink); border-radius:50%; box-shadow:inset 0 -.16em 0 rgba(150,90,0,.3), 0 .18em 0 var(--ink); cursor:pointer}
 .tr-spec-arrow:active{transform:translateY(.1em); box-shadow:0 .06em 0 var(--ink)}
 
 /* ================================================================== progression: locks, paints, powers, medals, modes */
@@ -1096,9 +1109,10 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   /* ---- progression screens */
   .tr-main .tr-list{gap:.4em .7em}
   .tr-main .tr-btn{padding:.34em .8em .3em .5em; border-radius:.65em}
+  .tr-main .tr-btn.tr-has-ic{padding-left:.5em}
   .tr-main .tr-btn-l{font-size:1.05em}
-  .tr-main .tr-btn-ic{width:1.65em; height:1.65em; margin-right:-.5em}
-  .tr-main .tr-btn-icsvg{width:1.2em; height:1.2em}
+  .tr-main .tr-btn-ic{width:1.75em; height:1.75em; margin:-.2em -.45em -.2em .1em}
+  .tr-main .tr-btn-icsvg{width:1.3em; height:1.3em}
   .tr-cd-lock{font-size:.85em; min-height:0}
   .tr-cardetail{display:grid; grid-template-columns:1fr 1fr; gap:.3em .8em; align-items:center}
   .tr-cardetail > .tr-cd-top, .tr-cardetail > .tr-cd-tag, .tr-cardetail > .tr-cd-lock{grid-column:1 / -1}
