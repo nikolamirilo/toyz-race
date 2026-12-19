@@ -2,11 +2,11 @@
 //   - "Install Toyz Race" (Chromium install dialog, or iOS "Share → Add to Home Screen" instructions)
 //   - "Ready to play offline" once the first download of the game files has finished
 //   - "New version ready" when a new version downloaded in the background, with Update & restart / Later
-// A waiting update is also applied on its own while the app is hidden on one of these menu screens.
+// A waiting update is also applied on its own on the title screen, and while the app is hidden on a menu screen.
 // Options has the same button for good, plus "Check now" (UpdateRow in src/ui/react/Menu.jsx).
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { pwaStore, canShowInstall, promptInstall, applyUpdate, markOfflineReadySeen } from './register.js';
+import { pwaStore, canShowInstall, promptInstall, applyUpdate, applyUpdateIfSafe, markOfflineReadySeen } from './register.js';
 
 const DISMISS_KEY = 'tt.pwa.installHintDismissed';
 const SAFE_SCREENS = ['title', 'main'];
@@ -81,6 +81,12 @@ export function PwaLayer({ menu, overlays }) {
     document.addEventListener('visibilitychange', onHide);
     return () => document.removeEventListener('visibilitychange', onHide);
   }, [pwa.updateReady, safe]);
+
+  // On the title screen nothing has started yet: switch at once (applyUpdateIfSafe never loops after an update reload).
+  const onTitle = menu.visible && menu.current === 'title' && !overlays.pause.visible && !overlays.results.visible;
+  useEffect(() => {
+    if (pwa.updateReady && onTitle) applyUpdateIfSafe();
+  }, [pwa.updateReady, onTitle]);
 
   // "Ready offline" is a one-off: it goes away by itself
   useEffect(() => {

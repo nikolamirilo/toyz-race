@@ -17,6 +17,26 @@ console.log(`  toyz-race: multiplayer ${MULTIPLAYER ? 'ON (VITE_MULTIPLAYER set)
 const ONLINE = /^(1|true|on|yes)$/i.test(String(process.env.VITE_ONLINE || ''));
 console.log(`  toyz-race: online ${ONLINE ? 'ON (VITE_ONLINE set)' : 'OFF (set VITE_ONLINE=1 to build it in)'}`);
 
+// One id per build: shown next to the version, written to dist/version.json, compiled into the game and part of the
+// service worker's file name (sw-<build>.js). The game fetches version.json (never cached, see src/pwa/register.js) to
+// learn that a newer build is out, then registers that build's own worker file, which no cache can hold an old copy of.
+const BUILD_ID = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+const APP_VERSION = process.env.npm_package_version || '0.0.0';
+const SW_FILE = `sw-${BUILD_ID}.js`;
+
+/** @returns {import('vite').Plugin} */
+function versionFile() {
+  return {
+    name: 'toyz-race-version-file',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: APP_VERSION, build: BUILD_ID }) + '\n' });
+      // sw.js: for browsers still registered on the old fixed address, it loads this build's worker.
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source: `importScripts('./${SW_FILE}');\n` });
+    },
+  };
+}
+
 // One online API per dev / preview server, shared by the API middleware and the relay (which saves races with it).
 /** @type {ReturnType<typeof createApi> | null} */
 let devApi = null;
@@ -94,7 +114,7 @@ function devServiceWorkerOff() {
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if ((req.url || '').split('?')[0] !== '/sw.js') return next();
+        if (!/^\/sw(-\w+)?\.js$/.test((req.url || '').split('?')[0])) return next();
         res.statusCode = 200;
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
@@ -111,17 +131,20 @@ export default defineConfig({
     MULTIPLAYER ? multiplayerRelay() : relayDisabled(),
     onlineApi(),
     devServiceWorkerOff(),
-    // Service worker (workbox generateSW) -> dist/sw.js. Registered by src/pwa/register.js in production builds only.
+    versionFile(),
+    // Service worker (workbox generateSW) -> dist/sw-<build>.js. Registered by src/pwa/register.js in production builds.
     VitePWA({
       strategies: 'generateSW',
-      filename: 'sw.js',
+      filename: SW_FILE,
       registerType: 'prompt', // updates download in the background; src/pwa/ decides when to switch (never mid-race)
-      injectRegister: false, // src/pwa/register.js does it (virtual:pwa-register)
+      injectRegister: false, // src/pwa/register.js registers it itself
       manifest: false, // hand-written public/manifest.webmanifest (relative urls, works under any base path)
       devOptions: { enabled: false },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff,woff2,ttf,json,wasm,glb,gltf,bin,mp3,ogg,wav,m4a,jpg,jpeg,webp,avif,ktx2,hdr}'],
-        globIgnores: ['screenshots/**'], // only used by the install dialog, not by the game
+        // screenshots: only used by the install dialog. version.json: must always come from the server. sw.js: the
+        // loader for old registrations (above), not part of the game.
+        globIgnores: ['screenshots/**', 'version.json', 'sw.js'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024, // the three.js game chunk is ~1 MB
         navigateFallback: 'index.html',
         // Never answer the multiplayer relay (ws upgrade on /mp, GET /mp/info) or the online API from the cache.
@@ -138,8 +161,8 @@ export default defineConfig({
     __MULTIPLAYER__: JSON.stringify(MULTIPLAYER),
     __ONLINE__: JSON.stringify(ONLINE),
     // shown on the title screen, so it is easy to tell which version an installed app is running
-    __APP_VERSION__: JSON.stringify(process.env.npm_package_version || '0.0.0'),
-    __BUILD_ID__: JSON.stringify(new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')),
+    __APP_VERSION__: JSON.stringify(APP_VERSION),
+    __BUILD_ID__: JSON.stringify(BUILD_ID),
   },
   // The game renders with WebGPURenderer, so `three` resolves to the WebGPU build everywhere (it re-exports the same
   // core classes as the plain build: both import build/three.core.js). Only the car-select portraits still use the

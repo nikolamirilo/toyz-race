@@ -5,22 +5,31 @@
 // first visit — before the app is even installed — so from then on the whole game except multiplayer runs with
 // no network at all.
 //
-// Updates: while online the app looks for a new version at launch, every 30 minutes, when the connection comes
-// back and when the player returns to the app (or, on a laptop, its window). It asks for it explicitly: an
-// installed app is usually started cold, and the browser's own check on opening a page can come late or not at
-// all. A new version downloads in the background and then waits; it is switched to (one quick reload) only when
-// that cannot interrupt anything: right at launch, or while the app is in the background on a menu screen, or when
-// the player taps "Update & restart" on the update notice or in Options. Options also has "Check now", since an
-// installed app has no browser reload button.
+// Updates: every build writes version.json with its build id. While online the game fetches it (no-store plus a
+// unique query, so no browser, proxy or CDN cache can answer) at launch, every 30 minutes, when the connection comes
+// back and when the player returns to the app or its window. A newer build there means an update:
+//   1. register the new build's own service worker, sw-<build>.js. Every build has its own file name, so no browser,
+//      proxy or CDN cache can hand out an old copy of it (a fixed sw.js could be, and then no update was ever seen);
+//   2. if that does not bring a new worker, fall back to what clearing the site data by hand does: drop the service
+//      worker and the game's caches and reload (saves and settings live in localStorage and stay).
+// sw.js still exists for browsers registered on it by older versions: it loads the current build's worker.
+// A new version downloads in the background and then waits. It is switched to (one quick reload) only when that
+// cannot interrupt anything: at launch on the title screen, while the app is in the background on a menu screen, or
+// when the player taps "Update & restart" on the update notice or in Options ("Check now" is there too, since an
+// installed app has no browser reload button).
 //
-// Service workers need a secure context: https:// or http://localhost. On plain http://192.168.x.x the game
-// still runs online, but nothing here does anything.
+// Service workers need a secure context: https:// or http://localhost. Without one the version check still runs and
+// an update is a plain reload.
+
+import { BUILD_ID } from '../flags.js';
 
 const RELOAD_KEY = 'tt.pwa.updateReload';
 const OFFLINE_SEEN_KEY = 'tt.pwa.offlineReadySeen';
 const CHECK_EVERY_MS = 30 * 60 * 1000;
 const CHECK_MIN_GAP_MS = 60 * 1000;
 const LAUNCH_WINDOW_MS = 15000; // a waiting update is applied at launch only before the player touches anything
+const RESET_KEY = 'tt.pwa.resetFor'; // build id a hard reset was done for (never twice for the same build)
+const FORCE_WAIT_MS = 20000; // how long each step above may take to bring a new worker
 
 const hasWindow = () => typeof window !== 'undefined' && typeof document !== 'undefined';
 
@@ -28,16 +37,17 @@ const hasWindow = () => typeof window !== 'undefined' && typeof document !== 'un
 // Observable state for the React layer
 
 /**
- * supported: a service worker is registered (production build, secure context).
- * updateReady: a new version is downloaded and waiting. downloading: a new version is being downloaded.
+ * supported: updates are looked for (production build). updateReady: a new version is ready to switch to (downloaded
+ * and waiting, or, without a service worker, simply on the server). downloading: a new version is being fetched.
  * checking: a check the player asked for is running. lastCheck: how that check ended: null, 'latest', 'offline',
  * 'failed'.
+ * serverBuild: the newest build id seen in version.json.
  * @type {{ supported: boolean, offlineReady: boolean, updateReady: boolean, downloading: boolean, checking: boolean,
- *   lastCheck: null | 'latest' | 'offline' | 'failed', installable: boolean, installed: boolean }}
+ *   lastCheck: null | 'latest' | 'offline' | 'failed', installable: boolean, installed: boolean, serverBuild: string | null }}
  */
 let state = {
   supported: false, offlineReady: false, updateReady: false, downloading: false, checking: false, lastCheck: null,
-  installable: false, installed: false,
+  installable: false, installed: false, serverBuild: null,
 };
 const listeners = new Set();
 function setState(patch) {
@@ -129,24 +139,87 @@ export async function promptInstall() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Service worker + updates
 
-/** @type {((reload?: boolean) => Promise<void>) | null} */
-let updateSW = null;
+
+const BASE = (import.meta.env && import.meta.env.BASE_URL) || '/';
+const swUrl = (build) => BASE + 'sw-' + encodeURIComponent(build) + '.js';
+
 /** @type {ServiceWorkerRegistration | null} */
 let registration = null;
+let swSupported = false;
 let initDone = false;
 let applying = false;
 let lastCheckAt = 0;
+/** How the waiting update is applied: 'sw' (a waiting worker takes over), 'reload' (no worker), 'reset' (drop it all). */
+let applyMode = 'sw';
+/** Set by initPWA: switches at once when the update turns up right at launch. */
+let onReadyAtLaunch = () => {};
+/** This page is the reload of an update: never switch again on our own (a broken update must not loop). */
+let reloadedForUpdate = false;
 
-/** Switch to the downloaded version now (reloads the page). Returns false when there is nothing to apply. */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The build id on the server, or null when it cannot be read (offline, no version.json, server error). */
+async function serverBuild() {
+  const res = await fetch(BASE + 'version.json?t=' + Date.now(), { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } });
+  if (!res.ok) throw new Error('version.json ' + res.status);
+  const data = await res.json();
+  return data && data.build ? String(data.build) : null;
+}
+
+/** A new worker has finished installing and waits: the update is ready. */
+function markReady(mode) {
+  applyMode = mode;
+  if (state.updateReady) return;
+  setState({ updateReady: true, downloading: false, checking: false, lastCheck: null });
+  onReadyAtLaunch();
+}
+
+/**
+ * Resolves true once the registration has a waiting worker. False when none turned up within `ms`; a worker still
+ * downloading by then gets more time (a slow connection is not a stale cache), up to five minutes in all.
+ */
+async function waitForWaiting(reg, ms) {
+  const t0 = Date.now();
+  for (;;) {
+    if (reg.waiting) return true;
+    const spent = Date.now() - t0;
+    if ((spent > ms && !reg.installing) || spent > 5 * 60 * 1000) return false;
+    await sleep(300);
+  }
+}
+
+/** Wipe the service worker and the game's caches (what "clear site data" does for the offline copy). */
+async function hardReset(build) {
+  try { localStorage.setItem(RESET_KEY, build || '1'); } catch {}
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map((r) => r.unregister()));
+  } catch {}
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k.startsWith('workbox-') || k.includes('precache')).map((k) => caches.delete(k)));
+  } catch {}
+}
+
+/** Reload on an address the browser has not cached (the query is taken out again by initPWA). */
+function freshReload(build) {
+  const u = new URL(location.href);
+  u.searchParams.set('_v', build || String(Date.now()));
+  location.replace(u.toString());
+}
+
+/** Switch to the new version now (reloads the page). Returns false when there is nothing to apply. */
 export function applyUpdate() {
-  if (!state.updateReady || !updateSW) return false;
+  if (!state.updateReady) return false;
   if (applying) return true;
   applying = true;
   try {
     sessionStorage.setItem(RELOAD_KEY, '1');
   } catch {}
-  // Reload ourselves once the new worker controls the page. (The helper's own reload is skipped on a page that
-  // was not controlled when it registered, i.e. during the very first visit.)
+  const target = state.serverBuild;
+  if (applyMode === 'reload') { freshReload(target); return true; }
+  if (applyMode === 'reset') { hardReset(target).finally(() => freshReload(target)); return true; }
+  // the waiting worker takes over (clientsClaim), then the page reloads into it
   let done = false;
   const reload = () => {
     if (done) return;
@@ -155,8 +228,19 @@ export function applyUpdate() {
   };
   navigator.serviceWorker.addEventListener('controllerchange', reload, { once: true });
   setTimeout(reload, 4000); // safety net: the new version is active by now in any case
-  updateSW(false); // tells the waiting worker to take over (SKIP_WAITING)
+  const w = registration && registration.waiting;
+  if (w) w.postMessage({ type: 'SKIP_WAITING' });
+  else reload();
   return true;
+}
+
+/**
+ * Switch to a ready update unless this page is itself the reload of one (PwaLayer calls it on the title screen,
+ * where nothing can be interrupted). Returns true when it switches.
+ */
+export function applyUpdateIfSafe() {
+  if (reloadedForUpdate || !state.updateReady) return false;
+  return applyUpdate();
 }
 
 /** The player saw the "ready to play offline" notice: do not show it again. */
@@ -168,71 +252,101 @@ export function markOfflineReadySeen() {
 }
 
 /**
- * Look for a new version now (the "Check now" button). Resolves with 'ready' (one is already downloaded: use
- * applyUpdate), 'downloading' (one was found or is on its way; updateReady follows when it is in), 'latest',
- * 'offline', 'failed' or 'unsupported'.
+ * Look for a new version and bring it in. Resolves with 'ready' (switch with applyUpdate), 'downloading' (it is on
+ * its way), 'latest', 'offline', 'failed', 'checking' or 'unsupported'. `quiet`: a background check (no "Checking…").
  */
-export async function checkForUpdates() {
-  const reg = registration;
-  if (!reg) return 'unsupported';
+async function check(quiet) {
+  if (!state.supported) return 'unsupported';
   if (state.updateReady) return 'ready';
-  if (reg.installing && reg.active) return 'downloading';
+  if (state.checking || state.downloading) return state.checking ? 'checking' : 'downloading';
   if (navigator.onLine === false) {
-    setState({ lastCheck: 'offline' });
+    if (!quiet) setState({ lastCheck: 'offline' });
     return 'offline';
   }
-  if (state.checking) return 'checking';
-  setState({ checking: true, lastCheck: null });
   lastCheckAt = Date.now();
+  setState(quiet ? { checking: false } : { checking: true, lastCheck: null });
+  let build;
   try {
-    await reg.update(); // resolves once the server's copy was compared: a new one is installing by then
+    build = await serverBuild();
   } catch {
-    // read again: the connection may have dropped while update() was waiting
     const offline = /** @type {boolean} */ (navigator.onLine) === false;
-    setState({ checking: false, lastCheck: offline ? 'offline' : 'failed' });
-    return state.lastCheck;
+    setState({ checking: false, lastCheck: quiet ? state.lastCheck : offline ? 'offline' : 'failed' });
+    return offline ? 'offline' : 'failed';
   }
-  const found = !!(reg.installing || reg.waiting);
-  setState({ checking: false, lastCheck: found ? null : 'latest' });
-  return found ? (state.updateReady ? 'ready' : 'downloading') : 'latest';
+  if (!build || build === BUILD_ID) {
+    // the server has this very build. (A worker may still be waiting from before: then that is the update.)
+    if (registration && registration.waiting && registration.active) { markReady('sw'); return 'ready'; }
+    setState({ checking: false, lastCheck: quiet ? state.lastCheck : 'latest' });
+    return 'latest';
+  }
+  setState({ checking: false, downloading: true, lastCheck: null, serverBuild: build });
+  if (!swSupported || !registration) { markReady('reload'); return 'ready'; }
+  const reg = registration;
+  // 1. the new build's own worker file
+  try {
+    await navigator.serviceWorker.register(swUrl(build), { scope: BASE, updateViaCache: 'none' });
+  } catch {
+    // not there (yet): a deploy in progress, or the server is down. Try again on the next check.
+    setState({ downloading: false, lastCheck: quiet ? state.lastCheck : 'failed' });
+    return 'failed';
+  }
+  if (await waitForWaiting(reg, FORCE_WAIT_MS * 2)) { markReady('sw'); return 'ready'; }
+  // 2. start clean (only once per build, so a broken deploy can never loop)
+  let resetBefore = null;
+  try { resetBefore = localStorage.getItem(RESET_KEY); } catch {}
+  if (resetBefore === build) { setState({ downloading: false, lastCheck: 'failed' }); return 'failed'; }
+  markReady('reset');
+  return 'ready';
+}
+
+/** "Check now" in Options. */
+export function checkForUpdates() {
+  return check(false);
 }
 
 /** Background check: quiet, and at most once a minute. */
-function autoCheck(reg, force = false) {
+function autoCheck(force = false) {
   if (navigator.onLine === false) return; // offline: nothing to fetch, try again when we are back
-  if (reg.installing || state.updateReady || state.checking) return;
-  const now = Date.now();
-  if (!force && now - lastCheckAt < CHECK_MIN_GAP_MS) return;
-  lastCheckAt = now;
-  reg.update().catch(() => {}); // network hiccup: the next trigger retries
+  if (state.updateReady || state.checking || state.downloading) return;
+  if (!force && Date.now() - lastCheckAt < CHECK_MIN_GAP_MS) return;
+  check(true).catch(() => {});
 }
 
-function watchForUpdates(reg) {
-  const check = () => autoCheck(reg);
-  setInterval(check, CHECK_EVERY_MS);
-  window.addEventListener('online', check);
-  window.addEventListener('focus', check); // an installed app's window on a laptop stays "visible" behind others
-  window.addEventListener('pageshow', (e) => { if (e.persisted) check(); });
+function watchForUpdates() {
+  const again = () => autoCheck();
+  setInterval(again, CHECK_EVERY_MS);
+  window.addEventListener('online', again);
+  window.addEventListener('focus', again); // an installed app's window on a laptop stays "visible" behind others
+  window.addEventListener('pageshow', (e) => { if (e.persisted) again(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') check();
+    if (document.visibilityState === 'visible') again();
   });
 }
 
-/** Keep `downloading` true while a NEW version (not the very first install) is being fetched. */
-function watchDownloads(reg) {
-  const onFound = () => {
-    const sw = reg.installing;
-    if (!sw || !reg.active) return; // first install: that is the "ready offline" download, not an update
-    setState({ downloading: true });
+/** Follow the registration: the first install ("ready offline") and every new worker after it (an update). */
+function watchWorkers(reg) {
+  const follow = (sw) => {
+    if (!sw) return;
+    const update = !!reg.active && sw !== reg.active;
+    if (update) setState({ downloading: true });
     const onState = () => {
-      if (sw.state === 'redundant') setState({ downloading: false }); // failed or replaced: a later check retries
-      else if (sw.state === 'installed') setTimeout(() => { if (!state.updateReady) setState({ downloading: false }); }, 3000);
-      if (sw.state === 'redundant' || sw.state === 'installed') sw.removeEventListener('statechange', onState);
+      if (sw.state === 'installed' && update) markReady('sw');
+      if (sw.state === 'activated' && !update) {
+        let seen = false;
+        try {
+          seen = localStorage.getItem(OFFLINE_SEEN_KEY) === '1';
+        } catch {}
+        if (!seen) setState({ offlineReady: true });
+      }
+      if (sw.state === 'redundant' && !state.updateReady) setState({ downloading: false });
+      if (sw.state === 'redundant' || sw.state === 'activated') sw.removeEventListener('statechange', onState);
     };
     sw.addEventListener('statechange', onState);
+    onState();
   };
-  reg.addEventListener('updatefound', onFound);
-  onFound();
+  reg.addEventListener('updatefound', () => follow(reg.installing));
+  follow(reg.installing);
+  if (reg.waiting && reg.active) markReady('sw');
 }
 
 async function removeServiceWorkers() {
@@ -242,58 +356,57 @@ async function removeServiceWorkers() {
 }
 
 /**
- * Call once at startup. Registers the service worker in production builds; in dev it removes any leftover one.
- * Never throws.
+ * Call once at startup. Registers the service worker in production builds and starts looking for updates; in dev it
+ * removes any leftover worker. Never throws.
  */
 export function initPWA() {
   if (initDone) return Promise.resolve();
   initDone = true;
-  if (!hasWindow() || !('serviceWorker' in navigator) || window.isSecureContext === false) return Promise.resolve();
-  if (!import.meta.env.PROD) return removeServiceWorkers().catch(() => {});
+  if (!hasWindow()) return Promise.resolve();
+  const hasSW = 'serviceWorker' in navigator && window.isSecureContext !== false;
+  if (!import.meta.env.PROD) return hasSW ? removeServiceWorkers().catch(() => {}) : Promise.resolve();
+
+  // the address a fresh reload went to: take the marker out again
+  try {
+    const u = new URL(location.href);
+    if (u.searchParams.has('_v')) {
+      u.searchParams.delete('_v');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
+  } catch {}
 
   const launchedAt = performance.now();
   let interacted = false;
   const touched = () => { interacted = true; };
   for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, touched, { capture: true, once: true });
-  const hadController = !!navigator.serviceWorker.controller;
-  let reloadedForUpdate = false;
   try {
     reloadedForUpdate = sessionStorage.getItem(RELOAD_KEY) === '1';
     sessionStorage.removeItem(RELOAD_KEY);
   } catch {
     reloadedForUpdate = true; // no storage: never risk a reload loop
   }
+  // Found right at launch (or downloaded during an earlier session): switch before the player does anything.
+  onReadyAtLaunch = () => {
+    if (!reloadedForUpdate && !interacted && performance.now() - launchedAt < LAUNCH_WINDOW_MS) applyUpdate();
+  };
   setState({ supported: true });
+  swSupported = hasSW;
 
-  return import('virtual:pwa-register')
-    .then(({ registerSW }) => {
-      updateSW = registerSW({
-        immediate: true,
-        onRegisteredSW(_url, reg) {
-          if (!reg) return;
-          registration = reg;
-          watchDownloads(reg);
-          watchForUpdates(reg);
-          // Ask the server right away: an installed app is mostly started cold, and the browser's own check on
-          // opening a page can come late or not at all, so without this a new version would never be noticed.
-          if (hadController) autoCheck(reg, true);
-        },
-        // A new version finished downloading in the background and is waiting.
-        onNeedRefresh() {
-          setState({ updateReady: true, downloading: false, lastCheck: null });
-          // Found right at launch (downloaded during an earlier session): switch before the player does anything.
-          if (hadController && !reloadedForUpdate && !interacted && performance.now() - launchedAt < LAUNCH_WINDOW_MS) applyUpdate();
-        },
-        // First install finished: every game file is cached, the game now works with no network.
-        onOfflineReady() {
-          let seen = false;
-          try {
-            seen = localStorage.getItem(OFFLINE_SEEN_KEY) === '1';
-          } catch {}
-          if (!seen) setState({ offlineReady: true });
-        },
-        onRegisterError() {},
-      });
-    })
-    .catch(() => {});
+  const start = async () => {
+    if (hasSW) {
+      try {
+        // Keep the existing registration as it is (re-registering an older address could install an older worker
+        // over a waiting newer one); only a first visit registers, with this build's id in the address.
+        registration = (await navigator.serviceWorker.getRegistration(BASE)) || null;
+        if (!registration) registration = await navigator.serviceWorker.register(swUrl(BUILD_ID), { scope: BASE, updateViaCache: 'none' });
+        watchWorkers(registration);
+      } catch {
+        swSupported = false;
+        registration = null;
+      }
+    }
+    watchForUpdates();
+    autoCheck(true);
+  };
+  return start().catch(() => {});
 }

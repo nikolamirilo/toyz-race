@@ -8,18 +8,29 @@ import { pass, uniform, screenUV, smoothstep, vec3, vec4, mix, luminance, Fn, If
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
+/** Firefox (Gecko): its WebGPU is young and runs this game slower and with glitches, so it gets WebGL 2 by default. */
+export function isFirefox() {
+  try {
+    return /\bFirefox\//.test(navigator.userAgent) && !/\bSeamonkey\//i.test(navigator.userAgent);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Which backend to ask for: `?renderer=webgl` (or localStorage 'toyzrace.renderer' = 'webgl') forces the WebGL 2
- * backend, for comparing the two or working around a driver bug. Anything else lets three.js pick WebGPU first.
+ * Which backend to ask for: `?renderer=webgl` / `?renderer=webgpu` (or localStorage 'toyzrace.renderer') forces one,
+ * for comparing the two or working around a driver bug. Otherwise Firefox gets WebGL 2 and every other browser lets
+ * three.js pick WebGPU first.
+ * @returns {'webgl' | 'webgpu' | 'auto'}
  */
 export function preferredBackend() {
+  let v = '';
   try {
     const q = new URLSearchParams(location.search).get('renderer');
-    const v = (q || localStorage.getItem('toyzrace.renderer') || '').toLowerCase();
-    return v === 'webgl' ? 'webgl' : 'auto';
-  } catch {
-    return 'auto';
-  }
+    v = (q || localStorage.getItem('toyzrace.renderer') || '').toLowerCase();
+  } catch {}
+  if (v === 'webgl' || v === 'webgpu') return v;
+  return isFirefox() ? 'webgl' : 'auto';
 }
 
 /** The game's renderer. Call `await renderer.init()` before the first frame. */
