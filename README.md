@@ -67,7 +67,7 @@ browser; the server only serves files, passes multiplayer messages between playe
 │  Node server: server/standalone.js  (npm run serve:mp)                                     │
 │                                                                                            │
 │   static files from dist/     relay: server/relay.js         API: server/api.js            │
-│   (index.html, JS, sw.js)     rooms in memory, forwards      profiles, leaderboards,       │
+│   (index.html, JS, sw-*.js)   rooms in memory, forwards      profiles, leaderboards,       │
 │                               messages, saves race results   drops, garage, history,       │
 │                               through the API                cloud save                    │
 │                                                                    │                       │

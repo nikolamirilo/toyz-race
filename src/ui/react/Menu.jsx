@@ -394,7 +394,7 @@ function updateRow(kit, pwa) {
             : pwa.lastCheck === 'failed' ? 'Try again'
               : 'Check now';
   return kit.action('update', 'Updates', {
-    sub: 'Version ' + APP_VERSION,
+    sub: 'Version ' + APP_VERSION + (document.documentElement.dataset.renderer ? ' · ' + document.documentElement.dataset.renderer : ''),
     value,
     hot: pwa.updateReady,
     busy: !pwa.updateReady && (pwa.downloading || pwa.checking),

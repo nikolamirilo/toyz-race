@@ -8,7 +8,7 @@ import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
 import { createInput } from './core/input.ts';
 import { GameCamera } from './core/camera.js';
-import { createGraphics, createRenderer } from './core/graphics.js';
+import { createGraphics, createRenderer, backendName } from './core/graphics.js';
 import { createNet } from './net/index.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from './flags.js';
 import { createOnline } from './online/index.js';
@@ -1409,6 +1409,8 @@ function preloadCarThumbs() {
 }
 
 async function boot() {
+  // which renderer runs: shown in Options next to the version (helps with "it is slow in browser X")
+  document.documentElement.dataset.renderer = backendName(renderer) === 'webgpu' ? 'WebGPU' : 'WebGL 2';
 gfx.init();
 loadCarThumbs();
 resize();
@@ -1430,6 +1432,7 @@ requestAnimationFrame(frame);
 renderer.init().then(boot, (e) => {
   // neither WebGPU nor WebGL 2: say so instead of a black screen
   console.error(e);
+  if (bootEl) bootEl.remove(); // the loading screen would cover the message
   document.body.insertAdjacentHTML('beforeend', '<p style="position:fixed;inset:40% 1em auto;text-align:center;color:#fff;font:600 1.1em system-ui">This browser cannot run 3D graphics (WebGPU or WebGL 2 is needed).</p>');
 });
 

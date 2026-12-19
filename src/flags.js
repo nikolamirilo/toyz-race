@@ -28,3 +28,5 @@ export const ONLINE = typeof __ONLINE__ === 'undefined' ? false : __ONLINE__;
 /* global __APP_VERSION__, __BUILD_ID__ */
 /** "1.1.0 (202611151230)" in a build, "dev" when run outside Vite. */
 export const APP_VERSION = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSION__ + ' (' + __BUILD_ID__ + ')';
+/** The build's id (a UTC timestamp), the same one the build writes to version.json; 'dev' outside a build. */
+export const BUILD_ID = typeof __BUILD_ID__ === 'undefined' ? 'dev' : String(__BUILD_ID__);

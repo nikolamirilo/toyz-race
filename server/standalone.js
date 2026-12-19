@@ -120,16 +120,21 @@ export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = 
     const ext = path.extname(file).toLowerCase();
     const isHtml = ext === '.html';
     const hashed = !fallback && /[\\/]assets[\\/]/.test(file);
-    // PWA: the service worker, its workbox runtime and the manifest must always be revalidated so updates are seen.
+    // PWA: the page, the service worker, version.json and the manifest are never stored by a browser, proxy or CDN,
+    // or a new version goes unnoticed (src/pwa/register.js). The workbox runtime has the build hash in its name.
     const base = path.basename(file);
-    const isServiceWorker = /^(sw|service-worker|registerSW)\.js$/.test(base) || /^workbox-[\w-]+\.js$/.test(base);
-    const revalidate = isHtml || isServiceWorker || ext === '.webmanifest';
+    const isServiceWorker = /^(sw(-\w+)?|service-worker|registerSW)\.js$/.test(base);
+    const noStore = isHtml || isServiceWorker || base === 'version.json' || ext === '.webmanifest';
     const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
-      'Cache-Control': revalidate ? 'no-cache' : hashed ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+      'Cache-Control': noStore ? 'no-store, max-age=0' : hashed || /^workbox-[\w-]+\.js$/.test(base) ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
       'X-Content-Type-Options': 'nosniff',
     };
+    if (noStore) {
+      headers['CDN-Cache-Control'] = 'no-store'; // Cloudflare and other CDNs read these before Cache-Control
+      headers['Surrogate-Control'] = 'no-store';
+    }
     if (isServiceWorker) headers['Service-Worker-Allowed'] = '/';
     res.writeHead(200, headers);
     if (req.method === 'HEAD') {
