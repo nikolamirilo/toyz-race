@@ -1,6 +1,6 @@
 // Menu state + actions, without any rendering (the React screens in Menu.jsx read it and call into it).
 // Flow: title -> main -> car select (car + paint) -> track select (skipped for championship) -> onStart(config)
-// Modes: race, championship, timetrial, elimination, stunt. `progress` (optional) locks cars / paints and knows medals.
+// Modes: race, championship, timetrial, elimination. `progress` (optional) locks cars / paints and knows medals.
 // plus options and controls, and the multiplayer screens (CONTRACT-NET.md section 3):
 // main -> mp (name / host / join) -> car select -> "Connecting…" -> lobby (shown by the integrator).
 // With the ONLINE flag: main -> boards (leaderboards) -> profile; their state and actions are in onlineModel.js.
@@ -26,13 +26,12 @@ export const DEFAULT_LAPS = 8;
 /** Field size: up to 12 cars (11 opponents), 8 by default (7 opponents). */
 export const MAX_OPPONENTS = 11;
 export const DEFAULT_OPPONENTS = 7;
-export const MODE_LABEL = { race: 'Single Race', championship: 'Championship', timetrial: 'Time Trial', elimination: 'Elimination', stunt: 'Stunt Park' };
+export const MODE_LABEL = { race: 'Single Race', championship: 'Championship', timetrial: 'Time Trial', elimination: 'Elimination' };
 /** What each mode asks for on the track screen. */
 export const MODE_ROWS = {
   race: { laps: true, opponents: true, difficulty: true, go: 'Start race' },
   timetrial: { laps: true, go: 'Start time trial' },
   elimination: { opponents: true, difficulty: true, go: 'Start elimination' },
-  stunt: { go: 'Start stunt run' },
 };
 /** multiplayer: cars on the grid (humans + bots); the relay lets up to 8 humans into a room */
 export const MAX_SEATS = MAX_OPPONENTS + 1;
@@ -311,7 +310,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       carId: sel.carId,
       paintId: m.paintId(),
       laps: mode === 'championship' ? Math.min(8, Math.max(2, (t && t.defaultLaps) || 3)) : m.curLaps(),
-      opponents: mode === 'timetrial' || mode === 'stunt' ? 0 : sel.opponents,
+      opponents: mode === 'timetrial' ? 0 : sel.opponents,
       difficulty: sel.difficulty,
       playerName: settings.playerName,
     };

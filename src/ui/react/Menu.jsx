@@ -7,7 +7,7 @@ import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
-import { Boards, Profile, Garage, Matches, Drops } from './Online.jsx';
+import { Boards, Profile, Garage, Matches, Drops, DropIcon } from './Online.jsx';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
 const STAT_ROWS = [
@@ -17,7 +17,6 @@ const STAT_ROWS = [
   ['weight', 'Weight'],
 ];
 const cx = (...a) => a.filter(Boolean).join(' ');
-const fmtScore = (n) => (n == null || !isFinite(n) ? '—' : Math.round(n).toLocaleString('en-US'));
 
 /** Hand the current descriptors to the menu's Nav after every render. */
 function useItems(m, items) {
@@ -59,7 +58,6 @@ function Main({ m, kit }) {
     MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? 'Offline · needs a network connection' : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline }),
     kit.button('champ', 'Championship', m.tracks.length + ' tracks · points 10-8-6-5-4-3-2-1', () => m.pickMode('championship')),
     kit.button('elim', 'Elimination', 'Last place is knocked out on a timer', () => m.pickMode('elimination')),
-    kit.button('stunt', 'Stunt Park', 'Tricks, hoops and a score to beat', () => m.pickMode('stunt')),
     kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial')),
     // The boards are on the server: like multiplayer, visible but not selectable while offline.
     onlineNames(m) && kit.button('garage', 'Garage', offline ? 'Offline · needs a network connection' : 'Parts, paint and powers · spend oil drops', () => m.openGarage(), null, { off: offline, skip: isOffline }),
@@ -267,7 +265,6 @@ function TrackSelect({ m, kit }) {
   const t = tracks[ti];
   const mode = MODE_ROWS[sel.mode] ? sel.mode : 'race';
   const need = MODE_ROWS[mode];
-  const stunt = mode === 'stunt';
   const laps = m.curLaps();
 
   const grid = {
@@ -290,10 +287,10 @@ function TrackSelect({ m, kit }) {
   const gb = m.nav.bind(grid, 0);
   const bl = t ? records.getBestLap(t.id) : null;
   const br = t ? records.getBestRace(t.id, laps) : null;
-  const md = t ? m.trackMedal(t.id, stunt) : { medal: null, targets: null, best: null };
+  const md = t ? m.trackMedal(t.id) : { medal: null, targets: null, best: null };
   const feats = t && Array.isArray(t.features) ? t.features.filter((f) => typeof f === 'string' && f).slice(0, 6) : [];
-  const fmtTarget = (v) => (v == null ? '—' : stunt ? fmtScore(v) : fmtTime(v));
-  const note = mode === 'elimination' ? (sel.opponents + 1) + ' cars · every few seconds the car in last place is out' : stunt ? 'No rivals · chain tricks, hoops and drifts before the clock runs out' : '';
+  const fmtTarget = (v) => (v == null ? '—' : fmtTime(v));
+  const note = mode === 'elimination' ? (sel.opponents + 1) + ' cars · every few seconds the car in last place is out' : '';
 
   return (
     <Screen name="tracksel" cls="tr-left">
@@ -316,7 +313,7 @@ function TrackSelect({ m, kit }) {
             >
               <span className="tr-trknum">{i + 1}</span>
               <span><span className="tr-trkname">{tr.name}</span><br /><Stars n={tr.difficulty} /></span>
-              {m.progress ? <Medal kind={m.trackMedal(tr.id, stunt).medal} /> : null}
+              {m.progress ? <Medal kind={m.trackMedal(tr.id).medal} /> : null}
             </div>
           ))}
         </div>
@@ -327,14 +324,12 @@ function TrackSelect({ m, kit }) {
             <div className="tr-td-meta">
               <div className="tr-meta"><small>Difficulty</small><b><Stars n={t.difficulty} /></b></div>
               <div className="tr-meta"><small>Length</small><b>{t.lengthLabel || '—'}</b></div>
-              {stunt
-                ? <div className="tr-meta"><small>Best score</small><b className="rec">{md.best != null ? fmtScore(md.best) : '—'}</b></div>
-                : <div className="tr-meta"><small>Best lap</small><b className="rec">{bl != null ? fmtTime(bl) : '-:--.--'}</b></div>}
+              <div className="tr-meta"><small>Best lap</small><b className="rec">{bl != null ? fmtTime(bl) : '-:--.--'}</b></div>
               {need.laps ? <div className="tr-meta"><small>{'Best race (' + laps + ' laps)'}</small><b className="rec">{br != null ? fmtTime(br) : '-:--.--'}</b></div> : null}
             </div>
             {md.targets ? (
               <div className="tr-td-targets">
-                <small>{stunt ? 'Score medals' : 'Lap medals'}</small>
+                <small>Lap medals</small>
                 {['gold', 'silver', 'bronze'].map((k) => (
                   <span className={cx('tr-target', (MEDAL_RANK[md.medal] || 0) >= MEDAL_RANK[k] && 'got')} key={k}><Medal kind={k} />{fmtTarget(md.targets[k])}</span>
                 ))}
@@ -707,11 +702,37 @@ function Lobby({ m, kit }) {
 // ================================================================ layer
 const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile, garage: Garage, matches: Matches } : null) };
 
+/**
+ * The player's oil drops, top right on every menu screen but the title (online builds with a name). It bumps and
+ * shows the change when the balance moves (a purchase, drops earned in a race).
+ */
+function Wallet({ n }) {
+  const prev = useRef(n);
+  const [delta, setDelta] = useState(null);
+  useEffect(() => {
+    const was = prev.current;
+    prev.current = n;
+    if (was == null || n == null || was === n) return;
+    setDelta({ d: n - was, k: Date.now() });
+    const t = setTimeout(() => setDelta(null), 1700);
+    return () => clearTimeout(t);
+  }, [n]);
+  return (
+    <div className={cx('tr-wallet', delta && 'bump')} key={delta ? delta.k : 0} title="Oil drops: spend them in the Garage" role="status" aria-label={(n == null ? 'unknown' : n) + ' oil drops'}>
+      <DropIcon />
+      <span><small>Oil drops</small><b>{n == null ? '–' : n.toLocaleString()}</b></span>
+      {delta ? <em className={delta.d > 0 ? 'up' : 'down'}>{delta.d > 0 ? '+' + delta.d : delta.d}</em> : null}
+    </div>
+  );
+}
+
 export function Menu({ m, kit, bump }) {
   const S = m.visible ? SCREENS[m.current] : null;
+  const wallet = ONLINE && m.visible && m.current !== 'title' && m.online && m.online.profile;
   return (
     <div className={cx('tr-layer tr-menu', m.visible && 'on')}>
       {S ? <S key={m.current + ':' + m.seq} m={m} kit={kit} bump={bump} /> : null}
+      {wallet ? <Wallet n={m.online.drops} /> : null}
     </div>
   );
 }

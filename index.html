@@ -23,12 +23,23 @@
       #app { position: fixed; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; container-type: size; container-name: stage; }
       #game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
       #ui-root { position: absolute; inset: 0; pointer-events: none; }
+      /* boot loader: every track is built and its shaders compiled before the title, so menus never stall later */
+      #boot { position: absolute; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.1em;
+        background: radial-gradient(ellipse at 50% 40%, #1c2350 0%, #0b0f22 70%); color: #fff6e0; font: 800 16px/1.2 "Arial Black", "Segoe UI Black", system-ui, sans-serif;
+        text-transform: uppercase; letter-spacing: .14em; transition: opacity .45s ease; }
+      #boot.done { opacity: 0; pointer-events: none; }
+      #boot img { width: 7em; height: auto; filter: drop-shadow(0 .3em .6em rgba(0,0,0,.6)); animation: boot-bob 1.2s ease-in-out infinite; }
+      #boot .bar { width: min(26em, 70%); height: .9em; border-radius: 1em; background: #141b3a; border: .16em solid #000; overflow: hidden; box-shadow: 0 .2em 0 #000; }
+      #boot .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ff6b1a, #ffd02e); transition: width .2s ease; }
+      #boot small { font-size: .72em; color: #a9b3d6; letter-spacing: .2em; min-height: 1.2em; }
+      @keyframes boot-bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-.35em) rotate(2deg); } }
     </style>
   </head>
   <body>
     <div id="app">
       <canvas id="game"></canvas>
       <div id="ui-root"></div>
+      <div id="boot"><img src="/logo-car.png" alt="" /><div>Loading</div><div class="bar"><i></i></div><small></small></div>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>
