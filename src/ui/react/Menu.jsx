@@ -7,7 +7,8 @@ import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
-import { Boards, Profile, Garage, Matches, Drops, DropIcon } from './Online.jsx';
+import { Boards, Profile, Garage, Matches, DropIcon } from './Online.jsx';
+import { MenuIcon } from './icons.jsx';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
 const STAT_ROWS = [
@@ -53,34 +54,23 @@ const onlineNames = (m) => !!(ONLINE && m.online && m.online.state !== 'disabled
 function Main({ m, kit }) {
   const offline = isOffline();
   const items = [
-    kit.button('race', 'Single Race', 'Pick a track, beat the pack', () => m.pickMode('race')),
+    kit.button('race', 'Single Race', 'Pick a track, beat the pack', () => m.pickMode('race'), null, { icon: 'race' }),
     // Multiplayer needs the relay server: while offline it stays visible but cannot be selected.
-    MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? 'Offline · needs a network connection' : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline }),
-    kit.button('champ', 'Championship', m.tracks.length + ' tracks · points 10-8-6-5-4-3-2-1', () => m.pickMode('championship')),
-    kit.button('elim', 'Elimination', 'Last place is knocked out on a timer', () => m.pickMode('elimination')),
-    kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial')),
+    MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? 'Offline · needs a network connection' : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline, icon: 'mp' }),
+    kit.button('champ', 'Championship', m.tracks.length + ' tracks · points 10-8-6-5-4-3-2-1', () => m.pickMode('championship'), null, { icon: 'champ' }),
+    kit.button('elim', 'Elimination', 'Last place is knocked out on a timer', () => m.pickMode('elimination'), null, { icon: 'elim' }),
+    kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial'), null, { icon: 'tt' }),
     // The boards are on the server: like multiplayer, visible but not selectable while offline.
-    onlineNames(m) && kit.button('garage', 'Garage', offline ? 'Offline · needs a network connection' : 'Parts, paint and powers · spend oil drops', () => m.openGarage(), null, { off: offline, skip: isOffline }),
-    ONLINE && m.online && kit.button('boards', 'Leaderboards', offline ? 'Offline · needs a network connection' : 'Fastest laps on every track · race their ghosts', () => m.openBoards(), null, { off: offline, skip: isOffline }),
-    kit.button('options', 'Options', 'Sound, graphics, driver', () => m.openOptions('main')),
-    kit.button('controls', 'Controls', 'Keys and pickups', () => m.openControls('main')),
+    onlineNames(m) && kit.button('garage', 'Garage', offline ? 'Offline · needs a network connection' : 'Parts, paint and powers · spend oil drops', () => m.openGarage(), null, { off: offline, skip: isOffline, icon: 'garage' }),
+    ONLINE && m.online && kit.button('boards', 'Leaderboards', offline ? 'Offline · needs a network connection' : 'Fastest laps on every track · race their ghosts', () => m.openBoards(), null, { off: offline, skip: isOffline, icon: 'boards' }),
+    kit.button('options', 'Options', 'Sound, graphics, driver', () => m.openOptions('main'), null, { icon: 'options' }),
+    kit.button('controls', 'Controls', 'Keys and pickups', () => m.openControls('main'), null, { icon: 'controls' }),
   ].filter(Boolean);
   useItems(m, items);
-  const sum = m.summary();
   return (
     <Screen name="main" cls="tr-left">
       <div className="tr-side">
         <Logo />
-        <div className="tr-hello">
-          <span>Driver: <b>{m.settings.playerName}</b>{ONLINE && m.online && m.online.profile ? <Drops n={m.online.drops} className="tr-hello-drops" /> : null}</span>
-          {sum ? (
-            <span className="tr-sum">
-              <span><Medal kind={sum.golds ? 'gold' : sum.medals ? 'silver' : null} /><b>{sum.medals || 0}</b> medals</span>
-              {sum.carsTotal ? <span><b>{sum.carsUnlocked}/{sum.carsTotal}</b> cars</span> : null}
-              <span><b>{sum.wins || 0}</b> wins</span>
-            </span>
-          ) : null}
-        </div>
         <div className="tr-list">
           {items.map((it, i) => <Item key={it.id} it={it} i={i} nav={m.nav} />)}
         </div>
@@ -257,10 +247,64 @@ function CarSelect({ m, kit }) {
 }
 
 // ================================================================ track select
+/**
+ * One track at a time: arrows (or a swipe) step through them, the 3D flyover behind the menu is the preview. The pips
+ * below jump straight to a track.
+ */
+function TrackPicker({ m, tracks, ti, gb }) {
+  const t = tracks[ti];
+  const touch = useRef(null);
+  if (!t) return null;
+  const go = (i) => (e) => { e.stopPropagation(); m.nav.focus(0, true); m.setTrack(i); };
+  const medal = m.progress ? m.trackMedal(t.id).medal : null;
+  return (
+    <div
+      className={cx('tr-trkpick', gb.focused && 'tr-focus')}
+      onMouseEnter={gb.onMouseEnter}
+      onClick={gb.onClick}
+      onTouchStart={(e) => { const p = e.touches[0]; touch.current = p ? [p.clientX, p.clientY] : null; }}
+      onTouchEnd={(e) => {
+        const a = touch.current, p = e.changedTouches[0];
+        touch.current = null;
+        if (!a || !p) return;
+        const dx = p.clientX - a[0], dy = p.clientY - a[1];
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) { m.nav.focus(0, true); m.setTrack(ti + (dx < 0 ? 1 : -1)); }
+      }}
+    >
+      <i className="tr-pick-arr l" role="button" aria-label="Previous track" onClick={go(ti - 1)}>◀</i>
+      <div className="tr-pick-mid" key={t.id}>
+        <span className="tr-trknum">{ti + 1}</span>
+        <span className="tr-pick-txt">
+          <span className="tr-trkname">{t.name}</span>
+          <span className="tr-pick-sub"><Stars n={t.difficulty} /><span className="tr-pick-n">{ti + 1} / {tracks.length}</span></span>
+        </span>
+        {m.progress ? <Medal kind={medal} /> : null}
+      </div>
+      <i className="tr-pick-arr r" role="button" aria-label="Next track" onClick={go(ti + 1)}>▶</i>
+      <span className="tr-pick-dots">
+        {tracks.map((tr, i) => <i key={tr.id} className={i === ti ? 'on' : ''} role="button" aria-label={tr.name} onClick={go(i)} />)}
+      </span>
+    </div>
+  );
+}
+
+/** Little map of the track's centre line, start marked. */
+function TrackMap({ t }) {
+  if (!t.outline) return null;
+  const [sx, sy] = t.outlineStart || [0, 0];
+  return (
+    <svg className="tr-td-map" viewBox="0 0 100 100" aria-hidden="true" key={t.id}>
+      <path d={t.outline} className="o" />
+      <path d={t.outline} className="f" />
+      <path d={t.outline} className="d" />
+      <circle cx={sx} cy={sy} r="5" className="s" />
+    </svg>
+  );
+}
+
 function TrackSelect({ m, kit }) {
   const { sel, records } = m;
   const tracks = m.trackList();
-  const COLS = 2;
   const ti = m.trackIndex();
   const t = tracks[ti];
   const mode = MODE_ROWS[sel.mode] ? sel.mode : 'race';
@@ -271,8 +315,6 @@ function TrackSelect({ m, kit }) {
     id: 'grid',
     left: () => { m.setTrack(ti - 1); return true; },
     right: () => { m.setTrack(ti + 1); return true; },
-    up: () => { if (ti - COLS < 0) return false; m.setTrack(ti - COLS); return true; },
-    down: () => { if (ti + COLS >= tracks.length) return false; m.setTrack(ti + COLS); return true; },
     enter: m.startRace,
     click: () => {},
   };
@@ -300,27 +342,16 @@ function TrackSelect({ m, kit }) {
           <h2>Choose a track</h2>
           <span className="tr-chip o">{MODE_LABEL[mode]}</span>
         </div>
-        <div className={cx('tr-trkgrid', gb.focused && 'tr-focus')} onMouseEnter={gb.onMouseEnter} onClick={gb.onClick}>
-          {tracks.map((tr, i) => (
-            <div
-              key={tr.id}
-              className={cx('tr-trktile', i === ti && 'sel')}
-              onClick={(e) => {
-                e.stopPropagation();
-                m.nav.focus(0, true);
-                if (i === m.trackIndex()) { m.sound('ui-select'); m.startRace(); } else m.setTrack(i);
-              }}
-            >
-              <span className="tr-trknum">{i + 1}</span>
-              <span><span className="tr-trkname">{tr.name}</span><br /><Stars n={tr.difficulty} /></span>
-              {m.progress ? <Medal kind={m.trackMedal(tr.id).medal} /> : null}
-            </div>
-          ))}
-        </div>
+        <TrackPicker m={m} tracks={tracks} ti={ti} gb={gb} />
         {t ? (
           <div className="tr-card tr-trkdetail">
-            <div className="tr-td-desc">{t.description || ''}</div>
-            {feats.length ? <div className="tr-td-feat">{feats.map((f) => <span className="tr-fchip" key={f}>{f}</span>)}</div> : null}
+            <div className="tr-td-top">
+              <TrackMap t={t} />
+              <div className="tr-td-info">
+                <div className="tr-td-desc">{t.description || ''}</div>
+                {feats.length ? <div className="tr-td-feat">{feats.map((f) => <span className="tr-fchip" key={f}>{f}</span>)}</div> : null}
+              </div>
+            </div>
             <div className="tr-td-meta">
               <div className="tr-meta"><small>Difficulty</small><b><Stars n={t.difficulty} /></b></div>
               <div className="tr-meta"><small>Length</small><b>{t.lengthLabel || '—'}</b></div>
@@ -343,7 +374,7 @@ function TrackSelect({ m, kit }) {
           <div><Item it={go} i={4} nav={m.nav} /></div>
         </div>
       </div>
-      <Hints list={[[['←', '↑', '↓', '→'], 'Choose / adjust'], [['ENTER'], 'Start'], [['ESC'], 'Back']]} />
+      <Hints list={[[['←', '→'], 'Change track'], [['↑', '↓'], 'Select'], [['ENTER'], 'Start'], [['ESC'], 'Back']]} />
     </Screen>
   );
 }
@@ -726,14 +757,40 @@ function Wallet({ n }) {
   );
 }
 
-export function Menu({ m, kit, bump }) {
-  const S = m.visible ? SCREENS[m.current] : null;
-  const wallet = ONLINE && m.visible && m.current !== 'title' && m.online && m.online.profile;
+/** Driver name and career stats, next to the wallet on the main menu. */
+function StatsBar({ m }) {
+  const sum = m.summary();
   return (
-    <div className={cx('tr-layer tr-menu', m.visible && 'on')}>
-      {S ? <S key={m.current + ':' + m.seq} m={m} kit={kit} bump={bump} /> : null}
-      {wallet ? <Wallet n={m.online.drops} /> : null}
-    </div>
+    <>
+      <div className="tr-pill tr-pill-driver" title="Driver">
+        <span className="tr-pill-ic"><MenuIcon name="driver" /></span>
+        <span><small>Driver</small><b>{m.settings.playerName}</b></span>
+      </div>
+      {sum ? (
+        <div className="tr-pill tr-pill-stats">
+          <span title="Medals"><Medal kind={sum.golds ? 'gold' : sum.medals ? 'silver' : null} /><span><small>Medals</small><b>{sum.medals || 0}</b></span></span>
+          {sum.carsTotal ? <span title="Cars unlocked"><span><small>Cars</small><b>{sum.carsUnlocked}/{sum.carsTotal}</b></span></span> : null}
+          <span title="Wins"><span><small>Wins</small><b>{sum.wins || 0}</b></span></span>
+        </div>
+      ) : null}
+    </>
   );
 }
 
+export function Menu({ m, kit, bump }) {
+  const S = m.visible ? SCREENS[m.current] : null;
+  const show = m.visible && m.current !== 'title';
+  const wallet = ONLINE && show && m.online && m.online.profile;
+  const stats = show && m.current === 'main';
+  return (
+    <div className={cx('tr-layer tr-menu', m.visible && 'on')}>
+      {S ? <S key={m.current + ':' + m.seq} m={m} kit={kit} bump={bump} /> : null}
+      {wallet || stats ? (
+        <div className={cx('tr-topbar', stats && 'main')}>
+          {stats ? <StatsBar m={m} /> : null}
+          {wallet ? <Wallet n={m.online.drops} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

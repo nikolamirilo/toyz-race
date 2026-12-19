@@ -3,6 +3,7 @@
 
 import { useLayoutEffect, useRef } from 'react';
 import { clamp, fracX, retrigger, carSvg, logoHtml } from '../util.js';
+import { MenuIcon } from './icons.jsx';
 
 const cx = (...a) => a.filter(Boolean).join(' ');
 
@@ -95,6 +96,7 @@ export function Button({ it, nav, i }) {
   const b = nav.bind(it, i);
   return (
     <div className={cx('tr-btn', it.cls, it.off && 'tr-off', b.focused && 'tr-focus')} role="button" onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
+      {it.icon ? <span className="tr-btn-ic"><MenuIcon name={it.icon} /></span> : null}
       <span className="tr-btn-l">{it.label}</span>
       {it.sub ? <span className="tr-btn-s">{it.sub}</span> : null}
     </div>
