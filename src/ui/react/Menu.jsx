@@ -763,7 +763,7 @@ function StatsBar({ m }) {
   return (
     <>
       <div className="tr-pill tr-pill-driver" title="Driver">
-        <span className="tr-pill-ic"><MenuIcon name="driver" /></span>
+        <span className="tr-pill-ic tr-c-driver"><MenuIcon name="driver" /></span>
         <span><small>Driver</small><b>{m.settings.playerName}</b></span>
       </div>
       {sum ? (
