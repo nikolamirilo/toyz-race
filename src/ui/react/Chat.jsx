@@ -6,6 +6,7 @@
 // focus, every key goes to it and none reaches the game (see createUI's onKeyDown).
 
 import { useLayoutEffect, useRef } from 'react';
+import { REACTIONS } from '../reactions.js';
 
 const cx = (...a) => a.filter(Boolean).join(' ');
 const MAX_LINES = 50;
@@ -17,7 +18,7 @@ export function createChat({ handlers, bump }) {
   const chat = {
     /** null (hidden) | 'lobby' | 'race' */
     placement: null,
-    /** @type {{ id: number, name?: string, text: string, self?: boolean, system?: boolean }[]} */
+    /** @type {{ id: number, name?: string, text: string, self?: boolean, system?: boolean, react?: string | null }[]} */
     lines: [],
     open: false,
     draft: '',
@@ -26,6 +27,8 @@ export function createChat({ handlers, bump }) {
     /** spectator bar: { name } of the watched car, or null */
     spectating: null,
     seq: 0,
+    /** the reaction picker is open (race) */
+    reacting: false,
 
     /** opts: { placement: 'lobby' | 'race' } or null to hide the chat */
     set(opts) {
@@ -39,7 +42,8 @@ export function createChat({ handlers, bump }) {
       if (!line || typeof line.text !== 'string') return;
       const text = line.text.slice(0, CHAT_MAX);
       if (!text.trim()) return;
-      chat.lines.push({ id: ++chat.seq, name: line.name == null ? undefined : String(line.name).slice(0, 24), text, self: !!line.self, system: !!line.system });
+      chat.lines.push({ id: ++chat.seq, name: line.name == null ? undefined : String(line.name).slice(0, 24), text, self: !!line.self, system: !!line.system,
+        react: typeof line.react === 'string' && /^#[0-9a-f]{3,8}$/i.test(line.react) ? line.react : null });
       if (chat.lines.length > MAX_LINES) chat.lines.splice(0, chat.lines.length - MAX_LINES);
       bump();
     },
@@ -108,6 +112,15 @@ export function createChat({ handlers, bump }) {
       }
       return false;
     },
+    toggleReactions(on) {
+      chat.reacting = on == null ? !chat.reacting : !!on;
+      bump();
+    },
+    react(k) {
+      chat.reacting = false;
+      bump();
+      if (h.onReact) h.onReact(k);
+    },
     /** chat / spectator click */
     spectate(dir) {
       if (h.onSpectate) h.onSpectate(dir);
@@ -133,9 +146,9 @@ export function MpLayer({ chat, menu, touch }) {
       <div className={cx('tr-chat', inLobby ? 'lobby' : 'race', open && 'open', !shown && 'off')} aria-hidden={!shown}>
         <div className="tr-chat-log" aria-live="polite">
           {lines.map((l) => (
-            <div className={cx('tr-chat-l', l.self && 'self', l.system && 'sys')} key={l.id}>
+            <div className={cx('tr-chat-l', l.self && 'self', l.system && 'sys', l.react && 'react')} key={l.id}>
               {l.system ? null : <b>{l.name || 'Player'}</b>}
-              <span>{l.text}</span>
+              <span style={l.react ? { color: l.react } : undefined}>{l.text}</span>
             </div>
           ))}
         </div>
@@ -169,6 +182,23 @@ export function MpLayer({ chat, menu, touch }) {
           <span aria-hidden="true">💬</span>
         </button>
       ) : null}
+      {inRace && !chat.open && !spec ? (
+        <div className={cx('tr-react', touch && 'tc', chat.reacting && 'open')}>
+          <button type="button" className="tr-react-btn" aria-label="Reactions" title={touch ? 'Reactions' : 'Reactions (keys 1-6)'}
+            onPointerDown={(e) => e.preventDefault()} onClick={() => chat.toggleReactions()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H10l-5 4v-4H4z" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" /><path d="M8.5 9.5h.01M12 9.5h.01M15.5 9.5h.01" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /></svg>
+          </button>
+          {chat.reacting ? (
+            <div className="tr-react-row">
+              {REACTIONS.map((r, i) => (
+                <button type="button" key={r.id} style={/** @type {any} */ ({ '--rc': r.color })} onPointerDown={(e) => e.preventDefault()} onClick={() => chat.react(i)}>
+                  {touch ? null : <i className="tr-key">{i + 1}</i>}<span>{r.text}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {spec ? (
         <div className="tr-spec">
           <button type="button" className="tr-spec-arrow" aria-label="Previous car" onClick={() => chat.spectate(-1)}>◀</button>
@@ -181,5 +211,30 @@ export function MpLayer({ chat, menu, touch }) {
         </div>
       ) : null}
     </>
+  );
+}
+
+/**
+ * Invites from friends (a room, or their party), top right, over everything but the PWA notices. Join calls
+ * handlers.onInviteAccept(invite); an invite goes away after a minute (presence.js) or when dismissed.
+ */
+export function InviteToasts({ presence, handlers }) {
+  const list = (presence.invites || []).slice(0, 3);
+  if (!list.length) return null;
+  return (
+    <div className="tr-invites" role="status">
+      {list.map((inv) => (
+        <div className="tr-invite" key={inv.kind + ':' + inv.from.id + ':' + inv.at}>
+          <span className="tr-invite-t">
+            <b>{inv.from.name}</b>
+            <small>{inv.kind === 'party' ? 'asks you to join their party' : 'invites you to their room'}</small>
+          </span>
+          <span className="tr-invite-b">
+            <button type="button" className="tr-btn tr-small tr-go" onClick={() => { presence.dismiss(inv); if (handlers.onInviteAccept) handlers.onInviteAccept(inv); }}>Join</button>
+            <button type="button" className="tr-btn tr-small" onClick={() => presence.dismiss(inv)} aria-label="Dismiss">Later</button>
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }

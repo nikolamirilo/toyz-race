@@ -386,3 +386,112 @@ function LinkProfile({ m, kit }) {
     </div>
   );
 }
+
+// ================================================================ friends and the party
+const STATUS_TEXT = { offline: 'Offline', online: 'Online', lobby: 'In a lobby', racing: 'Racing' };
+
+export function Friends({ m, kit }) {
+  const { fr } = m;
+  const pr = m.presence;
+  const party = pr && pr.party ? pr.party : null;
+  const inParty = (id) => !!(party && party.members.some((x) => x.id === id));
+  const room = m.canInviteToRoom();
+
+  const input = kit.text('fname', 'Add a friend', {
+    get: () => fr.draft, set: m.setFriendDraft, maxLength: 16, live: true, onSubmit: () => m.addFriend(), placeholder: 'Driver name', enterHint: 'send',
+  });
+  const add = kit.button('fadd', fr.busy ? 'Sending…' : 'Add', null, () => m.addFriend(), 'tr-small tr-go');
+  input.right = () => { m.nav.focus(m.nav.indexOf('fadd')); return true; };
+  add.left = () => { m.nav.focus(m.nav.indexOf('fname')); return true; };
+
+  // one row per person; each action is a button, left / right moves inside the row
+  const rows = [];
+  const act = (id, label, fn, cls) => kit.button(id, label, null, fn, cx('tr-small', cls));
+  if (party) rows.push({ key: 'party', actions: [act('pleave', 'Leave party', m.leaveParty)] });
+  for (const f of fr.list) {
+    const st = m.friendStatus(f.id);
+    const a = [];
+    if (f.state === 'received') {
+      a.push(act('acc:' + f.id, 'Accept', () => m.addFriend(f.id), 'tr-go'), act('dec:' + f.id, 'Decline', () => m.removeFriend(f.id)));
+    } else if (f.state === 'sent') {
+      a.push(act('can:' + f.id, 'Cancel', () => m.removeFriend(f.id)));
+    } else {
+      if (room && st !== 'offline') a.push(act('inv:' + f.id, 'Invite', () => m.inviteToRoom(f.id), 'tr-go'));
+      if (pr && pr.live && st !== 'offline' && !inParty(f.id) && !pr.follower) a.push(act('par:' + f.id, 'Party', () => m.inviteToParty(f.id)));
+      a.push(act('rem:' + f.id, 'Remove', () => m.removeFriend(f.id)));
+    }
+    rows.push({ key: 'f:' + f.id, f, st, actions: a });
+  }
+  for (const r of fr.recent) rows.push({ key: 'r:' + r.id, recent: r, actions: [act('add:' + r.id, 'Add', () => m.addFriend(r.id))] });
+  const back = kit.button('back', 'Back', null, () => m.backs.friends(), 'tr-small');
+
+  const items = [input, add];
+  rows.forEach((row, ri) => {
+    row.actions.forEach((b, j) => {
+      if (row.actions[j + 1]) b.right = () => { m.nav.focus(m.nav.indexOf(row.actions[j + 1].id)); return true; };
+      if (row.actions[j - 1]) b.left = () => { m.nav.focus(m.nav.indexOf(row.actions[j - 1].id)); return true; };
+      const up = ri > 0 ? rows[ri - 1].actions[0] : add;
+      const down = rows[ri + 1] ? rows[ri + 1].actions[0] : back;
+      b.up = () => { m.nav.focus(m.nav.indexOf(up.id)); return true; };
+      b.down = () => { m.nav.focus(m.nav.indexOf(down.id)); return true; };
+      items.push(b);
+    });
+  });
+  items.push(back);
+  useItems(m, items);
+  useLayoutEffect(() => {
+    m.refs.friendInput = input.input.current;
+    return () => { m.refs.friendInput = null; };
+  });
+  const at = (id) => items.findIndex((x) => x.id === id);
+  const btns = (row) => <span className="tr-fr-act">{row.actions.map((b) => <Item key={b.id} it={b} i={at(b.id)} nav={m.nav} />)}</span>;
+
+  const friends = rows.filter((r) => r.f);
+  const recent = rows.filter((r) => r.recent);
+  const partyRow = rows.find((r) => r.key === 'party');
+  const online = friends.filter((r) => r.f.state === 'friends' && r.st !== 'offline').length;
+  return (
+    <div className="tr-screen on tr-friends tr-left">
+      <div className="tr-side">
+        <div className="tr-head"><BackBtn onBack={m.back} /><h2>Friends</h2><span className="tr-chip o">{online} online</span></div>
+        <div className="tr-fr-add">
+          <div className="tr-rows"><Item it={input} i={0} nav={m.nav} /></div>
+          <Item it={add} i={1} nav={m.nav} />
+        </div>
+        <div className={cx('tr-mp-msg', fr.msg && fr.msgErr && 'err')} role="status">{fr.msg}</div>
+        {party ? (
+          <div className="tr-card tr-fr-party">
+            <h3><span>Your party</span><span>{party.members.length} / 4</span></h3>
+            <div className="tr-fr-chips">
+              {party.members.map((x) => <span className={cx('tr-fr-chip', x.id === party.leader && 'lead')} key={x.id}><i className={'tr-dot ' + (x.status || 'online')} />{x.name}{x.id === party.leader ? <small>Leader</small> : null}</span>)}
+            </div>
+            <p className="tr-fr-note">{pr.follower ? 'The leader starts Quick race or Ranked, and the party joins together.' : 'Start Quick race or Ranked and the party comes with you.'}</p>
+            {partyRow ? btns(partyRow) : null}
+          </div>
+        ) : null}
+        <div className="tr-card tr-fr-card">
+          {fr.loading && !fr.list.length ? <div className="tr-fr-empty">Loading…</div> : null}
+          {fr.err ? <div className="tr-fr-empty err">{fr.err}</div> : null}
+          {!fr.loading && !fr.err && !friends.length ? <div className="tr-fr-empty">No friends yet. Add a driver by name, or someone you raced with below.</div> : null}
+          {friends.map((row) => (
+            <div className={cx('tr-fr-row', row.f.state !== 'friends' && 'req')} key={row.key}>
+              <i className={'tr-dot ' + (row.f.state === 'friends' ? row.st : 'offline')} />
+              <span className="tr-fr-name"><b>{row.f.name}</b><small>{row.f.state === 'received' ? 'Wants to be friends' : row.f.state === 'sent' ? 'Request sent' : STATUS_TEXT[row.st] || 'Offline'}</small></span>
+              {btns(row)}
+            </div>
+          ))}
+          {recent.length ? <h3 className="tr-fr-sub"><span>Raced with recently</span></h3> : null}
+          {recent.map((row) => (
+            <div className="tr-fr-row" key={row.key}>
+              <i className="tr-dot none" />
+              <span className="tr-fr-name"><b>{row.recent.name}</b><small>From your last races</small></span>
+              {btns(row)}
+            </div>
+          ))}
+        </div>
+        <div className="tr-mp-foot"><Item it={back} i={at('back')} nav={m.nav} /></div>
+      </div>
+      <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Action'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
+    </div>
+  );
+}

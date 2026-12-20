@@ -3,7 +3,7 @@
 
 const hasLocation = () => typeof location !== 'undefined' && !!location && !!location.host;
 
-function resolveUrls(url) {
+export function resolveUrls(url) {
   // -> { ws: 'ws(s)://host/mp', http: 'http(s)://host' | null }
   if (url) {
     const u = new URL(url);
@@ -41,6 +41,7 @@ export function createNet(opts = {}) {
     id: null,
     code: null,
     peers: [],
+    /** @type {any} room state the host shares: settings, locked, vote, and the server-owned quick / stopped */
     room: {},
     ping: null, // last measured round trip in ms
 
@@ -60,6 +61,33 @@ export function createNet(opts = {}) {
      */
     host({ name, meta, auth } = {}) {
       return connect({ t: 'host', name, meta: meta || {}, ...(auth ? { auth } : {}) });
+    },
+    /**
+     * Quick race: a seat in an open public room (or a new one, as its host). Only relays whose /mp/info lists
+     * 'quick' know it (see features()).
+     * @param {{ name?: string, meta?: Record<string, unknown>, auth?: string, mode?: 'casual' | 'ranked' }} [opts]
+     */
+    quick({ name, meta, auth, mode } = {}) {
+      return connect({ t: 'quick', name, meta: meta || {}, mode: mode === 'ranked' ? 'ranked' : 'casual', ...(auth ? { auth } : {}) });
+    },
+    /** What the relay does beyond rooms: ['quick', 'presence', 'party'] on the Node relay, [] on the hosted one. */
+    async features() {
+      if (featureCache) return featureCache;
+      const base = resolveUrls(opts.url).http;
+      if (!base) return [];
+      try {
+        const res = await fetch(`${base}/mp/info`);
+        const info = res.ok ? await res.json() : null;
+        featureCache = info && Array.isArray(info.features) ? info.features.map(String) : [];
+      } catch {
+        return [];
+      }
+      return featureCache;
+    },
+    /** Ask a friend (player id) into this room. Needs a profile; answered by 'invited' { to, ok }. */
+    invite(playerId) {
+      if (!net.connected || !playerId) return false;
+      return raw({ t: 'invite', to: String(playerId) });
     },
     /** @param {string} code @param {{ name?: string, meta?: Record<string, unknown>, auth?: string }} [opts] */
     join(code, { name, meta, auth } = {}) {
@@ -156,6 +184,20 @@ export function createNet(opts = {}) {
   };
 
   let pendingReject = null;
+  /** @type {string[] | null} */
+  let featureCache = null;
+
+  /** room state from the server: a public room's countdown is turned into a local deadline (Date.now() based) */
+  function roomIn(room) {
+    /** @type {any} */
+    const r = room && typeof room === 'object' ? { ...room } : {};
+    if (r.quick && typeof r.quick === 'object') {
+      const q = { ...r.quick };
+      q.startsAt = Number.isFinite(q.startsIn) ? Date.now() + q.startsIn : null;
+      r.quick = q;
+    }
+    return r;
+  }
 
   function emit(event, ...args) {
     const set = listeners.get(event);
@@ -225,7 +267,8 @@ export function createNet(opts = {}) {
     const base = resolveUrls(opts.url).ws;
     // The route in the query lets the hosted relay (cloud/) pick the room's object before the first
     // frame; the LAN relay ignores it.
-    const target = base && (hello.t === 'join' ? `${base}?join=${encodeURIComponent(String(hello.code ?? '').trim().toUpperCase())}` : `${base}?host=1`);
+    const target = base && (hello.t === 'join' ? `${base}?join=${encodeURIComponent(String(hello.code ?? '').trim().toUpperCase())}`
+      : hello.t === 'quick' ? `${base}?quick=1` : `${base}?host=1`);
     if (!WS || !target) return Promise.reject(new Error('Multiplayer is not available here.'));
 
     return new Promise((resolve, reject) => {
@@ -299,11 +342,24 @@ export function createNet(opts = {}) {
             net.isHost = net.peers.some((p) => p.id === net.id && p.isHost);
             emit('peers', net.peers);
             break;
-          case 'room':
+          case 'room': {
             // The host is the only writer and already holds what it sent (setRoomState is optimistic). Its echo can
-            // be older than the host's latest pick (two quick clicks), so the host keeps its own copy.
-            if (!net.isHost) net.room = m.room || {};
+            // be older than the host's latest pick (two quick clicks), so the host keeps its own copy, except for
+            // the parts only the server writes (a public room's countdown, a race stopped by a host leaving).
+            const r = roomIn(m.room);
+            if (!net.isHost) net.room = r;
+            else {
+              const own = { ...net.room };
+              if ('quick' in r) own.quick = r.quick;
+              if ('stopped' in r) own.stopped = r.stopped;
+              if (r.locked !== true && net.room.locked === true) own.locked = r.locked; // unlocked by the server
+              net.room = own;
+            }
             emit('room', net.room);
+            break;
+          }
+          case 'invited':
+            emit('invited', { to: String(m.to || ''), ok: !!m.ok });
             break;
           case 'welcome':
             if (settled) break;
@@ -315,7 +371,7 @@ export function createNet(opts = {}) {
             net.code = m.code;
             net.isHost = !!m.isHost;
             net.peers = m.peers || [];
-            net.room = m.room || {};
+            net.room = roomIn(m.room);
             startPing();
             resolve({ code: m.code });
             emit('peers', net.peers);

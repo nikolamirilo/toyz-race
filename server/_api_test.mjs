@@ -320,9 +320,9 @@ if (!DB_URL) {
 
   await test('migrations create the tables once', async () => {
     const tables = (await sql`select table_name from information_schema.tables where table_schema = ${schema} order by 1`).map((r) => r.table_name);
-    assert.deepEqual(tables, ['drop_events', 'garage', 'lap_records', 'match_entries', 'matches', 'player_saves', 'players', 'schema_migrations']);
+    assert.deepEqual(tables, ['drop_events', 'friend_links', 'garage', 'lap_records', 'match_entries', 'matches', 'player_saves', 'players', 'schema_migrations']);
     assert.deepEqual(await migrate(sql), []);
-    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 5);
+    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 6);
   });
 
   let ana, bo;
@@ -755,6 +755,112 @@ if (!DB_URL) {
       } finally {
         relay.close();
         await new Promise((r) => server.close(() => r(undefined)));
+      }
+    });
+    await test('friends: a request, taking it, the recent players, removing; and the relay: status, invites, a party', async () => {
+      const una = await mk('Una'), vic = await mk('Victor'), wes = await mk('Wes');
+      const F = (who) => D.call('GET', '/api/me/friends', { token: who.token });
+      // by name (any case, spaces ignored), then the other side takes it by asking back
+      let r = await D.call('POST', '/api/me/friends', { token: una.token, body: { name: ' victor ' } });
+      assert.deepEqual([r.status, r.body.state, r.body.id], [200, 'sent', vic.id]);
+      r = await D.call('POST', '/api/me/friends', { token: una.token, body: { name: 'victor' } });
+      assert.equal(r.body.state, 'sent', 'asking twice changes nothing');
+      assert.deepEqual((await F(vic)).body.friends, [{ id: una.id, name: 'Una', state: 'received' }]);
+      r = await D.call('POST', '/api/me/friends', { token: vic.token, body: { id: una.id } });
+      assert.equal(r.body.state, 'friends');
+      assert.deepEqual((await F(una)).body.friends, [{ id: vic.id, name: 'Victor', state: 'friends' }]);
+      assert.deepEqual(await D.api.friendIds(una.id), [vic.id]);
+      assert.equal((await D.call('POST', '/api/me/friends', { token: una.token, body: { name: 'nobody-at-all' } })).status, 404);
+      assert.equal((await D.call('POST', '/api/me/friends', { token: una.token, body: { name: 'Una' } })).status, 400);
+      assert.equal((await D.call('POST', '/api/me/friends', { token: una.token, body: {} })).status, 400);
+      assert.equal((await D.call('GET', '/api/me/friends')).status, 401);
+      // a race together puts Wes on Una's "recent" list (and Victor, a friend already, not)
+      await D.api.recordMatch({ roomCode: 'FRND', startedAt: new Date(), trackId: 'garden', laps: 1, difficulty: 1, entries: [
+        { playerId: una.id, name: 'Una', isBot: false, carId: 'pipsqueak', finished: true },
+        { playerId: wes.id, name: 'Wes', isBot: false, carId: 'pipsqueak', finished: true },
+        { playerId: vic.id, name: 'Victor', isBot: false, carId: 'pipsqueak', finished: true },
+        { playerId: null, name: 'Bot', isBot: true, carId: 'pipsqueak', finished: true }] });
+      assert.deepEqual((await F(una)).body.recent, [{ id: wes.id, name: 'Wes' }]);
+
+      // the relay: presence for friends, a room invite, a party that goes into a Quick race together
+      const server = http.createServer();
+      const relay = attachRelay(server, { path: '/mp', authenticate: D.api.authenticate, onResult: D.api.recordMatch, friendsOf: D.api.friendIds });
+      await new Promise((res) => server.listen(0, '127.0.0.1', () => res(undefined)));
+      const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+      const sock = async (first) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/mp`);
+        const inbox = [];
+        ws.on('message', (d) => inbox.push(JSON.parse(d.toString())));
+        await new Promise((res, j) => { ws.once('open', res); ws.once('error', j); });
+        ws.send(JSON.stringify(first));
+        const next = async (pred, ms = 3000) => {
+          for (let i = 0; i < ms / 20; i++) { const k = inbox.findIndex(pred); if (k >= 0) return inbox.splice(k, 1)[0]; await new Promise((res) => setTimeout(res, 20)); }
+          return null;
+        };
+        return { ws, inbox, next, send: (o) => ws.send(JSON.stringify(o)) };
+      };
+      try {
+        const pu = await sock({ t: 'hello', auth: una.token });
+        const first = await pu.next((m) => m.t === 'presence');
+        assert.deepEqual(first.friends, { [vic.id]: 'offline' });
+        const pv = await sock({ t: 'hello', auth: vic.token });
+        assert.deepEqual((await pv.next((m) => m.t === 'presence')).friends, { [una.id]: 'online' });
+        assert.ok(await pu.next((m) => m.t === 'presence' && m.friends[vic.id] === 'online'), 'Una sees Victor come online');
+        const anon = await sock({ t: 'hello', auth: 'not-a-real-token-at-all-000' });
+        assert.ok((await anon.next((m) => m.t === 'presence')).off, 'no profile: nothing to show');
+        // Victor opens a room: Una sees him in a lobby, then racing
+        const room = await sock({ t: 'host', name: 'V', meta: {}, auth: vic.token });
+        const w = await room.next((m) => m.t === 'welcome');
+        assert.ok(await pu.next((m) => m.t === 'presence' && m.friends[vic.id] === 'lobby'));
+        room.send({ t: 'invite', to: una.id });
+        const inv = await pu.next((m) => m.t === 'invite');
+        assert.deepEqual([inv.from.id, inv.from.name, inv.code], [vic.id, 'Victor', w.code]);
+        assert.deepEqual(await room.next((m) => m.t === 'invited'), { t: 'invited', to: una.id, ok: true });
+        await new Promise((res) => setTimeout(res, 1100));
+        room.send({ t: 'invite', to: wes.id }); // not a friend
+        assert.equal((await room.next((m) => m.t === 'invited')).ok, false);
+        room.send({ t: 'room', patch: { locked: true } });
+        assert.ok(await pu.next((m) => m.t === 'presence' && m.friends[vic.id] === 'racing'));
+        room.ws.close();
+        assert.ok(await pu.next((m) => m.t === 'presence' && m.friends[vic.id] === 'online'));
+        // a party: only friends can be asked; a stale invite cannot be taken
+        pu.send({ t: 'party-invite', to: wes.id });
+        pv.send({ t: 'party-join', leader: una.id });
+        assert.ok(await pv.next((m) => m.t === 'party-error'), 'no invite yet');
+        await new Promise((res) => setTimeout(res, 600));
+        pu.send({ t: 'party-invite', to: vic.id });
+        const pinv = await pv.next((m) => m.t === 'party-invite');
+        assert.deepEqual(pinv.from, { id: una.id, name: 'Una' });
+        await new Promise((res) => setTimeout(res, 600));
+        pv.send({ t: 'party-join', leader: una.id });
+        const pa = await pu.next((m) => m.t === 'party' && m.party);
+        assert.deepEqual([pa.party.leader, pa.party.members.map((x) => x.id)], [una.id, [una.id, vic.id]]);
+        assert.ok(await pv.next((m) => m.t === 'party' && m.party && m.party.members.length === 2));
+        // the leader takes the party into a Quick race: Victor is told where to go, his seat is kept
+        const q = await sock({ t: 'quick', name: 'U', meta: {}, auth: una.token });
+        const qw = await q.next((m) => m.t === 'welcome');
+        assert.ok(qw && qw.room.quick && qw.room.quick.mode === 'casual' && qw.isHost);
+        const go = await pv.next((m) => m.t === 'party-go');
+        assert.equal(go.code, qw.code);
+        assert.equal(relay.rooms.get(qw.code).held.has(vic.id), true);
+        const vq = await sock({ t: 'join', code: go.code, name: 'V', meta: {}, auth: vic.token });
+        assert.ok(await vq.next((m) => m.t === 'welcome'));
+        await new Promise((res) => setTimeout(res, 100));
+        assert.equal(relay.rooms.get(qw.code).held.size, 0, 'the kept seat is taken');
+        // leaving the party: it ends (one player is no party)
+        pv.send({ t: 'party-leave' });
+        assert.ok(await pu.next((m) => m.t === 'party' && m.party === null));
+        assert.equal(relay.parties.size, 0);
+        // removing a friend, and the relay reads the list again
+        assert.equal((await D.call('DELETE', '/api/me/friends/' + vic.id, { token: una.token })).status, 204);
+        assert.deepEqual((await F(vic)).body.friends, []);
+        pu.send({ t: 'friends' });
+        assert.ok(await pu.next((m) => m.t === 'presence' && m.full && !(vic.id in m.friends)));
+        assert.ok(await pv.next((m) => m.t === 'presence' && m.full && !(una.id in m.friends)), 'the other side hears it too');
+        for (const x of [pu, pv, anon, q, vq]) x.ws.close();
+      } finally {
+        relay.close();
+        await new Promise((res) => server.close(() => res(undefined)));
       }
     });
     await D.stop();

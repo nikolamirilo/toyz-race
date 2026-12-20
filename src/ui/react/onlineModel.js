@@ -25,9 +25,9 @@ const draftName = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g
 
 /**
  * @param {any} m the menu model (menuModel.js)
- * @param {{ online: ReturnType<typeof import('../../online/index.js').createOnline>, store: any, bump: () => void }} ctx
+ * @param {{ online: ReturnType<typeof import('../../online/index.js').createOnline>, store: any, bump: () => void, presence?: any }} ctx
  */
-export function attachOnline(m, { online, store, bump }) {
+export function attachOnline(m, { online, store, bump, presence = null }) {
   const { sel, settings, tracks } = m;
   const h = m.handlers;
 
@@ -195,7 +195,7 @@ export function attachOnline(m, { online, store, bump }) {
    * A player without a name chooses one before the main menu (first start), the leaderboards or multiplayer.
    * Returns true when the name screen was opened in place of `dest`; the player goes on to `dest` once the name is
    * saved. Not asked while offline or on a server without leaderboards, where no name can be given out.
-   * @param {'main' | 'boards' | 'mp' | 'garage' | 'matches'} dest
+   * @param {'main' | 'boards' | 'mp' | 'garage' | 'matches' | 'friends'} dest
    * @param {{ index?: number }} [opts] passed to go(dest)
    */
   m.askName = (dest, opts) => {
@@ -214,6 +214,7 @@ export function attachOnline(m, { online, store, bump }) {
     if (dest === 'boards') m.openBoards();
     else if (dest === 'garage') m.openGarage();
     else if (dest === 'matches') m.openMatches(destOpts && destOpts.from);
+    else if (dest === 'friends') m.openFriends(destOpts && destOpts.from);
     else m.go(dest, destOpts || {});
   };
   /** Only on the first start, and only when the server cannot give a name right now: play, choose a name later. */
@@ -464,6 +465,117 @@ export function attachOnline(m, { online, store, bump }) {
     bump();
   };
   m.backs.matches = () => m.go(mh.returnTo);
+
+  // ---------------------------------------------------------------- friends and the party (multiplayer builds)
+  /** friends screen */
+  const fr = m.fr = {
+    returnTo: 'mp',
+    loading: false,
+    err: '',
+    /** @type {{ id: string, name: string, state: 'friends' | 'sent' | 'received' }[]} */
+    list: [],
+    /** @type {{ id: string, name: string }[]} players from the last races who are not friends yet */
+    recent: [],
+    draft: '',
+    msg: '',
+    msgErr: false,
+    busy: false,
+    req: 0,
+  };
+  m.presence = presence;
+  m.refs.friendInput = null;
+  const frSay = (text, err) => { fr.msg = text || ''; fr.msgErr = !!err; bump(); };
+  const loadFriends = async () => {
+    const req = ++fr.req;
+    if (isOffline()) { fr.loading = false; fr.err = "You're offline. Friends need a network connection."; bump(); return; }
+    fr.loading = true;
+    fr.err = '';
+    bump();
+    const r = await online.friends();
+    if (req !== fr.req) return;
+    fr.loading = false;
+    if (r.ok) {
+      const order = { received: 0, friends: 1, sent: 2 };
+      fr.list = r.friends.slice().sort((a, b) => order[a.state] - order[b.state] || String(a.name).localeCompare(String(b.name)));
+      fr.recent = r.recent;
+    } else fr.err = r.error === 'offline' ? "Can't reach the server. Try again." : r.message;
+    bump();
+  };
+  m.loadFriends = loadFriends;
+  m.openFriends = (from) => {
+    if (m.askName('friends', { from })) return;
+    // the lobby stays open behind this screen: the room keeps running
+    fr.returnTo = from || 'mp';
+    fr.msg = '';
+    m.go('friends', { index: 0 });
+    loadFriends();
+  };
+  m.backs.friends = () => {
+    if (fr.returnTo === 'lobby' && m.mp.active) m.go('lobby', { index: 0 });
+    else m.go(fr.returnTo === 'lobby' ? 'mp' : fr.returnTo);
+  };
+  m.setFriendDraft = (v) => {
+    fr.draft = String(v == null ? '' : v).slice(0, 16);
+    if (fr.msg) { fr.msg = ''; bump(); }
+  };
+  const changedFriends = () => { if (presence) presence.refresh(); return loadFriends(); };
+  /** add by the name typed in, or by id (a recent player, or taking a request) */
+  m.addFriend = async (id) => {
+    if (fr.busy) return;
+    let body;
+    if (id) body = { id };
+    else {
+      const input = m.refs.friendInput;
+      if (input) fr.draft = String(input.value || '').slice(0, 16);
+      const name = fr.draft.trim();
+      if (name.length < 2) return frSay('Type the driver name of a friend.', true);
+      body = { name };
+    }
+    fr.busy = true;
+    bump();
+    const r = await online.addFriend(body);
+    fr.busy = false;
+    if (!r.ok) return frSay(r.message || 'Could not add that driver.', true);
+    const f = r.friend || {};
+    if (!id) fr.draft = '';
+    frSay(f.state === 'friends' ? f.name + ' is your friend now.' : 'Request sent to ' + f.name + '. You are friends once they add you too.', false);
+    await changedFriends();
+    return undefined;
+  };
+  m.removeFriend = async (id) => {
+    const f = fr.list.find((x) => x.id === id);
+    if (!f || fr.busy) return;
+    fr.busy = true;
+    bump();
+    const r = await online.removeFriend(id);
+    fr.busy = false;
+    if (!r.ok) return frSay(r.message || 'Could not change that.', true);
+    frSay(f.state === 'friends' ? f.name + ' is no longer on your list.' : f.state === 'received' ? 'Request from ' + f.name + ' turned down.' : 'Request to ' + f.name + ' taken back.', false);
+    await changedFriends();
+    return undefined;
+  };
+  /** 'offline' | 'online' | 'lobby' | 'racing' */
+  m.friendStatus = (id) => (presence && presence.live ? presence.statusOf(id) : 'offline');
+  /** in a room right now: friends can be invited into it */
+  m.canInviteToRoom = () => !!(m.mp.active && h.onInviteFriend);
+  m.inviteToRoom = (id) => {
+    const f = fr.list.find((x) => x.id === id);
+    if (!f || !m.canInviteToRoom()) return;
+    h.onInviteFriend(id);
+    frSay('Invited ' + f.name + ' to your room.', false);
+  };
+  m.inviteToParty = (id) => {
+    const f = fr.list.find((x) => x.id === id);
+    if (!f || !presence) return;
+    presence.partyInvite(id);
+    frSay('Asked ' + f.name + ' to join your party.', false);
+  };
+  m.leaveParty = () => {
+    if (!presence || !presence.party) return;
+    presence.leaveParty();
+    frSay('You left the party.', false);
+  };
+  if (presence) presence.onChange(bump);
 
   // ---------------------------------------------------------------- the profile on another device (phase 3)
   /** `link`: a device link being opened ({ token, name, checking, err }), or null. `shown`: this device's link is on screen. */

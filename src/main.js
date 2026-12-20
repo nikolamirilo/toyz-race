@@ -12,8 +12,10 @@ import { createGraphics, createRenderer, backendName } from './core/graphics.js'
 import { createNet } from './net/index.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from './flags.js';
 import { createOnline } from './online/index.js';
+import { createPresence } from './online/presence.js';
 import { looksOnly } from './cars/tuning.js';
 import { createNameTags } from './core/nametags.js';
+import { REACTIONS, reactionKey } from './ui/reactions.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
 import { powerFor, colorOf } from './race/powers.js';
@@ -67,6 +69,8 @@ const ghosts = createGhosts(scene);
 const progress = createProgress({ cars: CARS, tracks: TRACKS });
 // Player profile, lap uploads and leaderboards (docs/DATABASE.md); the API is /api on this page's origin.
 const online = ONLINE ? createOnline({ version: APP_VERSION }) : null;
+// friends' status, invites and the party: one more socket to the relay, open while there is a profile
+const presence = ONLINE && MULTIPLAYER ? createPresence({ url: import.meta.env.VITE_RELAY_URL || undefined, getToken: () => online.authToken }) : null;
 let basePixelRatio = 1;
 // Adaptive resolution: drops the render scale when frames run long, probes back up when there is headroom.
 const perf = createPerf({
@@ -78,7 +82,9 @@ const perf = createPerf({
 });
 // Optional frame-rate limit (settings): draws on every n-th screen refresh so frame times stay even.
 const frameCap = createFrameCap();
-const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 8, difficulty: 1, bots: 7 }, peerIds: [], names: {}, chatAt: 0 };
+const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 8, difficulty: 1, bots: 7 }, peerIds: [], names: {}, chatAt: 0,
+  // the vote for the next track: the host's tally (peer id -> track id), this player's pick, when a private room starts
+  votes: {}, myVote: null, goAt: 0, hostId: null, stoppedSeen: 0, reactAt: 0, reactSeen: {} };
 const CHAT_MAX = 200; // characters per chat message
 
 const input = createInput();
@@ -751,6 +757,9 @@ function onRaceOver(standings) {
           finished: !!s.finished, estimated: !!s.estimated, finishMs: ms(s.finishTime), bestLapMs: ms(s.bestLap), lapsDone: s.lapsDone | 0 };
       }),
     });
+    // the race is saved: the room opens again and everybody votes for the next track
+    net.setRoomState({ locked: false });
+    newVote(game.track.id);
   }
   if (prog && prog.rewards.length) {
     const tier = { gold: 3, silver: 2, bronze: 1 }[prog.medal] || 3;
@@ -760,7 +769,7 @@ function onRaceOver(standings) {
   closeOverlay();
   ui.showResults({
     standings, mode: cfg.mode, trackName: game.track.name, trackId: game.track.id, newRecord, championship,
-    multiplayer: MULTIPLAYER && mp.active ? { isHost: net.isHost } : undefined,
+    multiplayer: MULTIPLAYER && mp.active ? { isHost: net.isHost, public: isPublic(), vote: voteUi(), quick: quickUi() } : undefined,
     medal: prog ? prog.medal : null, rewards: prog ? prog.rewards : [], score,
     stuntBest: null,
     endedAt: game.raceEndedAt, // the results show the oil drops the server pays after this
@@ -816,7 +825,8 @@ function showLobby() {
   gameCam.resetFly();
   const settings = (net.room && net.room.settings) || mp.settings;
   mp.settings = settings;
-  ui.showLobby({ code: net.code, joinUrls: mp.joinUrls || [], isHost: net.isHost, players: lobbyPlayers(), settings, status: lobbyStatus() });
+  ui.showLobby({ code: net.code, joinUrls: mp.joinUrls || [], isHost: net.isHost, players: lobbyPlayers(), settings, status: lobbyStatus(),
+    quick: quickUi(), vote: voteUi() });
   ui.setChat({ placement: 'lobby' });
   onPreview({ screen: 'lobby', trackId: settings.trackId });
   net.joinUrls().then((urls) => { mp.joinUrls = urls; ui.updateLobby({ joinUrls: urls }); }).catch(() => {});
@@ -840,10 +850,21 @@ function mpEnter(promise) {
     mp.active = true;
     mp.peerIds = net.peers.map((p) => p.id);
     mp.names = Object.fromEntries(net.peers.map((p) => [p.id, p.name]));
+    mp.votes = {};
+    mp.myVote = null;
+    mp.goAt = 0;
+    mp.stoppedSeen = (net.room && net.room.stopped) | 0;
+    mp.hostId = (net.peers.find((p) => p.isHost) || {}).id || null;
     ui.clearChat();
-    if (net.isHost) net.setRoomState({ settings: mp.settings, locked: false });
+    if (net.isHost && isPublic()) {
+      // a new public room: the next race is on a voted track, three laps, bots in the empty seats
+      mp.settings = { trackId: TRACKS[Math.floor(Math.random() * TRACKS.length)].id, laps: QUICK_LAPS, difficulty: 1, bots: 7 };
+      net.setRoomState({ settings: mp.settings, locked: false });
+      newVote(null);
+    } else if (net.isHost) net.setRoomState({ settings: mp.settings, locked: false });
     showLobby();
-    chatSystem(net.isHost ? `Room ${net.code} is open. Chat is only for this session and is not saved.` : 'Chat is only for this session and is not saved.');
+    chatSystem(isPublic() ? 'Quick race: the race starts when the timer runs out. Vote for the track. Chat is only for this session and is not saved.'
+      : net.isHost ? `Room ${net.code} is open. Chat is only for this session and is not saved.` : 'Chat is only for this session and is not saved.');
   }).catch((e) => {
     mp.active = false;
     ui.showMpError((e && e.message) || 'Could not connect');
@@ -872,7 +893,10 @@ function mpStart(settings) {
     carId: (me.meta && me.meta.carId) || CARS[0].id, playerName: me.name || 'Host', opponents,
     net: { role: 'host', localId: net.id, remotes },
   };
-  net.setRoomState({ settings: mp.settings, locked: true });
+  mp.votes = {};
+  mp.myVote = null;
+  mp.goAt = 0;
+  net.setRoomState({ settings: mp.settings, locked: true, vote: null });
   startRace(cfg);
   net.send('start', startMsg());
 }
@@ -881,6 +905,137 @@ function mpStart(settings) {
 function startMsg() {
   const cfg = game.config;
   return { trackId: cfg.trackId, laps: cfg.laps, difficulty: cfg.difficulty, roster: game.race.getRoster() };
+}
+
+// ---- Quick race (public rooms) and the vote for the next track
+const QUICK_LAPS = 3;
+const VOTE_GO_MS = 3000; // a private room: everybody voted -> the next race starts this soon
+const QUICK_SEATS_TOTAL = 8; // cars in a public room's race: humans, then bots
+const trackName = (id) => (TRACKS.find((t) => t.id === id) || { name: id }).name;
+const isPublic = () => !!(MULTIPLAYER && net && net.room && net.room.quick);
+const hostPeer = () => (MULTIPLAYER && net ? net.peers.find((p) => p.isHost) : null) || null;
+
+/** public room: { mode, startsAt (Date.now() clock) or null while a race runs, seats } */
+function quickUi() {
+  const q = isPublic() ? net.room.quick : null;
+  return q ? { mode: q.mode === 'ranked' ? 'ranked' : 'casual', startsAt: q.startsAt || null, seats: q.seats | 0 } : null;
+}
+/** the vote as the menus show it: { options: [{ id, name, votes }], mine, go, voters, total } or null */
+function voteUi() {
+  const v = MULTIPLAYER && net && net.room ? net.room.vote : null;
+  if (!v || !Array.isArray(v.options)) return null;
+  const counts = v.counts && typeof v.counts === 'object' ? v.counts : {};
+  const options = v.options.filter((id) => TRACKS.some((t) => t.id === id)).map((id) => ({ id, name: trackName(id), votes: Math.max(0, counts[id] | 0) }));
+  return { options, mine: mp.myVote, go: !!v.go, voters: options.reduce((a, o) => a + o.votes, 0), total: net.peers.length };
+}
+function onVoteChanged() {
+  const vote = voteUi(), quick = quickUi();
+  ui.updateLobby({ vote, quick });
+  ui.updateResults({ vote, quick });
+}
+/** host: three tracks to vote on; after a race the one just raced comes first ("race again") */
+function newVote(lastTrackId) {
+  if (!net.isHost) return;
+  const pool = TRACKS.map((t) => t.id).filter((id) => id !== lastTrackId);
+  const options = lastTrackId ? [lastTrackId] : [];
+  while (options.length < 3 && pool.length) options.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  const prev = net.room && net.room.vote;
+  mp.votes = {};
+  mp.myVote = null;
+  mp.goAt = 0;
+  net.setRoomState({ vote: { n: ((prev && prev.n) | 0) + 1 + Math.floor(Math.random() * 1000), options, counts: {}, go: false } });
+  onVoteChanged();
+}
+/** host: count the votes of the players still here and tell everybody; a private room starts once all voted */
+function publishVote() {
+  const v = net.room && net.room.vote;
+  if (!net.isHost || !v) return;
+  const here = new Set(net.peers.map((p) => p.id));
+  const counts = {};
+  for (const [pid, t] of Object.entries(mp.votes)) if (here.has(pid) && v.options.includes(t)) counts[t] = (counts[t] | 0) + 1;
+  const all = net.peers.length > 0 && net.peers.every((p) => v.options.includes(mp.votes[p.id]));
+  const go = !isPublic() && all;
+  if (go && !mp.goAt) mp.goAt = Date.now() + VOTE_GO_MS;
+  else if (!go) mp.goAt = 0;
+  net.setRoomState({ vote: { ...v, counts, go } });
+  onVoteChanged();
+}
+function winningTrack() {
+  const v = net.room && net.room.vote;
+  if (!v || !Array.isArray(v.options) || !v.options.length) return mp.settings.trackId;
+  let best = v.options[0], most = -1;
+  for (const id of v.options) {
+    const c = (v.counts && v.counts[id]) | 0;
+    if (c > most) { most = c; best = id; }
+  }
+  return best;
+}
+function vote(trackId) {
+  if (!MULTIPLAYER || !mp.active) return;
+  const v = net.room && net.room.vote;
+  if (!v || !v.options.includes(trackId)) return;
+  mp.myVote = trackId;
+  if (net.isHost) {
+    mp.votes[net.id] = trackId;
+    publishVote();
+  } else {
+    const h = hostPeer();
+    if (h) net.send('vote', { trackId, n: v.n }, h.id);
+    onVoteChanged();
+  }
+}
+/** host: the timer ran out (public) or everybody voted (private): race on the winning track */
+function voteStart() {
+  const trackId = winningTrack();
+  const settings = isPublic()
+    ? { trackId, laps: QUICK_LAPS, difficulty: 1, bots: Math.max(0, QUICK_SEATS_TOTAL - net.peers.length) }
+    : { ...mp.settings, trackId };
+  mpStart(settings);
+}
+if (MULTIPLAYER) {
+  setInterval(() => {
+    if (!mp.active || !net.connected || !net.isHost || net.room.locked) return;
+    if (game.state !== 'menu' && game.state !== 'results') return; // a race of this room runs
+    if (isPublic()) {
+      const at = net.room.quick.startsAt;
+      if (at && Date.now() >= at && net.peers.length) voteStart();
+    } else if (mp.goAt && Date.now() >= mp.goAt) voteStart();
+  }, 250);
+}
+
+// ---- reactions: keys 1-6 in a race (or the reaction button): a bubble over the car and a chat line
+function sendReaction(k) {
+  k |= 0;
+  if (!MULTIPLAYER || !mp.active || !net.connected || k < 0 || k >= REACTIONS.length) return;
+  const now = performance.now();
+  if (now - mp.reactAt < 1200) return; // one every 1.2 s
+  mp.reactAt = now;
+  net.send('react', { k });
+  showReaction(net.id, k);
+}
+function showReaction(fromId, k) {
+  k = Number.isInteger(k) ? k : -1;
+  const r = REACTIONS[k];
+  if (!r) return;
+  // three a few seconds from one player at most: more is noise
+  const now = performance.now();
+  const seen = mp.reactSeen[fromId] || (mp.reactSeen[fromId] = []);
+  while (seen.length && now - seen[0] > 4000) seen.shift();
+  if (seen.length >= 3) return;
+  seen.push(now);
+  const self = fromId === net.id;
+  const name = self ? 'You' : (net.peers.find((p) => p.id === fromId) || {}).name || mp.names[fromId] || 'Player';
+  ui.addChat({ name, text: r.text, self, react: r.color });
+  const race = game.race;
+  if (race && game.state === 'racing') {
+    let car = null;
+    if (self) car = race.player;
+    else if (race.getRoster) {
+      const row = race.getRoster().find((x) => x.netId === fromId);
+      car = row ? race.cars[row.index] : null;
+    }
+    if (car) nameTags.react(car, r.text, r.color);
+  }
 }
 
 function sendChat(text) {
@@ -919,6 +1074,14 @@ if (MULTIPLAYER) {
       audio.play('ui-move');
     } else if (type === 'lobby' && !net.isHost) {
       showLobby();
+    } else if (type === 'vote' && net.isHost && data && typeof data.trackId === 'string') {
+      const v = net.room.vote;
+      if (v && v.options.includes(data.trackId) && (data.n | 0) === v.n) {
+        mp.votes[fromId] = data.trackId;
+        publishVote();
+      }
+    } else if (type === 'react' && data) {
+      showReaction(fromId, data.k);
     }
   });
   // the relay saved the race to the match history: what it paid
@@ -939,11 +1102,46 @@ if (MULTIPLAYER) {
     for (const id of mp.peerIds) if (!ids.includes(id) && id !== net.id) chatSystem(`${mp.names[id] || 'A player'} left`);
     mp.peerIds = ids;
     for (const p of net.peers) mp.names[p.id] = p.name;
-    ui.updateLobby({ players: lobbyPlayers() });
+    // a new host (public rooms hand the room over): it takes the vote, the others tell it their pick again
+    const h = hostPeer();
+    const hid = h ? h.id : null;
+    if (hid !== mp.hostId) {
+      const was = mp.hostId;
+      mp.hostId = hid;
+      if (was && h) {
+        if (net.isHost) {
+          mp.votes = {};
+          if (mp.myVote) mp.votes[net.id] = mp.myVote;
+          if (net.room.settings) mp.settings = { ...mp.settings, ...net.room.settings };
+          chatSystem('The host left. You host the room now.');
+          if (!net.room.locked) {
+            if (net.room.vote) publishVote();
+            else if (isPublic()) newVote(null);
+          }
+          if (game.state === 'menu' && ui.isLobbyVisible()) showLobby();
+        } else {
+          chatSystem(`The host left. ${h.name || 'Another player'} hosts the room now.`);
+          if (mp.myVote && net.room.vote) net.send('vote', { trackId: mp.myVote, n: net.room.vote.n }, hid);
+        }
+      }
+    } else if (net.isHost && net.room.vote && !net.room.locked) publishVote();
+    ui.updateLobby({ players: lobbyPlayers(), isHost: net.isHost });
+    onVoteChanged();
   });
   net.on('room', (room) => {
+    if (!mp.active || !room) return;
+    // the host left in the middle of a race: it is over for everybody, back to the room
+    if ((room.stopped | 0) > mp.stoppedSeen) {
+      mp.stoppedSeen = room.stopped | 0;
+      if (game.state === 'racing' || game.state === 'paused' || game.state === 'results' || (game.race && game.race.netRole)) {
+        showLobby();
+        chatSystem('The host left, so that race was stopped.');
+        if (net.isHost && isPublic() && !room.vote) newVote(null);
+      }
+    }
+    onVoteChanged();
     // the host made these settings: its own echo would only roll the lobby back to an older pick
-    if (!mp.active || net.isHost || !room || !room.settings) return;
+    if (net.isHost || !room.settings) return;
     mp.settings = room.settings;
     ui.updateLobby({ settings: room.settings });
     if (game.state === 'menu' && ui.isLobbyVisible()) onPreview({ screen: 'lobby', trackId: room.settings.trackId });
@@ -1007,6 +1205,7 @@ const ui = createUI(document.getElementById('ui-root'), {
   items: ITEMS,
   progress,
   online,
+  presence,
   handlers: {
     onStart(config) {
       audio.unlock();
@@ -1029,6 +1228,13 @@ const ui = createUI(document.getElementById('ui-root'), {
     onQuit() { mpLeave(); toMenu('main'); },
     onLeaderboard() { if (ONLINE && !mp.active) toMenu('boards', { trackId: game.track ? game.track.id : undefined }); },
     onMpHost({ playerName, carId }) { mpEnter(net.host({ name: playerName || 'Host', meta: { carId, build: myBuild(carId, false) }, auth: mpAuth() })); },
+    onMpQuick({ playerName, carId, mode }) {
+      mpEnter(net.quick({ name: playerName || 'Player', meta: { carId, build: myBuild(carId, false) }, auth: mpAuth(), mode }));
+    },
+    onMpVote(trackId) { vote(trackId); },
+    onInviteFriend(playerId) { if (MULTIPLAYER && mp.active) net.invite(playerId); },
+    onInviteAccept(inv) { acceptInvite(inv); },
+    onReact(k) { sendReaction(k); },
     onMpJoin({ code, playerName, carId }) { mpEnter(net.join(code, { name: playerName || 'Player', meta: { carId, build: myBuild(carId, false) }, auth: mpAuth() })); },
     onMpLeave() { mpLeave(); },
     onMpCar({ carId }) { if (MULTIPLAYER && mp.active) net.setMeta({ carId, build: myBuild(carId, false) }); },
@@ -1096,12 +1302,58 @@ if (ONLINE) {
   });
 }
 
+// ---- what the relay offers beyond rooms: Quick race / Ranked ('quick'), friends ('presence'), parties ('party')
+let mpFeatures = [];
+const loadFeatures = () => (MULTIPLAYER ? net.features() : Promise.resolve([])).then((f) => {
+  mpFeatures = f;
+  ui.setMpFeatures(f);
+  return f;
+});
+const mpReady = loadFeatures();
+// asked while offline: ask again once the network is back
+if (MULTIPLAYER && typeof window !== 'undefined') window.addEventListener('online', () => { if (!mpFeatures.length) loadFeatures().then(() => { if (presence) presence.setMe(online.profile ? online.profile.id : null); }); });
+
+// ---- friends: the presence socket follows the profile; invites and the party leader's room
+/** a friend's invite (Join on the toast): a room by its code, or their party */
+function acceptInvite(inv) {
+  if (!MULTIPLAYER || !inv) return;
+  if (inv.kind === 'party') { if (presence) presence.joinParty(inv.from.id); return; }
+  if (!inv.code) return;
+  goToRoom(inv.code);
+}
+/** leave whatever runs (a race, another room) and join `code` with the car picked last */
+function goToRoom(code) {
+  if (mp.active && net.code === String(code).toUpperCase()) return;
+  if (mp.active || net.connected) mpLeave();
+  if (game.state !== 'menu') toMenu('mp');
+  ui.joinRoom(code);
+}
+if (presence) {
+  const follow = () => {
+    presence.setMe(online.profile ? online.profile.id : null);
+    if (online.profile && mpFeatures.includes('presence')) presence.start();
+    else presence.stop();
+  };
+  online.onChange(follow);
+  // the party leader started Quick race or Ranked: follow into that room (from the menus; a race of one's own ends)
+  presence.on('party-go', ({ code }) => { if (code) goToRoom(code); });
+  presence.on('party-error', ({ message }) => { if (game.state === 'menu') ui.flashMessage(message, 2500); });
+  presence.on('invite', () => audio.play('ui-select'));
+  presence.on('party-invite', () => audio.play('ui-select'));
+  net.on('invited', ({ ok }) => { if (!ok && mp.active) ui.addChat({ name: 'Room', text: 'That friend is not online right now.', system: true }); });
+  mpReady.then(follow);
+}
+
 input.onPress((code) => {
   audio.unlock();
   if (code === 'KeyM') {
     game.muted = !game.muted;
     audio.setMuted(game.muted);
     if (game.state === 'racing') ui.flashMessage(game.muted ? 'SOUND OFF' : 'SOUND ON', 900);
+    return;
+  }
+  if (MULTIPLAYER && mp.active && game.state === 'racing' && !game.overlay && reactionKey(code) >= 0) {
+    sendReaction(reactionKey(code));
     return;
   }
   if (game.state === 'racing' && !game.overlay) {

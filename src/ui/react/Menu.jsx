@@ -4,11 +4,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtTime, isTouch } from '../util.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
-import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
+import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, QUICK_CARS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { itemIconSvg, powerIconSvg } from '../gameIcons.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
-import { Boards, Profile, Garage, Matches, DropIcon } from './Online.jsx';
+import { Boards, Profile, Garage, Matches, Friends, DropIcon } from './Online.jsx';
 import { MenuIcon } from './icons.jsx';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
@@ -623,6 +623,9 @@ function Multiplayer({ m, kit }) {
   const name = onlineNames(m)
     ? kit.action('name', 'Driver name', { value: m.online.profile ? m.online.profile.name : 'Choose…', act: () => m.openProfile('mp') })
     : kit.text('name', 'Driver name', { get: () => m.settings.playerName, set: m.setPlayerName });
+  const quickOn = m.hasQuick();
+  const quick = kit.button('quick', 'Quick race', 'Race whoever is online now', () => m.mpToCar('quick'), 'tr-go', { hidden: !quickOn });
+  const ranked = kit.button('ranked', 'Ranked', m.canRanked() ? 'Win to climb from Bronze to Champion' : 'Choose a driver name to race ranked', () => (m.canRanked() ? m.mpToCar('ranked') : m.openProfile('mp')), null, { hidden: !quickOn });
   const host = kit.button('host', 'Host a game', 'Open a room, share the code', () => m.mpToCar('host'));
   const code = kit.text('code', 'Room code', {
     get: () => mp.code,
@@ -639,7 +642,9 @@ function Multiplayer({ m, kit }) {
   const back = kit.button('back', 'Back', null, () => m.backs.mp(), 'tr-small');
   const cancel = kit.button('cancel', 'Cancel', null, m.mpCancel, 'tr-small');
   const hist = kit.button('history', 'Match history', null, () => m.openMatches('mp'), 'tr-small', { hidden: !onlineNames(m) });
-  useItems(m, mp.busy ? [cancel] : [name, host, code, join, back, hist]);
+  const social = onlineNames(m) && !!m.openFriends;
+  const friends = kit.button('friends', 'Friends', null, () => m.openFriends('mp'), 'tr-small', { hidden: !social });
+  useItems(m, mp.busy ? [cancel] : [name, quick, ranked, host, code, join, back, hist, friends]);
   useLayoutEffect(() => {
     m.refs.codeInput = code.input.current;
     return () => { m.refs.codeInput = null; };
@@ -652,12 +657,14 @@ function Multiplayer({ m, kit }) {
         <div className="tr-head"><BackBtn onBack={m.back} /><h2>Multiplayer</h2><span className="tr-chip o">Up to 8</span></div>
         <div className="tr-mp-form">
           <div className="tr-rows"><Item it={name} i={0} nav={mpNav} /></div>
-          <div><Item it={host} i={1} nav={mpNav} /></div>
+          {quickOn ? <div className="tr-mp-quick"><Item it={quick} i={1} nav={mpNav} /><Item it={ranked} i={2} nav={mpNav} /></div> : null}
+          {quickOn ? <div className="tr-mp-or"><span>or with friends</span></div> : null}
+          <div><Item it={host} i={3} nav={mpNav} /></div>
           <div className="tr-mp-or"><span>or join a friend</span></div>
-          <div className="tr-rows"><Item it={code} i={2} nav={mpNav} /></div>
-          <div><Item it={join} i={3} nav={mpNav} /></div>
+          <div className="tr-rows"><Item it={code} i={4} nav={mpNav} /></div>
+          <div><Item it={join} i={5} nav={mpNav} /></div>
           <div className={cx('tr-mp-msg', mp.msg && mp.msgErr && 'err')} role="status">{msg}</div>
-          <div className="tr-mp-foot"><Item it={back} i={4} nav={mpNav} />{onlineNames(m) ? <Item it={hist} i={5} nav={mpNav} /> : null}</div>
+          <div className="tr-mp-foot"><Item it={back} i={6} nav={mpNav} />{onlineNames(m) ? <Item it={hist} i={7} nav={mpNav} /> : null}{social ? <Item it={friends} i={8} nav={mpNav} /> : null}</div>
         </div>
         <div className="tr-card tr-mp-busy">
           <div className="tr-spinner" />
@@ -690,6 +697,36 @@ function copyText(url, node, done) {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(() => done(true), fallback);
     else fallback();
   } catch { fallback(); }
+}
+
+// ---- public rooms and the track vote (the lobby and the results screen share these)
+/** re-render every `ms` while mounted: a countdown on screen */
+export function useNow(ms = 250) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+export const voteSub = (o, vote) => (o.votes ? o.votes + (o.votes === 1 ? ' vote' : ' votes') : 'No votes yet') + (vote.mine === o.id ? ' · yours' : '');
+/** the seconds until a public room's race starts, or null */
+export function startsIn(q, now) {
+  return q && q.startsAt ? Math.max(0, Math.ceil((q.startsAt - now) / 1000)) : null;
+}
+function QuickBar({ q, humans }) {
+  const now = useNow(250);
+  const left = startsIn(q, now);
+  return (
+    <div className={cx('tr-quick-bar', q.mode === 'ranked' && 'ranked')}>
+      <span className="tr-quick-mode">{q.mode === 'ranked' ? 'Ranked' : 'Quick race'}</span>
+      <span className="tr-quick-seats">{humans + ' / ' + (q.seats || humans) + ' players · bots fill the rest'}</span>
+      <b className={cx('tr-quick-t', left != null && left <= 5 && 'soon')}>{left == null ? 'Racing' : left === 0 ? 'Starting…' : 'Starts in ' + left + ' s'}</b>
+    </div>
+  );
+}
+export function VoteGo() {
+  return <div className="tr-vote-go">Everybody voted · starting</div>;
 }
 
 function Lobby({ m, kit }) {
@@ -733,21 +770,30 @@ function Lobby({ m, kit }) {
       set: (v) => m.lobbyChange('bots', v),
     }),
   ];
+  const pub = lb.quick || null; // a public room (Quick race / Ranked): the timer starts it, nobody owns the settings
+  const vote = lb.vote && lb.vote.options && lb.vote.options.length ? lb.vote : null;
+  const voteRows = vote ? vote.options.map((o, i) => kit.button('vote' + i, o.name, voteSub(o, vote), () => m.lobbyVote(o.id), cx('tr-vote', vote.mine === o.id && 'mine'))) : [];
   const start = kit.button('start', 'Start race', null, m.lobbyStart, 'tr-go');
   const car = kit.button('car', 'Change car', null, m.lobbyChangeCar, 'tr-small');
   const leave = kit.button('leave', 'Leave', null, m.lobbyLeave, 'tr-small');
-  // the two small buttons sit side by side
-  car.right = () => { m.nav.focus(m.nav.indexOf('leave')); return true; };
-  leave.left = () => { m.nav.focus(m.nav.indexOf('car')); return true; };
-  const items = isHost ? [link, ...hostRows, start, car, leave] : [link, car, leave];
+  const social = onlineNames(m) && !!m.openFriends && !!m.online.profile;
+  const invite = kit.button('invite', 'Invite friends', null, () => m.openFriends('lobby'), 'tr-small', { hidden: !social });
+  // the small buttons sit side by side
+  const foot = social ? [car, invite, leave] : [car, leave];
+  foot.forEach((b, i) => {
+    if (foot[i + 1]) b.right = () => { m.nav.focus(m.nav.indexOf(foot[i + 1].id)); return true; };
+    if (foot[i - 1]) b.left = () => { m.nav.focus(m.nav.indexOf(foot[i - 1].id)); return true; };
+  });
+  const owner = isHost && !pub;
+  const items = [link, ...voteRows, ...(owner ? [...hostRows, start] : []), ...foot];
   useItems(m, items);
   const at = (id) => items.findIndex((x) => x.id === id);
-  const off = { bind: () => ({ focused: false }) };
   const lbind = m.nav.bind(link, 0);
 
   // players: humans, then bots up to the bots setting, then open seats
   const humans = lb.players.slice(0, MAX_SEATS);
-  const bots = Math.max(0, Math.min(st.bots | 0, MAX_SEATS - humans.length));
+  // a public room's race always has QUICK_CARS cars: bots take the seats nobody sat in
+  const bots = pub ? Math.max(0, QUICK_CARS - humans.length) : Math.max(0, Math.min(st.bots | 0, MAX_SEATS - humans.length));
   const total = humans.length + bots;
   const diffLabel = (DIFFICULTIES[st.difficulty] || DIFFICULTIES[1]).label;
   const shown = touch ? Math.min(urls.length, 1) : urls.length;
@@ -768,11 +814,12 @@ function Lobby({ m, kit }) {
   for (let i = total; i < MAX_SEATS; i++) seats.push(<div className="tr-lb-p open" key={'o' + i}><span className="tr-lb-pn"><b><span>Open seat</span></b></span></div>);
 
   return (
-    <Screen name="lobby" cls={cx('tr-left', isHost && 'host')}>
+    <Screen name="lobby" cls={cx('tr-left', owner && 'host', pub && 'pub')}>
       <div className="tr-side">
         <div className="tr-head">
           <h2>Lobby</h2>
-          <span className={'tr-chip ' + (isHost ? 'y' : '')}>{isHost ? 'Host' : 'Guest'}</span>
+          {pub ? <span className="tr-chip o">{pub.mode === 'ranked' ? 'Ranked' : 'Quick race'}</span>
+            : <span className={'tr-chip ' + (isHost ? 'y' : '')}>{isHost ? 'Host' : 'Guest'}</span>}
           <span className="tr-lb-status" style={status ? undefined : { display: 'none' }}>{status}</span>
         </div>
         <div className="tr-lb-a">
@@ -794,25 +841,32 @@ function Lobby({ m, kit }) {
             </div>
           </div>
           <div className="tr-card tr-lb-players">
+            {pub ? <QuickBar q={pub} humans={humans.length} /> : null}
             <h3><span>Starting grid</span><span>{humans.length + (humans.length === 1 ? ' player' : ' players') + (bots ? ' + ' + bots + (bots === 1 ? ' bot' : ' bots') : '') + ' · ' + total + (total === 1 ? ' car' : ' cars')}</span></h3>
             <div className="tr-lb-grid">{seats}</div>
           </div>
         </div>
-        <div className="tr-lb-b">
-          <div className="tr-rows tr-cells">{hostRows.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={isHost ? m.nav : off} />)}</div>
+        <div className={cx('tr-lb-b', pub && 'pub', owner && 'owner')}>
+          {vote ? (
+            <div className="tr-card tr-vote-card">
+              <h3><span>{pub ? 'Vote for the track' : 'Next track'}</span><span>{vote.voters + ' / ' + vote.total + ' voted'}</span></h3>
+              <div className="tr-vote-rows">{voteRows.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={m.nav} />)}</div>
+              {vote.go ? <VoteGo /> : null}
+            </div>
+          ) : null}
+          {owner ? <div className="tr-rows tr-cells">{hostRows.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={m.nav} />)}</div> : null}
           <div className="tr-card tr-lb-guest">
             <div className="tr-td-meta">
-              <div className="tr-meta"><small>Track</small><b>{trackName}</b></div>
+              <div className="tr-meta"><small>Track</small><b>{pub && vote ? 'By vote' : trackName}</b></div>
               <div className="tr-meta"><small>Laps</small><b>{String(st.laps)}</b></div>
               <div className="tr-meta"><small>Difficulty</small><b>{diffLabel}</b></div>
-              <div className="tr-meta"><small>Bots</small><b>{st.bots ? 'Up to ' + st.bots : 'None'}</b></div>
+              <div className="tr-meta"><small>Bots</small><b>{pub ? 'Fill to ' + QUICK_CARS : st.bots ? 'Up to ' + st.bots : 'None'}</b></div>
             </div>
-            <div className="tr-lb-wait">Waiting for host<i>.</i><i>.</i><i>.</i></div>
+            <div className="tr-lb-wait">{pub ? (pub.startsAt ? 'The race starts on its own' : 'A race is running') : 'Waiting for host'}<i>.</i><i>.</i><i>.</i></div>
           </div>
-          <div><Item it={start} i={at('start')} nav={isHost ? m.nav : off} /></div>
+          {owner ? <div><Item it={start} i={at('start')} nav={m.nav} /></div> : null}
           <div className="tr-lb-foot">
-            <Item it={car} i={at('car')} nav={m.nav} />
-            <Item it={leave} i={at('leave')} nav={m.nav} />
+            {foot.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={m.nav} />)}
           </div>
         </div>
       </div>
@@ -822,7 +876,7 @@ function Lobby({ m, kit }) {
 }
 
 // ================================================================ layer
-const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile, garage: Garage, matches: Matches } : null) };
+const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile, garage: Garage, matches: Matches, ...(MULTIPLAYER ? { friends: Friends } : null) } : null) };
 
 /**
  * The player's oil drops, top right on every menu screen but the title (online builds with a name). It bumps and

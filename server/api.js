@@ -19,9 +19,12 @@
 //   POST   /api/me/garage/buy  { carId, slot, id }   spend drops on a part, a power or a car's paint shop
 //   PUT    /api/me/garage/:carId { build }  fit parts the player owns
 //   POST   /api/me/claims      { claims }   drops for single-player races, reported by the game (capped a day)
+//   GET    /api/me/friends                  friends and open requests, and players from the last races
+//   POST   /api/me/friends     { name } | { id }   ask to be friends (or take their request)
+//   DELETE /api/me/friends/:id              remove a friend, turn down or take back a request
 //
-// Two functions for the relay (server/relay.js), which writes multiplayer races: authenticate(token) and
-// recordMatch(result).
+// Functions for the relay (server/relay.js), which writes multiplayer races: authenticate(token), recordMatch(result)
+// and friendIds(playerId) (for online status, invites and parties).
 //
 // An error answers { error: 'code', message: 'Text for the player' } with a fitting status.
 
@@ -57,7 +60,12 @@ const DEFAULT_LIMITS = {
   buysPerMinute: 30, // garage purchases and changes, per profile
   savesPerMinute: 12, // cloud saves, per profile
   claimsPerMinute: 10, // single-player reward reports, per profile
+  friendAddsPerHour: 40, // friend requests sent, per profile
 };
+/** friends and open requests one profile can have */
+export const FRIENDS_MAX = 100;
+/** players from the last races offered as friends */
+const RECENT_MATCHES = 10;
 
 class HttpError extends Error {
   /**
@@ -184,6 +192,7 @@ function send(req, res, status, body, headers) {
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest();
 const isUniqueViolation = (e) => !!e && e.code === '23505';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // the database is away: connection refused / reset / timed out, or PostgreSQL shutting down or starting up
 const isDbDown = (e) => !!e && (/^(ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|CONNECT_TIMEOUT|CONNECTION_)/.test(String(e.code)) || /^(57P0|08)/.test(String(e.code)));
 
@@ -542,6 +551,71 @@ export function createApi(opts = {}) {
         }];
       },
     },
+    // ---------------------------------------------------------------- friends
+    {
+      method: 'GET', re: /^\/me\/friends$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const friends = await sql`
+          select f.friend_id as id, x.name, f.state from friend_links f join players x on x.id = f.friend_id
+          where f.player_id = ${p.id} and not x.banned order by f.state = 'received' desc, lower(x.name)`;
+        // the humans of the last races, who are not on the list yet
+        const recent = await sql`
+          select distinct on (e.player_id) e.player_id as id, x.name, m.id as match_id
+          from (select match_id from match_entries where player_id = ${p.id} order by match_id desc limit ${RECENT_MATCHES}) mine
+          join matches m on m.id = mine.match_id
+          join match_entries e on e.match_id = m.id
+          join players x on x.id = e.player_id
+          where e.player_id <> ${p.id} and not x.banned
+            and not exists (select 1 from friend_links f where f.player_id = ${p.id} and f.friend_id = e.player_id)
+          order by e.player_id, m.id desc`;
+        recent.sort((a, b) => Number(b.match_id) - Number(a.match_id));
+        return [200, { friends: friends.map((r) => ({ id: r.id, name: r.name, state: r.state })), recent: recent.slice(0, 20).map((r) => ({ id: r.id, name: r.name })) }];
+      },
+    },
+    {
+      method: 'POST', re: /^\/me\/friends$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const body = await readJson(req, 4096);
+        let other = null;
+        if (body && typeof body.id === 'string' && UUID_RE.test(body.id)) {
+          [other] = await sql`select id, name, banned from players where id = ${body.id}`;
+        } else if (body && typeof body.name === 'string' && body.name.trim()) {
+          const key = body.name.trim().toLowerCase().replace(/[ ._-]/g, '');
+          [other] = await sql`select id, name, banned from players where name_key = ${key}`;
+        } else throw new HttpError(400, 'bad_request', 'Enter a driver name.');
+        if (!other || other.banned) throw new HttpError(404, 'not_found', 'No driver with that name.');
+        if (other.id === p.id) throw new HttpError(400, 'self', 'That is you.');
+        const out = await sql.begin(async (tx) => {
+          await tx`select 1 from players where id in (${p.id}, ${other.id}) for update`; // one change of a link at a time
+          const [mine] = await tx`select state from friend_links where player_id = ${p.id} and friend_id = ${other.id}`;
+          if (mine && mine.state === 'friends') return { state: 'friends' };
+          if (mine && mine.state === 'sent') return { state: 'sent' };
+          if (mine && mine.state === 'received') {
+            // they asked first: this takes it
+            await tx`update friend_links set state = 'friends' where (player_id = ${p.id} and friend_id = ${other.id}) or (player_id = ${other.id} and friend_id = ${p.id})`;
+            return { state: 'friends' };
+          }
+          const wait = limiter.hit('friend:' + p.id, L.friendAddsPerHour, 3600000);
+          if (wait) throw slowDown(wait, 'You sent a lot of friend requests. Try again later.');
+          const [{ n }] = await tx`select count(*)::int as n from friend_links where player_id = ${p.id}`;
+          const [{ m: theirs }] = await tx`select count(*)::int as m from friend_links where player_id = ${other.id}`;
+          if (n >= FRIENDS_MAX || theirs >= FRIENDS_MAX) throw new HttpError(409, 'friends_full', `A friend list holds ${FRIENDS_MAX} drivers at most.`);
+          await tx`insert into friend_links (player_id, friend_id, state) values (${p.id}, ${other.id}, 'sent'), (${other.id}, ${p.id}, 'received')`;
+          return { state: 'sent' };
+        });
+        return [200, { id: other.id, name: other.name, state: out.state }];
+      },
+    },
+    {
+      method: 'DELETE', re: /^\/me\/friends\/([0-9a-f-]{36})$/,
+      async run({ req, m }) {
+        const p = await whoIs(req, true);
+        await sql`delete from friend_links where (player_id = ${p.id} and friend_id = ${m[1]}) or (player_id = ${m[1]} and friend_id = ${p.id})`;
+        return [204];
+      },
+    },
     // ---------------------------------------------------------------- cloud save (phase 3)
     {
       method: 'GET', re: /^\/me\/save$/,
@@ -653,6 +727,13 @@ export function createApi(opts = {}) {
   ];
 
   // ---------------------------------------------------------------- for the relay
+  /** The ids of a player's friends (both sides agreed), for the relay's online status, invites and parties. */
+  async function friendIds(playerId) {
+    if (!ready || typeof playerId !== 'string' || !UUID_RE.test(playerId)) return [];
+    const rows = await sql`select friend_id from friend_links where player_id = ${playerId} and state = 'friends'`;
+    return rows.map((r) => r.friend_id);
+  }
+
   /** The profile behind a token, for a player joining a multiplayer room: { id, name }, or null. */
   async function authenticate(token) {
     if (!ready || typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(token)) return null;
@@ -760,6 +841,7 @@ export function createApi(opts = {}) {
     close,
     authenticate,
     recordMatch,
+    friendIds,
     get ready() { return ready; },
     sql,
   };

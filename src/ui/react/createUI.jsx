@@ -22,10 +22,10 @@ import { Menu } from './Menu.jsx';
 import { Hud } from './Hud.jsx';
 import { Touch } from './Touch.jsx';
 import { createOverlays, Pause, Results } from './Overlays.jsx';
-import { createChat, MpLayer } from './Chat.jsx';
+import { createChat, MpLayer, InviteToasts } from './Chat.jsx';
 import { PwaLayer } from '../../pwa/PwaLayer.jsx';
 
-function App({ hub, menu, overlays, chat, kit, bump, onMount, online }) {
+function App({ hub, menu, overlays, chat, kit, bump, onMount, online, presence, handlers }) {
   useStore(hub);
   const hudRef = useRef(null);
   const fxRef = useRef(null);
@@ -42,17 +42,19 @@ function App({ hub, menu, overlays, chat, kit, bump, onMount, online }) {
       <Pause pause={overlays.pause} kit={kit} />
       <Results results={overlays.results} kit={kit} online={online} />
       <PwaLayer menu={menu} overlays={overlays} />
+      {presence ? <InviteToasts presence={presence} handlers={handlers} /> : null}
     </div>
   );
 }
 
 /** progress: the integrator's medals / unlocks / paints object (CONTRACT-FEEL.md 5.3); may be absent — then nothing is locked. */
 /** online: the online client (src/online/index.js) in a build with the ONLINE flag; absent — no leaderboards, no profile. */
+/** presence: friends' status, invites and the party (src/online/presence.js); absent — no friends screen. */
 /**
  * @param {HTMLElement} root
- * @param {{ tracks?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any, online?: any }} [opts]
+ * @param {{ tracks?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any, online?: any, presence?: any }} [opts]
  */
-export function createUI(root, { tracks = [], cars = [], items = [], handlers = {}, progress = null, online = null } = {}) {
+export function createUI(root, { tracks = [], cars = [], items = [], handlers = {}, progress = null, online = null, presence = null } = {}) {
   // Headless (node) fallback: same API, no DOM.
   if (typeof document === 'undefined' || !root) return createHeadlessUI();
   const store = createStore();
@@ -76,7 +78,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   };
 
   let touchc = null;
-  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress, online });
+  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress, online, presence });
   const overlays = createOverlays({ handlers, bump });
   const { pause, results } = overlays;
   const sound = (n) => { if (handlers.onUiSound) handlers.onUiSound(n); };
@@ -90,7 +92,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   };
 
   const reactRoot = createRoot(root);
-  flushSync(() => reactRoot.render(<App hub={hub} menu={menu} overlays={overlays} chat={chat} kit={kit} bump={bump} onMount={onMount} online={online} />));
+  flushSync(() => reactRoot.render(<App hub={hub} menu={menu} overlays={overlays} chat={chat} kit={kit} bump={bump} onMount={onMount} online={online} presence={presence} handlers={handlers} />));
 
   // a spectator has no car to drive: no on-screen controls
   const syncTouch = () => touchc.setActive(hud.visible && isTouch() && !menu.visible && !pause.visible && !results.visible && !chat.spectating);
@@ -105,6 +107,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   if (progress && typeof progress.onChange === 'function') progress.onChange(() => sync(bump));
   // a lap reached the leaderboard, the profile changed: repaint (answers arrive at any time, so not synchronously)
   if (online && typeof online.onChange === 'function') online.onChange(bump);
+  if (presence && typeof presence.onChange === 'function') presence.onChange(() => sync(bump));
 
   // Exactly one layer owns the keyboard: results > pause > menu. With none visible we do nothing at all.
   const activeLayer = () => (results.visible ? results : pause.visible ? pause : menu.visible ? menu : null);
@@ -157,8 +160,12 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
       });
       syncTouch();
     },
-    /** any subset of the showLobby shape; no-op when no lobby is open */
+    /** any subset of the showLobby shape (plus quick: { mode, startsAt, seats } | null, vote: { options, mine, go, voters, total } | null) */
     updateLobby(partial) { sync(() => menu.updateLobby(partial)); },
+    /** what the relay offers beyond rooms: ['quick', 'presence', 'party'] shows Quick race and Ranked */
+    setMpFeatures(list) { sync(() => menu.setMpFeatures(list)); },
+    /** join a room by its code with the remembered car, no car screen (a friend's invite, the party leader's room) */
+    joinRoom(code) { sync(() => menu.mpJoinCode(code)); syncTouch(); },
     isLobbyVisible() { return menu.visible && menu.current === 'lobby'; },
     /** leaves "Connecting…" / the lobby and shows the message on the mp screen so the user can retry */
     showMpError(message) {
@@ -224,6 +231,8 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
       syncTouch();
     },
     hideResults() { sync(results.hide); syncTouch(); },
+    /** multiplayer results: a newer { vote, quick } (no-op when no multiplayer results are open) */
+    updateResults(partial) { sync(() => results.update(partial)); },
     /** { masterVolume, musicVolume, sfxVolume, quality, playerName, cameraShake, cameraView, autoGas, frameRate } */
     getSettings() { return store.getSettings(); },
     /** persist the in-race camera view ('close' | 'medium' | 'far') chosen with C / the camera button */

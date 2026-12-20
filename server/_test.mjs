@@ -492,5 +492,85 @@ await test('kick + server lost -> close events; unreachable server / timeout -> 
 });
 await C.stop();
 
+// ============================================================================================
+console.log('quick race (public rooms)');
+await test('quick: players fill the oldest open room; a full one starts soon; a 7th player opens another', async () => {
+  const s = await startServer({ quickWaitMs: 20000, quickFullMs: 1000 });
+  const info = await (await fetch(`http://127.0.0.1:${s.port}/mp/info`)).json();
+  assert.deepEqual(info.features, ['quick', 'presence', 'party']);
+  const u = `http://127.0.0.1:${s.port}`;
+  const nets = Array.from({ length: 7 }, () => createNet({ url: u, WebSocketImpl: WebSocket }));
+  assert.deepEqual(await nets[0].features(), ['quick', 'presence', 'party']);
+  const first = await nets[0].quick({ name: 'Q0' });
+  assert.equal(nets[0].isHost, true);
+  const q = nets[0].room.quick;
+  assert.equal(q.mode, 'casual');
+  assert.ok(q.startsIn > 19000 && q.startsIn <= 20000 && Math.abs(q.startsAt - (Date.now() + q.startsIn)) < 200);
+  for (let i = 1; i < 6; i++) {
+    const r = await nets[i].quick({ name: 'Q' + i });
+    assert.equal(r.code, first.code, 'same room while it has seats');
+    assert.equal(nets[i].isHost, false);
+  }
+  await sleep(50);
+  assert.ok(nets[1].room.quick.startsIn <= 1000, 'full: the race starts soon');
+  const other = await nets[6].quick({ name: 'Q6' });
+  assert.notEqual(other.code, first.code);
+  assert.equal(nets[6].isHost, true);
+  const ranked = createNet({ url: u, WebSocketImpl: WebSocket });
+  const rr = await ranked.quick({ name: 'R', mode: 'ranked' });
+  assert.notEqual(rr.code, other.code, 'ranked players get rooms of their own');
+  assert.equal(ranked.room.quick.mode, 'ranked');
+  // a locked (racing) room takes no quick players; the host cannot write the server's part
+  nets[6].setRoomState({ locked: true, quick: { mode: 'x' } });
+  await sleep(50);
+  assert.equal(s.relay.rooms.get(other.code).pub.mode, 'casual');
+  const late = createNet({ url: u, WebSocketImpl: WebSocket });
+  const lr = await late.quick({ name: 'L' });
+  assert.notEqual(lr.code, other.code);
+  for (const n of [...nets, ranked, late]) n.leave();
+  await s.stop();
+});
+
+await test('quick: the host of a public room leaves: the next player hosts; a running race is stopped', async () => {
+  const s = await startServer({ quickWaitMs: 20000 });
+  const u = `http://127.0.0.1:${s.port}`;
+  const [h, a, b] = [0, 1, 2].map(() => createNet({ url: u, WebSocketImpl: WebSocket }));
+  const { code } = await h.quick({ name: 'H' });
+  await a.quick({ name: 'A' });
+  await b.quick({ name: 'B' });
+  h.setRoomState({ locked: true, settings: { trackId: 'garden' } });
+  await sleep(50);
+  assert.equal(a.room.locked, true);
+  const roomSeen = once(a, 'room');
+  h.leave();
+  await roomSeen;
+  await sleep(50);
+  assert.equal(a.isHost, true, 'the next player in join order hosts');
+  assert.equal(b.isHost, false);
+  assert.equal(a.room.locked, false);
+  assert.equal(b.room.stopped, 1, 'the clients learn the race was stopped');
+  assert.ok(b.room.quick.startsIn > 19000, 'the next race waits for the timer again');
+  assert.deepEqual(a.room.settings, { trackId: 'garden' }, 'the new host keeps the settings');
+  assert.equal(s.relay.rooms.get(code).members.length, 2);
+  // the new host leaves before any race: the last player hosts, nothing stopped
+  a.leave();
+  await sleep(80);
+  assert.equal(b.isHost, true);
+  assert.equal(b.room.stopped, 1);
+  b.leave();
+  await sleep(30);
+  assert.equal(s.relay.rooms.size, 0);
+  await s.stop();
+});
+
+await test('quick on a relay that does not know it: the server just never answers (cloud relay), and /mp/info says so', async () => {
+  // a hosted relay without the frame: the client only offers Quick race when features() lists it
+  const mute = http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ addresses: [], port: 1, hosted: true })); });
+  await new Promise((r) => mute.listen(0, '127.0.0.1', r));
+  const n = createNet({ url: `http://127.0.0.1:${mute.address().port}`, WebSocketImpl: WebSocket, timeout: 200 });
+  assert.deepEqual(await n.features(), []);
+  await new Promise((r) => mute.close(r));
+});
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

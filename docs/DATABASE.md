@@ -369,7 +369,20 @@ owned parts can be fitted.
 **Stock paints stay.** The three paints per car that are unlocked by playing (finish, win, gold) are still there
 for players without a profile or offline. The paint shop is per car and costs drops.
 
-### 3.6 What stays out of the database
+### 3.6 Friends (multiplayer builds)
+
+A friend list makes it easy to race the same people again. It is kept per player in `friend_links`, one row for
+each side of a link: asking someone makes a `sent` row for the asker and a `received` row for the other player.
+When the other player adds back (or presses Accept) both rows become `friends`. Removing a friend, turning down a
+request or taking one back deletes both rows. A player can have 100 friends and open requests at most, and send 40
+requests an hour.
+
+Friends are found by driver name (compared the same way as when names are given out, 3.1), or picked from the
+humans of the player's last 10 multiplayer races. Who is online is not stored: the relay knows it from the open
+presence sockets and reads the list from the API (`friendIds`) when a player says hello. Parties are not stored
+either; they live in the relay's memory like rooms.
+
+### 3.7 What stays out of the database
 
 - **Single-player races, one by one.** There are many of them, they are against bots, and they are played offline, so
   each one would have to be queued and uploaded later. The totals worth keeping (races, wins, podiums, medals, best
@@ -381,7 +394,7 @@ for players without a profile or offline. The paint shop is per car and costs dr
 
 ## 4. Schema
 
-Times are whole milliseconds. Every table below exists (`server/migrations/001…005`) and is tested on PostgreSQL 16.
+Times are whole milliseconds. Every table below exists (`server/migrations/001…006`) and is tested on PostgreSQL 16.
 
 ```sql
 -- A player profile. No email and no password: the device holds a secret token.
@@ -469,6 +482,16 @@ create table garage (
   updated_at timestamptz not null default now(),
   primary key (player_id, car_id)
 );
+
+-- Friends: one row per side of a link (3.6).
+create table friend_links (
+  player_id  uuid not null references players (id) on delete cascade,
+  friend_id  uuid not null references players (id) on delete cascade,
+  state      text not null check (state in ('sent', 'received', 'friends')),
+  created_at timestamptz not null default now(),
+  primary key (player_id, friend_id),
+  check (player_id <> friend_id)
+);
 ```
 
 Saving a lap keeps it only when it is faster than the stored one:
@@ -533,6 +556,9 @@ is built (`server/api.js`).
 | `POST /api/me/garage/buy` | `{ carId, slot, id }` with `slot` a part slot, `power` or `paint`. Answers `{ drops, price, car }`; 409 `not_enough`, `owned` or `needs_part` |
 | `PUT /api/me/garage/:carId` | Fit `{ build }`; 409 `not_owned` with the part that is missing |
 | `POST /api/me/claims` | Report single-player results `{ claims: [{ id, mode, position, total, finished, medal }] }` (20 at most). Answers `{ earned, drops, settled }` |
+| `GET /api/me/friends` | `{ friends: [{ id, name, state }], recent: [{ id, name }] }`: friends and open requests (`state` is `friends`, `sent` or `received`), and humans from the last 10 races who are not on the list |
+| `POST /api/me/friends` | Add `{ name }` or `{ id }`: sends a request, or takes theirs. Answers `{ id, name, state }`; 404 `not_found`, 400 `self`, 409 `friends_full` |
+| `DELETE /api/me/friends/:id` | Remove a friend, turn down or take back a request. 204 |
 
 `POST /api/players` and `GET /api/me` also give the balance (`drops`), and `POST /api/laps` answers with
 `drops: { earned, why, balance }`.

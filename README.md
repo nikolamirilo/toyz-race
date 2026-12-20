@@ -212,6 +212,8 @@ Both relays speak the same protocol, so one client build works with either.
 | Runs with | `npm run serve:mp` on Coolify, and `dev:mp` / `preview:mp` on your machine, on the same port as the game | Cloudflare, separate from the game |
 | Reach | Anyone who can reach the server (only your network when run locally) | Anyone on the internet |
 | Match history and drops | Yes, with `DATABASE_URL` | No |
+| Quick race, Ranked, track vote timer, host handover | Yes | No (the menu hides them) |
+| Friends, invites and parties | Yes, with `DATABASE_URL` | No |
 
 The client connects to `VITE_RELAY_URL` if it is set, otherwise to the page's own origin. Production leaves it unset.
 Phones need the page on https for the screen wake lock.

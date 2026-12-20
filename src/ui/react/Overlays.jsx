@@ -7,6 +7,7 @@ import { Nav } from './store.js';
 import { Item, Hints, Lock, Medal, CarSvg } from './items.jsx';
 import { ONLINE } from '../../flags.js';
 import { DropIcon } from './Drops.jsx';
+import { useNow, voteSub, startsIn } from './Menu.jsx';
 
 export { CHAMPIONSHIP_POINTS };
 const cx = (...a) => a.filter(Boolean).join(' ');
@@ -15,7 +16,7 @@ const cx = (...a) => a.filter(Boolean).join(' ');
 export function createOverlays({ handlers, bump }) {
   const h = handlers || {};
   const sound = (n) => { if (h.onUiSound) h.onUiSound(n); };
-  const call = (name) => () => { if (h[name]) h[name](); };
+  const call = (name) => (...args) => { if (h[name]) h[name](...args); };
 
   const pause = {
     nav: new Nav({ sound, onChange: bump }),
@@ -65,6 +66,13 @@ export function createOverlays({ handlers, bump }) {
     hide() {
       if (!results.visible) return;
       results.visible = false;
+      bump();
+    },
+    /** a newer vote / public-room timer for multiplayer results; the focus stays where it is */
+    update(partial) {
+      const multi = results.visible && results.data && results.data.multiplayer;
+      if (!multi || !partial) return;
+      results.data = { ...results.data, multiplayer: { ...multi, ...partial } };
       bump();
     },
     handleKey(e) {
@@ -174,9 +182,24 @@ export function Results({ results, kit, online = null }) {
   // ---- buttons
   const call = results.call;
   const items = [];
+  const vote = multi && multi.vote && multi.vote.options && multi.vote.options.length ? multi.vote : null;
   if (multi) {
-    // one way out: back to the room (the integrator answers with showLobby)
-    items.push(kit.button('lobby', 'Back to lobby', null, call('onMpLobby'), 'tr-go'));
+    // vote for the next track (the one just raced comes first: "race again"), or go back to the room / leave it
+    if (vote) {
+      vote.options.forEach((o, i) => {
+        const again = i === 0 && o.id === d.trackId;
+        items.push(kit.button('vote' + i, again ? 'Race again' : o.name, (again ? o.name + ' · ' : '') + voteSub(o, vote), () => call('onMpVote')(o.id), cx('tr-vote', vote.mine === o.id && 'mine')));
+      });
+    }
+    items.push(kit.button('lobby', 'Lobby', null, call('onMpLobby'), vote ? 'tr-small' : 'tr-go'));
+    items.push(kit.button('leave', 'Leave', null, call('onQuit'), 'tr-small'));
+    const first = items[0];
+    if (vote) {
+      items.forEach((it) => {
+        if (/^vote/.test(it.id)) it.down = () => { results.nav.focus(results.nav.indexOf('lobby')); return true; };
+        else it.up = () => { results.nav.focus(results.nav.indexOf(first.id)); return true; };
+      });
+    }
   } else {
     if (champ && !champ.final) items.push(kit.button('next', 'Next race', null, call('onNextRace'), 'tr-go'));
     if (!champ) items.push(kit.button('again', tt ? 'Try again' : stunt ? 'Go again' : 'Race again', null, call('onRestart'), 'tr-go'));
@@ -319,10 +342,25 @@ export function Results({ results, kit, online = null }) {
             </div>
             </div>
           </div>
-          <div className="tr-res-btns">{items.map((it, i) => <Item key={it.id} it={it} i={i} nav={results.nav} />)}</div>
+          {vote ? (
+            <div className="tr-card tr-vote-card tr-res-vote">
+              <h3><span>{multi.public ? 'Next race · vote for the track' : 'Next track'}</span><ResultsTimer q={multi.quick} vote={vote} /></h3>
+              <div className="tr-vote-rows">{items.map((it, i) => (/^vote/.test(it.id) ? <Item key={it.id} it={it} i={i} nav={results.nav} /> : null))}</div>
+            </div>
+          ) : null}
+          <div className="tr-res-btns">{items.map((it, i) => (/^vote/.test(it.id) ? null : <Item key={it.id} it={it} i={i} nav={results.nav} />))}</div>
         </div>
       ) : null}
       <Hints list={[[['←', '→'], 'Select'], [['ENTER'], 'Confirm']]} />
     </div>
   );
+}
+
+/** a public room: the seconds to the next race; a private one: how many voted */
+function ResultsTimer({ q, vote }) {
+  const now = useNow(250);
+  const left = startsIn(q, now);
+  if (vote.go) return <span className="tr-vote-t soon">Everybody voted · starting</span>;
+  if (left != null) return <span className={cx('tr-vote-t', left <= 5 && 'soon')}>{left ? 'Starts in ' + left + ' s' : 'Starting…'}</span>;
+  return <span className="tr-vote-t">{vote.voters + ' / ' + vote.total + ' voted'}</span>;
 }

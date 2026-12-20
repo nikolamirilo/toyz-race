@@ -449,6 +449,31 @@ export function createOnline(opts = {}) {
       return r.status === 200 ? { ok: true, match: r.body } : failure(r);
     },
 
+    // ---------------------------------------------------------------- friends
+    /**
+     * `{ ok: true, friends: [{ id, name, state: 'friends' | 'sent' | 'received' }], recent: [{ id, name }] }`: the
+     * friend list with open requests, and players from the last races who are not on it.
+     * @returns {Promise<OnlineResult>}
+     */
+    async friends() {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('GET', '/me/friends', { auth: true });
+      return r.status === 200 ? { ok: true, friends: r.body.friends || [], recent: r.body.recent || [] } : failure(r);
+    },
+    /** Send a request, by name or id (or take theirs, when they sent one). `{ ok: true, friend: { id, name, state } }`. */
+    /** @param {{ name?: string, id?: string }} [who] */
+    async addFriend({ name, id } = {}) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('POST', '/me/friends', { auth: true, body: id ? { id } : { name } });
+      return r.status === 200 || r.status === 201 ? { ok: true, friend: r.body } : failure(r);
+    },
+    /** Remove a friend, or turn down / take back a request. */
+    async removeFriend(id) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('DELETE', '/me/friends/' + encodeURIComponent(id), { auth: true });
+      return r.status === 204 ? { ok: true } : failure(r);
+    },
+
     // ---------------------------------------------------------------- the profile on another device
     /**
      * A link that opens this profile on another device (or on this one after its data was cleared). The secret is

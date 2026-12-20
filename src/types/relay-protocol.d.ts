@@ -11,7 +11,22 @@ export interface PeerInfo {
   meta: Record<string, unknown>;
 }
 
-export type RoomState = Record<string, unknown> & { locked?: boolean };
+/**
+ * `quick`: a public room (Quick race / Ranked), written only by the relay: `startsIn` ms until its race starts (null
+ * while one runs), `seats` humans it takes. `stopped`: bumped by the relay when a public room's host left mid-race.
+ * `vote`: the host's track vote, `{ n, options: trackId[3], counts: { trackId: n }, go }`.
+ */
+export type RoomState = Record<string, unknown> & {
+  locked?: boolean;
+  quick?: { mode: QuickMode; startsIn: number | null; seats: number };
+  stopped?: number;
+  vote?: { n: number; options: string[]; counts: Record<string, number>; go: boolean };
+};
+
+export type QuickMode = 'casual' | 'ranked';
+/** a friend as presence shows them */
+export type FriendStatus = 'offline' | 'online' | 'lobby' | 'racing';
+export interface PartyInfo { leader: string; members: { id: string; name: string; status: FriendStatus }[] }
 
 // client -> server
 export type ClientFrame =
@@ -28,7 +43,17 @@ export type ClientFrame =
   /** host only, once per locked race: the final standings for the match history (relays without a database ignore it) */
   | { t: 'result'; trackId: string; laps: number; difficulty: number; entries: ResultEntry[] }
   | { t: 'ping'; n: number }
-  | { t: 'leave' };
+  | { t: 'leave' }
+  /** Quick race: the oldest open public room of `mode` with a seat, or a new one (you are its host) */
+  | { t: 'quick'; name?: string; meta?: Record<string, unknown>; auth?: string; mode?: QuickMode }
+  /** from a room socket: ask friend `to` into this room */
+  | { t: 'invite'; to: string }
+  // a presence socket (never in a room; needs a profile)
+  | { t: 'hello'; auth: string }
+  | { t: 'friends' }
+  | { t: 'party-invite'; to: string }
+  | { t: 'party-join'; leader: string }
+  | { t: 'party-leave' };
 
 /** 'locked' is only sent by relays older than spectator mode, which refused joins during a race */
 export type JoinErrorCode = 'unknown' | 'full' | 'locked' | 'bad';
@@ -46,7 +71,18 @@ export type ServerFrame =
   /** the race was saved to the match history: what it paid this player */
   | { t: 'reward'; matchId: number; drops: number; balance: number }
   /** room closed / kicked; the socket is closed right after */
-  | { t: 'closed'; reason: string };
+  | { t: 'closed'; reason: string }
+  /** the answer to 'invite': ok when the friend is online and got it */
+  | { t: 'invited'; to: string; ok: boolean }
+  // presence sockets
+  /** full: the whole list (else only changes); off: no profile behind the token, or no database */
+  | { t: 'presence'; friends: Record<string, FriendStatus>; full?: boolean; off?: boolean }
+  | { t: 'invite'; from: { id: string; name: string }; code: RoomCode }
+  | { t: 'party-invite'; from: { id: string; name: string } }
+  | { t: 'party'; party: PartyInfo | null }
+  /** the leader took the party into a public room: join `code` */
+  | { t: 'party-go'; code: RoomCode; mode: QuickMode }
+  | { t: 'party-error'; message: string };
 
 /** One car in a `result` frame, in finishing order. Times in ms. */
 export interface ResultEntry {
