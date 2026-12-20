@@ -5,7 +5,7 @@
 import * as THREE from 'three-webgl';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const W = 240, H = 136;
+const W = 480, H = 272; // drawn at twice the tile size: sharp on hi-dpi screens and big enough for the main menu's Single Race tile
 
 export function createCarThumbs(createCarMesh) {
   const cache = new Map();

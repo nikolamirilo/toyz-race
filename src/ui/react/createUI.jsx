@@ -7,6 +7,8 @@
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { useLayoutEffect, useRef } from 'react';
+// UI typeface for buttons, menu tiles and the top bar (bundled, so it works offline too)
+import '@fontsource-variable/outfit';
 import { injectStyles } from '../styles.js';
 import { createStore } from '../storage.js';
 import { createHeadlessUI } from '../headless.js';
