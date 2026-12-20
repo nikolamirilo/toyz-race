@@ -455,6 +455,28 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-sfx-squash i{position:absolute; left:0; right:0; height:20%; background:var(--ink); animation:tr-sq var(--d,1200ms) cubic-bezier(.3,1.3,.5,1) both}
 .tr-sfx-squash i:first-child{top:0; transform-origin:50% 0; border-bottom:.3em solid var(--yellow)}
 .tr-sfx-squash i:last-child{bottom:0; transform-origin:50% 100%; border-top:.3em solid var(--yellow)}
+/* Blackout: night falls on a rival's screen, a small window stays open in front of the car */
+.tr-sfx-dark.run{background:radial-gradient(ellipse 26% 30% at 50% 64%,rgba(0,0,0,0) 0%,rgba(3,2,10,.62) 52%,rgba(1,1,5,.97) 100%); animation:tr-dark var(--d,4000ms) linear both}
+.tr-sfx-dark i{position:absolute; inset:0; background:radial-gradient(ellipse 60% 55% at 50% 60%,transparent 60%,rgba(255,138,31,.22) 100%); animation:tr-darkp 1.1s ease-in-out infinite}
+@keyframes tr-dark{0%{opacity:0}9%{opacity:1}86%{opacity:1}100%{opacity:0}}
+@keyframes tr-darkp{0%,100%{opacity:.35}50%{opacity:.9}}
+/* the caster's banner: the ultimate's name across the screen in its colour */
+.tr-ulti{position:absolute; left:0; right:0; top:17%; display:none; justify-content:center; pointer-events:none; --uc:#ffd23f}
+.tr-ulti.run{display:flex}
+.tr-ulti > *{animation:tr-ulti 1.9s cubic-bezier(.2,.9,.25,1) both}
+.tr-ulti-ic{width:3.4em; height:3.4em; border-radius:.7em; background:var(--uc); color:#10131f; display:grid; place-items:center; transform:skewX(-10deg); box-shadow:0 0 1.6em var(--uc),0 .2em 0 rgba(0,0,0,.45)}
+.tr-ulti-ic svg{width:64%; height:64%; transform:skewX(10deg)}
+.tr-ulti-tx{display:flex; flex-direction:column; justify-content:center; margin-left:.55em; padding:.15em 1.8em .2em .9em; background:linear-gradient(90deg,rgba(9,11,20,.88),rgba(9,11,20,.6) 75%,transparent); border-left:.22em solid var(--uc); transform:skewX(-10deg); animation-delay:.05s}
+.tr-ulti-tx small{font-family:var(--ui); font-weight:700; font-size:.78em; letter-spacing:.24em; text-transform:uppercase; color:var(--uc); opacity:.9}
+.tr-ulti-tx b{font-family:var(--display); font-weight:900; font-style:italic; font-size:2.6em; line-height:1; letter-spacing:.02em; color:#fff; text-shadow:0 0 .35em var(--uc),0 .06em 0 rgba(0,0,0,.6)}
+@keyframes tr-ulti{0%{opacity:0; transform:translateX(-2.5em) skewX(-10deg)}12%{opacity:1; transform:translateX(0) skewX(-10deg)}80%{opacity:1; transform:translateX(.6em) skewX(-10deg)}100%{opacity:0; transform:translateX(3em) skewX(-10deg)}}
+/* a rival's ultimate reaches the player: the screen edge glows in its colour, who and what at the top */
+.tr-uwarn{position:absolute; inset:0; display:none; pointer-events:none; --uc:#ff3d77}
+.tr-uwarn.run{display:block; box-shadow:inset 0 0 5em var(--uc); animation:tr-uwarn var(--d,1800ms) ease-out both}
+.tr-uwarn span{position:absolute; top:9%; left:50%; transform:translateX(-50%); display:flex; gap:.5em; align-items:baseline; padding:.3em .9em; border-radius:.5em; background:rgba(9,11,20,.82); border:1px solid var(--uc); white-space:nowrap}
+.tr-uwarn b{font-family:var(--ui); font-weight:700; font-size:.95em; color:#fff}
+.tr-uwarn em{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.2em; color:var(--uc); letter-spacing:.03em}
+@keyframes tr-uwarn{0%{opacity:0}10%{opacity:1}25%{opacity:.55}40%{opacity:1}80%{opacity:1}100%{opacity:0}}
 @keyframes tr-sq{0%{transform:scaleY(0)}10%{transform:scaleY(1.2)}18%{transform:scaleY(.92)}26%{transform:scaleY(1)}80%{transform:scaleY(1)}100%{transform:scaleY(0)}}
 
 /* ------------------------------------------------------------------ pause */
@@ -1203,6 +1225,8 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
 @media (prefers-reduced-motion:reduce){
   .tr-root *, .tr-root *::before, .tr-root *::after{animation-duration:.01s !important; animation-iteration-count:1 !important; transition-duration:.01s !important}
   .tr-h-count.run{animation-duration:.9s !important}
+  /* the darkness is gameplay (Blackout): it stays for its whole time, without the fade */
+  .tr-root .tr-sfx-dark.run, .tr-root .tr-sfx-dark i{animation:none !important; opacity:1}
 }
 `;
 

@@ -21,6 +21,7 @@ export class ItemFx {
     this.marks = new Map();   // target state -> marker
     this._markFree = [];
     this.drip = new Map();    // state -> s of goo drips left
+    this.dripMud = new Set(); // ... and those dripping mud, not goo
     this.acc = 0;
     this._res = [];
     const keep = (x) => { this._res.push(x); return x; };
@@ -63,6 +64,10 @@ export class ItemFx {
       fx.burst(p.x, p.y + 0.7, p.z, 16, 6, 0.3, 0.3, 0.05, 0.8, 0.75, 1, 1, 0, 2, 0.5, Math.random);
     } else if (id === 'glue') {
       this.drip.set(st, 1.2);
+      this.dripMud.delete(st);
+    } else if (id === 'mudfling') {
+      this.drip.set(st, 1.6); // mud stuck to the car
+      this.dripMud.add(st);
     }
   }
 
@@ -181,9 +186,10 @@ export class ItemFx {
         // goo drips
         const d = this.drip.get(st);
         if (d > 0) {
-          fx.emit(p.x + (rnd() - 0.5) * 1.4, p.y + 0.5, p.z + (rnd() - 0.5) * 1.8, 0, -0.5, 0, 0.5, 0.22, 0.1, 0.5, 1, 0.25, 1, 14, 0.5);
+          if (this.dripMud.has(st)) fx.emit(p.x + (rnd() - 0.5) * 1.4, p.y + 0.5, p.z + (rnd() - 0.5) * 1.8, 0, -0.5, 0, 0.5, 0.3, 0.14, 0.36, 0.22, 0.1, 1, 14, 0.5);
+          else fx.emit(p.x + (rnd() - 0.5) * 1.4, p.y + 0.5, p.z + (rnd() - 0.5) * 1.8, 0, -0.5, 0, 0.5, 0.22, 0.1, 0.5, 1, 0.25, 1, 14, 0.5);
           this.drip.set(st, d - 1 / 40);
-        } else if (d !== undefined) this.drip.delete(st);
+        } else if (d !== undefined) { this.drip.delete(st); this.dripMud.delete(st); }
         // tow beam: sparks at both ends
         if (st.towTarget && st.towTarget.car) {
           const q = st.towTarget.car.pos;
@@ -235,6 +241,7 @@ export class ItemFx {
     for (const m of this.marks.values()) root.remove(m.g);
     this.marks.clear();
     this.drip.clear();
+    this.dripMud.clear();
     for (const x of this._res) x.dispose();
     this._res.length = 0;
   }

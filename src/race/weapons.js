@@ -298,7 +298,7 @@ export class Weapons {
     let best = null, bd = maxFrac;
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
-      if (o === st || o === a || o === b) continue;
+      if (o === st || o === a || o === b || o.mirageTime > 0) continue;
       let d = (o.progress - st.progress) % 1;
       if (d < 0) d += 1;
       if (d < bd) { bd = d; best = o; }
@@ -429,7 +429,7 @@ export class Weapons {
     let best = null, bd = range / len;
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
-      if (o === st || o === skip || o.finished) continue;
+      if (o === st || o === skip || o.finished || o.mirageTime > 0) continue;
       let d = (o.progress - st.progress) % 1;
       if (d < 0) d += 1;
       if (d >= bd) continue;
@@ -617,7 +617,14 @@ export class Weapons {
         if (Math.abs(q) < 0.004 && Math.abs(st.squashVel) < 0.08) { q = 0; st.squashVel = 0; }
       }
       st.squashVis = q;
-      const s0 = st.scaleVis * st.growVis;
+      // a power asks for a size of its own (Sugar Rush shrinks the kart)
+      const pw = st.powScale > 0 ? st.powScale : 1;
+      if (!(st.powScaleVis > 0)) st.powScaleVis = 1;
+      if (st.powScaleVis !== pw) {
+        st.powScaleVis += (pw - st.powScaleVis) * (1 - Math.exp(-10 * dt));
+        if (Math.abs(pw - st.powScaleVis) < 0.006) st.powScaleVis = pw;
+      }
+      const s0 = st.scaleVis * st.growVis * st.powScaleVis;
       const sx = s0 * (1 + 0.3 * q), sy = s0 * (1 - 0.72 * q);
       if (sx !== st.sclX || sy !== st.sclY) {
         st.sclX = sx; st.sclY = sy;
@@ -867,8 +874,9 @@ export class Weapons {
       if (pr && Number.isFinite(pr.t)) { r.t = pr.t; r.branch = pr.branch; }
       else pr = null;
 
-      // aim: target when close, otherwise follow the road
+      // aim: target when close, otherwise follow the road (a target gone invisible is lost: Mirage)
       let ax = NaN, az = NaN;
+      if (r.target && r.target.mirageTime > 0) r.target = null;
       const tg = r.target;
       if (tg) {
         const tp = tg.car.pos;

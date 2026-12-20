@@ -166,11 +166,12 @@ export const CARS = [
   {
     id: 'duskrunner', name: 'Dusk Runner', type: 'proto', class: 'Pro',
     tagline: 'Twenty-four-hour prototype with a shark fin and no off switch.',
-    color: '#f2f2f2', accent: '#ff6a00',
+    color: '#1b1d26', accent: '#ff6a00',
     stats: { speed: 9, accel: 7, grip: 9, weight: 3 },
     topSpeed: 39, acceleration: 24, gripFactor: 1.18, mass: 0.85, turnRate: 2.8, radius: 1.05,
     paints: [
-      { id: 'stock', name: 'Endurance White', color: '#f2f2f2', accent: '#ff6a00', finish: 'gloss' },
+      { id: 'stock', name: 'Nightfall', color: '#1b1d26', accent: '#ff6a00', finish: 'metallic' },
+      { id: 'endurance-white', name: 'Endurance White', color: '#f2f2f2', accent: '#ff6a00', finish: 'gloss' },
       { id: 'sunset-stripe', name: 'Sunset Stripe', color: '#ff6a00', accent: '#14213d', finish: 'gloss' },
       { id: 'teal-dusk', name: 'Teal Dusk', color: '#127c7c', accent: '#ffd23f', finish: 'metallic' },
       { id: 'black-box', name: 'Black Box', color: '#161616', accent: '#e63946', finish: 'matte' },

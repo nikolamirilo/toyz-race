@@ -75,7 +75,10 @@ export function createHUD(node, fx) {
     jam: fx.querySelector('.tr-sfx-jam'),
     squash: fx.querySelector('.tr-sfx-squash'),
     flash: fx.querySelector('.tr-sfx-flash'),
+    dark: fx.querySelector('.tr-sfx-dark'),
   };
+  const ultiEl = fx.querySelector('.tr-ulti');
+  const uwarnEl = fx.querySelector('.tr-uwarn');
   const mudBlobs = Array.from(sfx.mud.children);
   /** class toggle behind a cached value */
   function flag(key, el, cls, on) {
@@ -563,7 +566,30 @@ export function createHUD(node, fx) {
   }
 
   // ---- full-screen effects (ui.screenFx), on the always-on fx layer
-  const SFX_MS = { mud: 2400, jam: 1500, flash: 260, squash: 1200 };
+  const SFX_MS = { mud: 2400, jam: 1500, flash: 260, squash: 1200, dark: 4000 };
+  const hex = (c) => '#' + (c >>> 0 & 0xffffff).toString(16).padStart(6, '0');
+  /** the caster's banner: the power's name in its colour, with its icon (svg markup) */
+  function ultiBanner(name, color, iconSvg) {
+    if (!ultiEl) return;
+    ultiEl.style.setProperty('--uc', hex(color));
+    ultiEl.querySelector('b').textContent = String(name || '').toUpperCase();
+    ultiEl.querySelector('.tr-ulti-ic').innerHTML = iconSvg || '';
+    retrigger(ultiEl, 'run');
+    clearTimeout(ultiEl._t);
+    ultiEl._t = setTimeout(() => ultiEl.classList.remove('run'), 1900);
+  }
+  /** an edge warning for the players a rival's power reaches: "<who> · <power>" in the power's colour */
+  function ultiWarn(who, name, color, ms) {
+    if (!uwarnEl) return;
+    uwarnEl.style.setProperty('--uc', hex(color));
+    uwarnEl.querySelector('b').textContent = String(who || '');
+    uwarnEl.querySelector('em').textContent = String(name || '').toUpperCase();
+    const dur = ms > 0 ? ms : 1800;
+    uwarnEl.style.setProperty('--d', dur + 'ms');
+    retrigger(uwarnEl, 'run');
+    clearTimeout(uwarnEl._t);
+    uwarnEl._t = setTimeout(() => uwarnEl.classList.remove('run'), dur);
+  }
   function screenFx(name, ms) {
     const n = sfx[name];
     if (!n) return;
@@ -594,6 +620,7 @@ export function createHUD(node, fx) {
       clearTimeout(toastEls[i]._t);
       toastEls[i].classList.remove('run');
     }
+    for (const el of [ultiEl, uwarnEl]) if (el) { clearTimeout(el._t); el.classList.remove('run'); }
   }
 
   function reset() {
@@ -618,6 +645,8 @@ export function createHUD(node, fx) {
     flashMessage,
     popup,
     screenFx,
+    ultiBanner,
+    ultiWarn,
     powerEl,
     show() {
       if (visible) return;

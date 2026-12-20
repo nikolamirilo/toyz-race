@@ -20,6 +20,7 @@ const RUBBER = '#15161a';
 const CHROME = '#d5dae2';
 const GREY = '#6c727d';
 const CARBON = '#24272e';
+const FANG = '#f4f1ea';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -34,7 +35,19 @@ const UP = new THREE.Vector3(0, 1, 0);
 // ---------------------------------------------------------------------------------------------------
 // Geometry builder: collects primitives per material bucket and merges each bucket into one geometry.
 class Builder {
-  constructor() { this.buckets = {}; }
+  constructor() { this.buckets = {}; this.parts = []; }
+
+  /**
+   * A moving part (scissor door, lid, turbine, wind-up key): `fn(pb)` draws it into its own builder in car
+   * coordinates, and createCarMesh puts it in a group at `pivot` that Car turns (see animateCarParts).
+   * opts: { open (radians for 'hinge' / 'chomp'), side (+1 / -1 for 'scissor'), glow (colour of its glow bucket) }
+   */
+  part(name, anim, pivot, fn, opts = {}) {
+    const pb = new Builder();
+    fn(pb);
+    this.parts.push({ name, anim, pivot, b: pb, ...opts });
+    return this;
+  }
 
   add(geom, color, bucket = 'paint', flat = false) {
     // chrome and black trim parts of the body get their own finish (polished metal / satin plastic)
@@ -293,6 +306,29 @@ function blobMat() {
   return BLOB;
 }
 
+// Coloured light pool under a car with underglow (Neon Noodle): a soft rounded rectangle, added on top of the road.
+let POOL_TEX = null;
+function poolMat(color) {
+  if (!POOL_TEX) {
+    const N = 64, d = new Uint8Array(N * N * 4);
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const u = Math.abs((x + 0.5) / N * 2 - 1), v = Math.abs((y + 0.5) / N * 2 - 1);
+        const r = Math.pow(Math.pow(u, 4) + Math.pow(v, 4), 0.25);
+        const k = Math.min(1, Math.max(0, (1 - r) / 0.45));
+        d.fill(Math.round(k * k * (3 - 2 * k) * 255), (y * N + x) * 4, (y * N + x) * 4 + 4);
+      }
+    }
+    POOL_TEX = new THREE.DataTexture(d, N, N, THREE.RGBAFormat);
+    POOL_TEX.magFilter = THREE.LinearFilter; POOL_TEX.minFilter = THREE.LinearFilter;
+    POOL_TEX.needsUpdate = true;
+  }
+  return new THREE.MeshBasicMaterial({
+    color, alphaMap: POOL_TEX, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Wheels, one merged vertex-coloured geometry each, cached by size and colours.
 //   road: low-profile tyre with a rounded sidewall, dark barrel, brake disc, five twin spokes (hub colour), rim lip
@@ -500,6 +536,23 @@ function buildKart(b, C, A) {
   b.cyl(0.025, 0.86, 0, 0.16, 0.62, 'x', GREY, 'paint', 6);
   b.cyl(0.03, 0.9, 0, 0.2, -0.6, 'x', GREY, 'paint', 6);
   b.mirror((s) => b.box(0.08, 0.05, 0.03, s * 0.2, 0.24, -1.03, '#f00', 'tail'));
+  // cross-head screws holding the side pods on
+  b.mirror((s) => {
+    for (const z of [0.27, -0.34]) {
+      b.cyl(0.024, 0.012, s * 0.487, 0.22, z, 'x', CHROME, 'paint', 8);
+      b.box(0.006, 0.032, 0.007, s * 0.494, 0.22, z, DARK);
+      b.box(0.006, 0.007, 0.032, s * 0.494, 0.22, z, DARK);
+    }
+  });
+  // wind-up key out of the motor: turns as the kart drives, spins flat out during Sugar Rush
+  b.part('key', 'key', [0, 0.32, -0.92], (k) => {
+    k.cyl(0.022, 0.28, 0, 0.32, -0.92, 'z', CHROME, 'paint', 8);
+    k.sphere(0.034, 0, 0.32, -1.07, CHROME, 'paint', 1, 1, 0.8, 8);
+    k.mirror((s) => {
+      k.torus(0.072, 0.019, s * 0.088, 0.32, -1.08, CHROME, 'paint', 0, 0, 14);
+      k.cyl(0.06, 0.014, s * 0.088, 0.32, -1.08, 'z', A, 'paint', 14);
+    });
+  });
   return {
     wheels: { front: { r: 0.17, w: 0.15, x: 0.44, z: 0.62 }, rear: { r: 0.21, w: 0.22, x: 0.47, z: -0.6 }, rim: A, hub: '#ffffff' },
     antenna: [0.2, 0.3, -0.66],
@@ -771,14 +824,15 @@ function buildFuture(b, C, A) {
 // ---- the supercar wing of the garage
 function buildHyper(b, C, A) {
   // long, rounded hypercar: horseshoe grille, a contrasting C-swoosh down each flank, a spine over the roof
-  const tp = (z) => (z > 0.5 ? Math.max(0.6, 1 - (z - 0.5) * 0.5) : z < -0.65 ? Math.max(0.72, 1 + (z + 0.65) * 0.55) : 1);
-  b.profile([[-1.0, 0.16], [0.9, 0.16], [1.06, 0.22], [1.06, 0.3], [0.7, 0.38], [0.35, 0.45], [-0.3, 0.5], [-0.82, 0.5], [-1.04, 0.42], [-1.06, 0.26]],
+  // a longtail: the body runs on past the rear wheels into a boat tail with a turbine in it
+  const tp = (z) => (z > 0.5 ? Math.max(0.6, 1 - (z - 0.5) * 0.5) : z < -0.65 ? Math.max(0.6, 1 + (z + 0.65) * 0.6) : 1);
+  b.profile([[-1.2, 0.18], [0.9, 0.16], [1.06, 0.22], [1.06, 0.3], [0.7, 0.38], [0.35, 0.45], [-0.3, 0.5], [-0.9, 0.49], [-1.22, 0.41], [-1.3, 0.31], [-1.28, 0.22]],
     1.06, C, 'paint', { taper: tp, bevel: 0.06 });
   // glass canopy + roof
   b.profile([[0.4, 0.44], [0.08, 0.69], [-0.36, 0.7], [-0.86, 0.5]], 0.8, DARK, 'glass', { bevel: 0.03, taper: (z) => (z < -0.4 ? 1 + (z + 0.4) * 0.35 : 1) });
   b.profile([[0.1, 0.67], [0.04, 0.72], [-0.36, 0.73], [-0.44, 0.68]], 0.78, C, 'paint', { bevel: 0.025 });
   // the spine: a fin from the windscreen to the tail
-  b.profile([[0.08, 0.72], [-0.4, 0.78], [-0.95, 0.52], [-0.95, 0.48], [-0.4, 0.72], [0.06, 0.7]], 0.05, A, 'paint', { bevel: 0.01 });
+  b.profile([[0.08, 0.72], [-0.4, 0.78], [-1.14, 0.47], [-1.14, 0.43], [-0.4, 0.72], [0.06, 0.7]], 0.05, A, 'paint', { bevel: 0.01 });
   b.mirror((s) => {
     // C-swoosh, open toward the nose
     b.arc(0.16, 0.016, s * 0.54, 0.3, 0.02, A, 'paint', Math.PI * 1.3, 0, 14);
@@ -795,12 +849,24 @@ function buildHyper(b, C, A) {
   b.box(0.2, 0.14, 0.03, 0, 0.24, 1.065, CARBON);
   b.arc(0.1, 0.022, 0, 0.27, 1.08, CHROME, 'paint', Math.PI * 1.3, -Math.PI / 2, 12);
   b.box(0.9, 0.04, 0.12, 0, 0.17, 1.02, CARBON); // splitter
-  // tail: full-width lamp bar, diffuser, quad pipes, raised wing
-  b.box(0.82, 0.04, 0.03, 0, 0.4, -1.055, '#f00', 'tail');
-  b.box(0.9, 0.1, 0.06, 0, 0.21, -1.03, CARBON);
-  for (const x of [-0.18, -0.06, 0.06, 0.18]) b.cyl(0.035, 0.08, x, 0.26, -1.06, 'z', CHROME, 'paint', 8);
-  b.mirror((s) => b.box(0.03, 0.1, 0.16, s * 0.32, 0.55, -0.88, CARBON));
-  b.box(0.86, 0.025, 0.2, 0, 0.61, -0.88, A, 'paint', -0.1);
+  // tail: lamp blades either side of the turbine, diffuser, a wing on two pylons
+  b.mirror((s) => {
+    b.box(0.16, 0.035, 0.03, s * 0.22, 0.37, -1.235, '#f00', 'tail', 0, s * 0.5);
+    b.box(0.03, 0.14, 0.16, s * 0.26, 0.55, -1.04, CARBON);
+  });
+  b.box(0.62, 0.08, 0.06, 0, 0.22, -1.26, CARBON);
+  b.box(0.82, 0.025, 0.2, 0, 0.64, -1.06, A, 'paint', -0.1);
+  // turbine nacelle in the tail; the fan and its glowing ring spin (faster during Black Hole)
+  b.cyl(0.17, 0.14, 0, 0.31, -1.28, 'z', CARBON, 'paint', 16);
+  b.part('turbine', 'turbine', [0, 0.31, -1.36], (t) => {
+    t.torus(0.15, 0.022, 0, 0.31, -1.365, '#a86bff', 'glow', 0, 0, 20);
+    t.cyl(0.035, 0.02, 0, 0.31, -1.37, 'z', '#a86bff', 'glow', 10);
+    t.sphere(0.05, 0, 0.31, -1.36, CHROME, 'paint', 1, 1, 0.7, 10);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      t.box(0.04, 0.12, 0.012, Math.sin(a) * 0.085, 0.31 + Math.cos(a) * 0.085, -1.362, CHROME, 'paint', 0, 0, -a);
+    }
+  }, { glow: '#a86bff' });
   return {
     wheels: { front: { r: 0.24, w: 0.21, x: 0.47, z: 0.64 }, rear: { r: 0.25, w: 0.26, x: 0.47, z: -0.64 }, rim: CHROME, hub: A },
     antenna: [-0.3, 0.5, -0.7],
@@ -837,7 +903,13 @@ function buildWedge(b, C, A) {
   for (let i = 0; i < 5; i++) b.box(0.5, 0.02, 0.05, 0, 0.5 - i * 0.012, -0.48 - i * 0.09, CARBON, 'paint', 0.15);
   // nose: accent stripe down the middle, dark mouth and splitter
   b.box(0.14, 0.012, 0.8, 0, 0.37, 0.62, A, 'paint', 0.24);
-  b.box(0.5, 0.07, 0.03, 0, 0.21, 1.055, CARBON);
+  // the jaw: two big dark intakes with fangs top and bottom
+  b.mirror((s) => {
+    b.box(0.29, 0.13, 0.05, s * 0.19, 0.22, 1.04, CARBON, 'paint', 0, s * 0.15);
+    b.cyl(0.001, 0.1, s * 0.3, 0.235, 1.06, 'y', FANG, 'paint', 6, 0.026);
+    b.cyl(0.001, 0.07, s * 0.09, 0.25, 1.07, 'y', FANG, 'paint', 6, 0.02);
+    b.cyl(0.018, 0.06, s * 0.19, 0.185, 1.068, 'y', FANG, 'paint', 6, 0.001);
+  });
   b.box(0.86, 0.03, 0.1, 0, 0.15, 1.0, CARBON);
   b.box(0.8, 0.08, 0.06, 0, 0.2, -1.02, CARBON); // diffuser
   b.box(0.7, 0.02, 0.08, 0, 0.47, -1.0, A, 'paint', -0.3); // lip spoiler
@@ -847,6 +919,9 @@ function buildWedge(b, C, A) {
   };
 }
 
+/** a lightning bolt (side view: [z, y]), pointing at the tail */
+const BOLT = [[0.17, 0.05], [0.0, 0.0], [0.05, -0.02], [-0.17, -0.06], [-0.01, 0.01], [-0.06, 0.03]];
+
 function buildBlade(b, C, A) {
   // angular wedge with scissor-door cut lines, Y lamps and a big fixed wing. Faceted on purpose.
   const tp = (z) => (z > 0.4 ? Math.max(0.6, 1 - (z - 0.4) * 0.6) : z < -0.8 ? 1 + (z + 0.8) * 0.4 : 1);
@@ -855,9 +930,15 @@ function buildBlade(b, C, A) {
   b.profile([[0.44, 0.41], [0.02, 0.64], [-0.32, 0.64], [-0.82, 0.48]], 0.78, DARK, 'glass', { bevel: 0.012, taper: (z) => (z > 0 ? 1 - z * 0.25 : 1 + z * 0.18) });
   b.profile([[0.04, 0.62], [0.0, 0.66], [-0.32, 0.66], [-0.38, 0.62]], 0.76, C, 'paint', { bevel: 0.01 });
   b.mirror((s) => {
-    // hexagon side intake + door cut line
+    // hexagon side intake
     b.cyl(0.16, 0.04, s * 0.52, 0.3, -0.28, 'x', CARBON, 'paint', 6);
-    b.box(0.012, 0.012, 0.5, s * 0.522, 0.43, 0.12, CARBON, 'paint', 0.1);
+    // scissor door (hinged at its front edge, swings up during Swarm) with its window and a bolt decal
+    b.part(s > 0 ? 'doorL' : 'doorR', 'scissor', [s * 0.53, 0.42, 0.42], (d) => {
+      d.box(0.03, 0.22, 0.56, s * 0.532, 0.33, 0.13, C);
+      d.box(0.034, 0.014, 0.54, s * 0.533, 0.445, 0.13, CARBON);
+      d.profile([[0.36, 0.43], [0.0, 0.6], [-0.22, 0.6], [-0.22, 0.43]], 0.014, DARK, 'glass', { x: s * 0.392, bevel: 0 });
+      d.profile(BOLT.map(([z, y]) => [0.12 + z * 1.25, 0.32 + y * 1.25]), 0.008, A, 'paint', { x: s * 0.549, bevel: 0 });
+    }, { side: s });
     // Y head and tail lamps
     b.box(0.2, 0.025, 0.03, s * 0.3, 0.27, 0.95, '#fff', 'head', 0, s * -0.4, s * -0.3);
     b.box(0.12, 0.025, 0.03, s * 0.36, 0.23, 0.92, '#fff', 'head', 0, s * -0.4, s * 0.5);
@@ -870,9 +951,14 @@ function buildBlade(b, C, A) {
     b.box(0.03, 0.14, 0.26, s * 0.45, 0.66, -0.88, A);
   });
   b.box(0.94, 0.03, 0.22, 0, 0.68, -0.88, A, 'paint', -0.12); // wing
-  // hexagonal centre exhaust and diffuser
+  // diffuser, twin exhausts and the stinger: banded segments ending in a chrome point
   b.box(0.8, 0.1, 0.06, 0, 0.2, -1.03, CARBON);
-  b.cyl(0.07, 0.1, 0, 0.27, -1.06, 'z', CHROME, 'paint', 6);
+  b.mirror((s) => b.cyl(0.04, 0.08, s * 0.2, 0.22, -1.06, 'z', CHROME, 'paint', 6));
+  const band = A === C ? DARK : A;
+  b.cyl(0.075, 0.15, 0, 0.36, -1.1, 'z', C, 'paint', 12, 0.092);
+  b.cyl(0.056, 0.12, 0, 0.365, -1.235, 'z', band, 'paint', 12, 0.074);
+  b.cyl(0.034, 0.1, 0, 0.37, -1.345, 'z', C, 'paint', 12, 0.055);
+  b.cyl(0.002, 0.14, 0, 0.375, -1.46, 'z', CHROME, 'paint', 10, 0.03);
   b.box(0.06, 0.012, 0.6, 0, 0.465, -0.5, A); // engine-deck stripe
   b.box(0.9, 0.025, 0.1, 0, 0.15, 1.0, CARBON);
   return {
@@ -931,20 +1017,31 @@ function buildDrift(b, C, A) {
       b.arc(0.27, 0.03, s * 0.575, 0.25, z, CARBON, 'paint', Math.PI * 1.05);
     }
     b.box(0.07, 0.05, 0.6, s * 0.5, 0.21, 0.0, CARBON); // side skirt
-    b.box(0.02, 0.03, 0.62, s * 0.5, 0.18, 0.0, A, 'glow'); // underglow strip
     // pop-up lamps, raised
     b.box(0.2, 0.07, 0.12, s * 0.28, 0.48, 0.82, C, 'paint', -0.4);
     b.box(0.17, 0.05, 0.02, s * 0.28, 0.5, 0.88, '#fff', 'head', -0.4);
     b.box(0.26, 0.07, 0.03, s * 0.28, 0.42, -1.0, '#f00', 'tail');
-    // wing uprights
-    b.box(0.03, 0.2, 0.12, s * 0.34, 0.6, -0.84, CARBON);
-    b.box(0.03, 0.12, 0.3, s * 0.48, 0.73, -0.84, A);
+    // swan-neck uprights and big end plates for the huge wing
+    b.tube(s * 0.3, 0.48, -0.7, s * 0.3, 0.86, -0.66, 0.028, CARBON);
+    b.tube(s * 0.3, 0.86, -0.66, s * 0.3, 1.045, -0.82, 0.028, CARBON);
+    b.box(0.03, 0.2, 0.4, s * 0.64, 1.03, -0.92, A);
     // sticker bomb: a number disc on each door
     b.cyl(0.12, 0.02, s * 0.475, 0.37, 0.0, 'x', '#ffffff', 'paint', 14);
     b.box(0.012, 0.05, 0.12, s * 0.488, 0.37, 0.0, A);
     b.box(0.1, 0.06, 0.02, s * 0.48, 0.52, 0.38, C); // mirror
   });
-  b.box(1.04, 0.03, 0.22, 0, 0.76, -0.84, A, 'paint', -0.1); // wing
+  b.box(1.28, 0.035, 0.34, 0, 1.06, -0.9, A, 'paint', -0.12); // huge wing
+  b.box(1.24, 0.022, 0.14, 0, 1.09, -1.115, C, 'paint', 0.6); // its flap
+  // neon: sills, lips, the wing's trailing edge and end plates (pulse during Neon Drift); a glow pool under the car
+  b.part('neon', 'pulse', [0, 0, 0], (n) => {
+    n.mirror((s) => {
+      n.box(0.025, 0.03, 0.66, s * 0.5, 0.18, 0.0, A, 'glow');
+      n.box(0.012, 0.18, 0.014, s * 0.657, 1.03, -0.725, A, 'glow');
+    });
+    n.box(0.9, 0.025, 0.025, 0, 0.15, 1.07, A, 'glow');
+    n.box(0.86, 0.025, 0.025, 0, 0.2, -1.04, A, 'glow');
+    n.box(1.2, 0.016, 0.02, 0, 1.13, -1.175, A, 'glow');
+  }, { glow: A });
   b.box(0.98, 0.06, 0.12, 0, 0.18, 1.02, CARBON); // front lip
   b.box(0.44, 0.06, 0.02, 0, 0.32, 1.04, CARBON); // grille slot
   b.box(0.34, 0.012, 0.03, 0, 0.775, 0.0, A); // roof vent
@@ -956,6 +1053,7 @@ function buildDrift(b, C, A) {
     wheels: { front: { r: 0.22, w: 0.22, x: 0.53, z: 0.64 }, rear: { r: 0.23, w: 0.26, x: 0.53, z: -0.62 }, rim: '#e8e8ec', hub: A },
     antenna: [-0.3, 0.5, -0.72],
     glow: A,
+    underglow: A,
   };
 }
 
@@ -978,6 +1076,17 @@ function buildProto(b, C, A) {
   b.sphere(0.31, 0, 0.38, -0.04, C, 'paint', 0.88, 0.75, 1.75, 14);
   // shark fin to the wing
   b.profile([[-0.3, 0.6], [-0.92, 0.74], [-0.92, 0.36], [-0.4, 0.36]], 0.03, A, 'paint', { bevel: 0.008 });
+  // glowing fin: a light along its edge and three dashes each side (they flare during Blackout)
+  b.part('fin', 'pulse', [0, 0, 0], (f) => {
+    f.box(0.038, 0.022, 0.64, 0, 0.675, -0.61, A, 'glow', 0.22);
+    for (let i = 0; i < 3; i++) f.mirror((s) => f.box(0.008, 0.03, 0.09, s * 0.018, 0.5 + i * 0.02, -0.5 - i * 0.13, A, 'glow', 0.22));
+  }, { glow: A });
+  // race number roundels on the rear humps
+  b.mirror((s) => {
+    b.cyl(0.09, 0.012, s * 0.556, 0.39, -0.74, 'x', '#ffffff', 'paint', 16);
+    b.torus(0.09, 0.012, s * 0.558, 0.39, -0.74, A, 'paint', 0, Math.PI / 2, 16);
+    b.box(0.004, 0.09, 0.018, s * 0.564, 0.39, -0.74, DARK);
+  });
   b.box(1.02, 0.03, 0.26, 0, 0.74, -0.86, CARBON, 'paint', -0.08);
   b.box(1.0, 0.025, 0.03, 0, 0.765, -0.97, '#f00', 'tail'); // lamp strip on the wing
   b.box(0.98, 0.03, 0.22, 0, 0.12, 1.02, CARBON); // splitter
@@ -1021,9 +1130,19 @@ function buildRoadster(b, C, A) {
   // picnic basket on a chrome rack
   b.box(0.46, 0.02, 0.26, 0, 0.47, -0.78, CHROME);
   b.box(0.38, 0.16, 0.2, 0, 0.56, -0.78, '#c98a4b');
-  b.box(0.4, 0.03, 0.22, 0, 0.645, -0.78, '#a86b34');
   b.box(0.392, 0.02, 0.212, 0, 0.55, -0.78, '#e63946'); // gingham cloth peeking out
-  b.tube(-0.12, 0.66, -0.78, 0.12, 0.66, -0.78, 0.012, '#7b4a22');
+  // the basket lid flips open for Balloon Hop
+  b.part('basket', 'hinge', [0, 0.645, -0.89], (k) => {
+    k.box(0.4, 0.03, 0.22, 0, 0.645, -0.78, '#a86b34');
+    k.tube(-0.12, 0.668, -0.78, 0.12, 0.668, -0.78, 0.012, '#7b4a22');
+  }, { open: -1.9 });
+  // a star on each door
+  const star = [];
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.038 : 0.088;
+    star.push([0.05 + Math.cos(a) * r, 0.335 + Math.sin(a) * r]);
+  }
+  b.mirror((s) => b.profile(star, 0.008, A, 'paint', { x: s * 0.452, bevel: 0 }));
   return {
     wheels: { front: { r: 0.21, w: 0.17, x: 0.43, z: 0.6 }, rear: { r: 0.21, w: 0.18, x: 0.43, z: -0.62 }, rim: A, hub: CHROME },
     antenna: [-0.36, 0.45, -0.85],
@@ -1053,10 +1172,23 @@ function buildArmor(b, C, A) {
     b.box(0.125, 0.1, 0.06, -0.44 + i * 0.125, 0.25, 1.07, i % 2 ? DARK : A);
     b.box(0.125, 0.1, 0.06, -0.44 + i * 0.125, 0.25, -1.07, i % 2 ? DARK : A);
   }
-  // roof lamp pod + bed cover rails
+  // roof lamp pod
   b.box(0.5, 0.06, 0.1, 0, 0.99, -0.06, CARBON);
   for (const x of [-0.15, 0, 0.15]) b.box(0.08, 0.04, 0.03, x, 0.99, -0.005, '#fff', 'head');
-  b.mirror((s) => b.tube(s * 0.46, 0.7, -0.5, s * 0.46, 0.68, -1.0, 0.018, CHROME));
+  // rivets down the flanks
+  b.mirror((s) => { for (const z of [-0.22, 0, 0.22]) b.sphere(0.02, s * 0.522, 0.45, z, CHROME, 'paint', 1, 1, 1, 6); });
+  // the lunchbox lid over the rear deck, hinged at the tail: it chomps during Lid Slam (a dark mouth under it)
+  b.box(0.94, 0.01, 0.6, 0, 0.776, -0.7, CARBON, 'paint', -0.322);
+  b.part('lid', 'chomp', [0, 0.69, -1.01], (l) => {
+    l.box(1.07, 0.04, 0.66, 0, 0.8, -0.7, A, 'paint', -0.322);
+    l.box(0.14, 0.05, 0.03, 0, 0.9, -0.37, CHROME);
+    l.tube(-0.18, 0.89, -0.6, 0.18, 0.89, -0.6, 0.018, CHROME);
+    l.mirror((s) => {
+      l.tube(s * 0.18, 0.84, -0.6, s * 0.18, 0.89, -0.6, 0.015, CHROME);
+      for (const z of [-0.45, -0.95]) l.sphere(0.022, s * 0.47, z > -0.6 ? 0.9 : 0.735, z, CHROME, 'paint', 1, 0.6, 1, 6);
+    });
+    for (const x of [-0.36, -0.18, 0, 0.18, 0.36]) l.cyl(0.001, 0.08, x, 0.85, -0.42, 'y', FANG, 'paint', 6, 0.03);
+  }, { open: -0.75 });
   return {
     wheels: { front: { r: 0.27, w: 0.24, x: 0.5, z: 0.66 }, rear: { r: 0.27, w: 0.24, x: 0.5, z: -0.66 }, rim: '#2a2d33', hub: A, knobbly: true },
     antenna: [0.42, 0.66, -0.95],
@@ -1191,6 +1323,39 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   addMesh('tail', tailMat);
   if (info.glow) addMesh('glow', ghost ? M.glowFor : glowMat(info.glow));
 
+  // moving parts (scissor doors, lids, turbine, wind-up key): each a group at its hinge, turned by Car
+  const parts = [];
+  const ownMats = [];
+  for (const p of b.parts) {
+    const node = new THREE.Group();
+    node.name = 'part-' + p.name;
+    node.position.set(p.pivot[0], p.pivot[1], p.pivot[2]);
+    let glow = null;
+    for (const bucket of ['paint', 'metal', 'trim', 'glass', 'head', 'tail', 'glow']) {
+      let g = p.b.build(bucket);
+      if (!g) continue;
+      g.translate(-p.pivot[0], -p.pivot[1], -p.pivot[2]);
+      const big = bucket === 'paint' || bucket === 'metal' || bucket === 'trim';
+      if (big) g = toCreasedNormals(g, CREASE);
+      let mat;
+      if (bucket === 'paint') mat = ghost ? M.paint : paintMat(finish, tier);
+      else if (bucket === 'tail') mat = tailMat;
+      else if (bucket === 'glow') {
+        if (ghost) mat = M.glowFor || M.paint;
+        else { mat = glow = glowMat(p.glow || info.glow || A).clone(); ownMats.push(mat); }
+      } else mat = M[bucket] || M.paint;
+      const mesh = new THREE.Mesh(g, mat);
+      mesh.castShadow = shadow && big;
+      if (big && !ghost) mesh.userData.shadowPart = true;
+      if (bucket === 'paint' && !ghost) mesh.userData.carFinish = finish;
+      if (ghost) mesh.renderOrder = 2;
+      mesh.name = bucket;
+      node.add(mesh);
+    }
+    body.add(node);
+    parts.push({ name: p.name, anim: p.anim, node, glow, mat: null, open: p.open || 0, side: p.side || 0, ang: 0, t: 0, base: glow ? glow.emissiveIntensity : 0 });
+  }
+
   // RC antenna with a little ball, pivoting at its base so it can whip around
   const ab = new Builder();
   ab.cyl(0.012, 0.56, 0, 0.28, 0, 'y', DARK, 'a', 5);
@@ -1223,6 +1388,23 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
     blob.renderOrder = 1;
     group.add(blob);
   }
+  // underglow: a light pool on the road (rides on the contact shadow, so it follows the ground the same way)
+  if (!ghost && info.underglow) {
+    const bb = paintMesh ? paintMesh.geometry.boundingBox : null;
+    const pm = poolMat(info.underglow);
+    ownMats.push(pm);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), pm);
+    pool.geometry.rotateX(-Math.PI / 2);
+    pool.name = 'underglow';
+    pool.renderOrder = 2;
+    if (blob) { pool.scale.set(1.12, 1, 1.08); pool.position.y = 0.004; blob.add(pool); }
+    else {
+      pool.scale.set((bb ? bb.max.x - bb.min.x : 1) * 1.45, 1, (bb ? bb.max.z - bb.min.z : 2) * 1.3);
+      pool.position.set(0, 0.02, bb ? (bb.max.z + bb.min.z) / 2 : 0);
+      group.add(pool);
+    }
+    parts.push({ name: 'underglow', anim: 'pool', node: pool, glow: null, mat: pm, open: 0, side: 0, ang: 0, t: 0, base: pm.opacity });
+  }
 
   group.userData.carId = def.id;
   group.userData.body = body;
@@ -1234,14 +1416,39 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
   /** this car's own tail-lamp material (emissiveIntensity TAIL_IDLE .. TAIL_BRAKE) */
   group.userData.tailMat = ghost ? null : tailMat;
   group.userData.blob = blob;
+  /** moving parts: [{ name, anim, node, ... }] for animateCarParts */
+  group.userData.parts = parts;
   /** (ghost only) the materials of this mesh: set `.opacity` on them to fade the ghost */
   group.userData.materials = ghost ? [M.paint, M.wheel, M.glass, M.head, M.tail].concat(M.glowFor ? [M.glowFor] : []) : null;
   /** frees the per-car geometry (wheel geometry + the regular materials are shared and kept) */
   group.userData.dispose = () => {
     body.traverse((/** @type {any} */ o) => { if (o.isMesh) o.geometry.dispose(); });
-    group.traverse((/** @type {any} */ o) => { if (o.isMesh && (o === blob || o.name === 'calipers')) o.geometry.dispose(); });
+    group.traverse((/** @type {any} */ o) => { if (o.isMesh && (o === blob || o.name === 'calipers' || o.name === 'underglow')) o.geometry.dispose(); });
     if (ghost) for (const m of group.userData.materials) m.dispose();
     else tailMat.dispose();
+    for (const m of ownMats) m.dispose();
   };
   return group;
+}
+
+/**
+ * Moves a car's parts (createCarMesh -> userData.parts). `amt` 0..1: how far its ultimate is in (Car eases it in and
+ * out); `speed`: forward speed (the wind-up key and the turbine turn with it).
+ */
+export function animateCarParts(parts, amt, dt, speed) {
+  const v = Math.min(30, Math.abs(speed || 0));
+  for (const p of parts) {
+    p.t += dt;
+    const n = p.node;
+    switch (p.anim) {
+      case 'scissor': n.rotation.set(amt * 1.05, 0, -p.side * amt * 0.16); break;
+      case 'hinge': n.rotation.x = p.open * amt; break;
+      case 'chomp': n.rotation.x = p.open * amt * (0.55 + 0.45 * Math.abs(Math.sin(p.t * 9))); break;
+      case 'key': p.ang += dt * (1.5 + v * 0.25) * (1 + amt * 4); n.rotation.z = p.ang; break;
+      case 'turbine': p.ang += dt * (2 + v * 0.5 + amt * 28); n.rotation.z = p.ang; break;
+      case 'pool': p.mat.opacity = Math.min(1, p.base * (0.85 + 0.15 * Math.sin(p.t * 2.4)) * (1 + amt * (0.5 + 0.3 * Math.sin(p.t * 15)))); break;
+      default: break;
+    }
+    if (p.glow) p.glow.emissiveIntensity = p.base * (0.85 + 0.15 * Math.sin(p.t * 2.4)) + amt * (2.2 + 1.2 * Math.sin(p.t * 15));
+  }
 }

@@ -16,7 +16,8 @@ import { looksOnly } from './cars/tuning.js';
 import { createNameTags } from './core/nametags.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
-import { powerFor } from './race/powers.js';
+import { powerFor, colorOf } from './race/powers.js';
+import { powerIconSvg } from './ui/gameIcons.js';
 import { createPerf } from './core/perf.js';
 import { createFrameCap } from './core/framecap.js';
 import { createSkidMarks } from './core/skidmarks.js';
@@ -277,6 +278,8 @@ function endRace() {
   ghosts.end();
   speedLines.hide();
   gfx.setSpeed(0);
+  game.darkUntil = 0; game.darkVis = 0;
+  renderer.toneMappingExposure = 1.05;
   setTimeScale(1);
   timeFx.hitStop = 0; timeFx.slow = 0;
   if (game.race) {
@@ -321,6 +324,9 @@ function startRace(config) {
   // a lap picked on a leaderboard (config.ghost) is raced instead of the player's own best
   ghosts.begin(track.id, timetrial && game.ghostOn !== false, timetrial ? config.ghost : null);
   game.ghostDelta = null;
+  game.darkUntil = 0;
+  game.darkVis = 0;
+  renderer.toneMappingExposure = 1.05;
   game.intensity = 1;
   // Upload every shader / texture the race can show later while the countdown hides the hitch.
   if (race.prewarm) { try { gfx.warm(race.prewarm()); } catch (e) { console.warn(e); } }
@@ -557,11 +563,30 @@ function wireFeel(race, me) {
   race.on('special', (car, power) => {
     const v = near(car);
     if (v > 0.05) play('special', { volume: v });
+    const id = power && power.id, col = colorOf(id), name = power && power.name ? power.name : 'Power';
+    if (me(car)) {
+      // the wind-up: the camera pushes in, the name in its colour across the screen
+      if (ui.ultiBanner) ui.ultiBanner(name, col, powerIconSvg(id));
+      else popup(name.toUpperCase() + '!', { kind: 'boost' });
+      gameCam.punch(1.3);
+      gameCam.addShake(0.3);
+      haptics.pulse(0.7, 140);
+      return;
+    }
+    // a rival's: warn the player when it can reach them (Blackout reaches everyone)
+    const pl = race.player;
+    if (!pl || !ui.ultiWarn) return;
+    const d = Math.hypot(car.pos.x - pl.pos.x, car.pos.z - pl.pos.z);
+    const reach = id === 'blackout' ? Infinity : id === 'swarm' ? 70 : id === 'predator' ? 80 : 35;
+    if (d < reach) ui.ultiWarn(String(car.name || ''), name, col, id === 'blackout' ? 1500 : 1800);
+  });
+  race.on('blackout', (car, secs) => {
     if (!me(car)) return;
-    popup((power && power.name ? power.name : 'POWER').toUpperCase() + '!', { kind: 'boost' });
-    gameCam.punch(1);
-    gameCam.addShake(0.25);
-    haptics.pulse(0.7, 140);
+    const ms = Math.round((secs || 4) * 1000);
+    screenFx('dark', ms);
+    game.darkUntil = performance.now() + ms;
+    play('jam');
+    haptics.pulse(0.6, 200);
   });
   race.on('hoop', (car) => {
     car._trailColor = TRAIL_COLORS.hoop;
@@ -1192,12 +1217,17 @@ function updateHUD() {
   hud.minimap.points = game.track.minimap;
   hud.minimap.heading = car.heading; // the minimap turns heading-up
   const cars = hud.minimap.cars;
-  cars.length = race.cars.length;
+  // in the dark (Blackout) the map shows only the player; a car under Mirage is not on it
+  const blind = game.darkUntil > performance.now();
+  let n = 0;
   for (let i = 0; i < race.cars.length; i++) {
     const c = race.cars[i];
-    const e = cars[i] || (cars[i] = {});
+    if (c !== car && (blind || c._mirageHidden)) continue;
+    const e = cars[n] || (cars[n] = {});
+    n++;
     e.x = c.pos.x; e.z = c.pos.z; e.isPlayer = c === car; e.color = c.color || (c.def && c.def.color) || '#ffffff';
   }
+  cars.length = n;
   ui.updateHUD(hud);
 }
 
@@ -1283,6 +1313,10 @@ function frame(now) {
       const rush = game.motionFx !== false ? Math.min(1, Math.max(0, (ratio - 0.9) * 4) * 0.5 + boosting * 0.65) : 0;
       speedLines.update(rush, Math.abs(car.speed), dt);
       gfx.setSpeed(rush * 0.8);
+      // Blackout on this player: the whole picture drops toward night (the HUD layer closes the vignette)
+      const dark = game.darkUntil > performance.now() ? 1 : 0;
+      game.darkVis = (game.darkVis || 0) + (dark - (game.darkVis || 0)) * (1 - Math.exp(-(dark ? 7 : 3) * dt));
+      renderer.toneMappingExposure = 1.05 * (1 - 0.6 * game.darkVis);
     } else {
       gameCam.orbit(car.pos, dt, { radius: 7.5, height: 2.6, speed: 0.35 });
       speedLines.update(0, 0, dt);

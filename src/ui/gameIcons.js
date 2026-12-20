@@ -19,7 +19,7 @@ const ITEM = {
   jammer: '<path d="M12 21.5V11"/><circle cx="12" cy="9" r="2"/><path d="M8 5.2a5.6 5.6 0 0 0 0 7.6M16 5.2a5.6 5.6 0 0 1 0 7.6M5 2.6a9.6 9.6 0 0 0 0 12.8M19 2.6a9.6 9.6 0 0 1 0 12.8"/>',
 };
 
-const POWER = {
+export const POWER = {
   sugarrush: '<circle cx="12" cy="12" r="4"/><path d="M8.2 10.5L3.5 8v8l4.7-2.5M15.8 10.5L20.5 8v8l-4.7-2.5M10 10l4 4"/>',
   tripleskip: '<path d="M2.5 18.5c1.3-4.5 3.2-4.5 4.5 0M8.5 18.5c1.6-6 4.4-6 6 0M15 18.5c1.8-7.5 4.7-7.5 6.5 0"/>',
   crumbplough: '<circle cx="12" cy="12" r="8"/><circle cx="9" cy="9.5" r="1"/><circle cx="14.5" cy="9" r="1"/><circle cx="12.5" cy="14.5" r="1"/><circle cx="8.5" cy="14" r=".6"/>',

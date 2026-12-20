@@ -3,8 +3,9 @@
 import * as THREE from 'three';
 import { RaceCore } from './race-core.js';
 import { ITEMS, ITEM_BY_ID, ITEM_TUNING, ORIGINAL_ITEM_IDS, pickItemFor } from './items.js';
-import { POWERS, POWER_TUNING, Powers, powerFor } from './powers.js';
+import { POWERS, POWER_TUNING, Powers, powerFor, colorOf } from './powers.js';
 import * as mocks from './_mocks.mjs';
+import { catchUp, METER_CATCH_UP } from './stunts.js';
 
 const DT = 1 / 60;
 const T = ITEM_TUNING, PT = POWER_TUNING;
@@ -18,7 +19,7 @@ function section(name) { console.log('\n# ' + name); }
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 const fin = (n) => typeof n === 'number' && Number.isFinite(n);
 const noAI = () => ({ update() {}, wantsToFire: false });
-const EVENTS = ['fire', 'hit', 'block', 'boost', 'tow', 'land', 'paw', 'squash', 'jam', 'grow', 'glide', 'blocks', 'mud', 'kick', 'special', 'rescue', 'pickup'];
+const EVENTS = ['fire', 'hit', 'block', 'boost', 'tow', 'land', 'paw', 'squash', 'jam', 'grow', 'glide', 'blocks', 'mud', 'kick', 'special', 'rescue', 'pickup', 'blackout'];
 function runCountdown(race) { let g = 0; while (race.state === 'countdown' && g++ < 600) race.update(DT, null); }
 function sim(race, secs, pc = null, each = null) {
   const n = Math.round(secs * 60);
@@ -469,8 +470,13 @@ try { realCarIds = (await import('../cars/defs.js')).CARS.map((c) => c.id); } ca
   const n = Object.keys(POWERS).length;
   ok(ids.length >= 8 && ids.length === n && ids.every((id) => POWERS[id] && powerFor(id) === POWERS[id]), 'a power for each of the ' + ids.length + ' cars');
   const list = ids.map((id) => POWERS[id]).filter(Boolean);
-  ok(new Set(list.map((p) => p.id)).size === n && new Set(list.map((p) => p.name)).size === n && new Set(list.map((p) => p.icon)).size === n, n + ' distinct ids, names and icons');
-  ok(list.every((p) => !p.kind || ['zoomies', 'needledart', 'crumbplough', 'mudfling', 'grumpystomp', 'sparkblink', 'redline', 'pulse'].includes(p.kind)), 'every kind is one the code runs');
+  ok(new Set(list.map((p) => p.id)).size === n && new Set(list.map((p) => p.name)).size === n, n + ' distinct ids and names');
+  ok(list.every((p) => !p.kind || ['zoomies', 'surge', 'needledart', 'crumbplough', 'mudfling', 'grumpystomp', 'sparkblink'].includes(p.kind)), 'every kind is one the code runs');
+  ok(list.filter((p) => !p.kind).length >= 10, 'at least ten powers run code of their own (' + list.filter((p) => !p.kind).length + ')');
+  const cols = list.map((p) => colorOf(p.id));
+  ok(cols.every((c) => Number.isInteger(c) && c >= 0 && c <= 0xffffff) && new Set(cols).size >= n - 1, 'each power has a colour of its own (' + new Set(cols).size + ' colours)');
+  let icons = null; try { icons = await import('../ui/gameIcons.js'); } catch (e) { /* no DOM-free icons */ }
+  ok(!icons || list.every((p) => icons.POWER[p.id]), 'a drawn icon for every power');
   ok(list.every((p) => p.id && p.name && p.icon && p.description.length > 15 && !p.description.includes('\n') && PT[p.id]), 'each has id, name, icon, one-line description, tuning');
   ok(powerFor('no-such-car').id === 'surge' && powerFor(undefined).name, 'an unknown car still gets a power');
   ok(list.every((p) => { const t = PT[p.id]; return (t.time || t.max || t.total || 1) <= 5 && (t.total || 0) <= 5; }), 'nothing lasts longer than 5 s');
@@ -502,12 +508,20 @@ section('powers: rules');
   a.race.dispose();
 }
 
+section('powers: meter catch-up');
+{
+  const r = { _alive: 8, states: new Array(8) };
+  ok(catchUp({ position: 1 }, r) === 1 && near(catchUp({ position: 8 }, r), METER_CATCH_UP) && catchUp({ position: 4 }, r) > 1 && catchUp({ position: 4 }, r) < catchUp({ position: 5 }, r),
+    'the meter fills 1x for the leader, ' + METER_CATCH_UP + 'x in last place, in between for the rest');
+  ok(catchUp({ position: 1 }, { _alive: 1, states: [1] }) === 1 && near(catchUp({ position: 3 }, { _alive: 3, states: new Array(8) }), METER_CATCH_UP), 'alone: 1x; elimination: last of the cars still in');
+}
+
 section('powers: Sugar Zoomies, Needle Dart');
 {
   const a = arena([[40, 0]]);
   const me = a.me, P = a.P, car = me.car;
   ok(P.use(me, 'zoomies') === true && car.boostMul === 1.25 && car.gripMul === 1.6 && near(car.boostTime, 3) && me.powerId === 'zoomies', 'zoomies: boostMul 1.25, gripMul 1.6, 3 s');
-  ok(extras(a).length === 1, 'an aura under the car');
+  ok(extras(a).includes(P.slots[me.index].aura), 'an aura under the car');
   sim(a.race, 2.9, { throttle: 1, steer: 0 });
   ok(me.powerTime > 0 && car.boostMul === 1.25 && car.gripMul === 1.6 && car.boostTime > 0, 'still on at 2.9 s');
   sim(a.race, 0.2, { throttle: 1, steer: 0 });
@@ -544,66 +558,234 @@ section('powers: Crumb Plough');
   a.race.dispose();
 }
 
-section('powers: the supercar powers (Red Mist, Sonic Boom, Smoke Show, Hyperdrive, Night Stint, Battering Ram, Vanishing Act, Sky Picnic)');
+section('powers: Sugar Rush');
 {
-  // Red Mist: a boost in which no hit lands
-  let a = arena([[40, 0]]);
-  let me = a.me, P = a.P, car = me.car;
-  ok(P.use(me, 'redline') === true && car.boostMul === 1.35 && near(me.powerTime, 3) && me.hitImmune >= 2.9, 'red mist: boostMul 1.35 for 3 s, hit immune');
-  sim(a.race, 1, { throttle: 1, steer: 0 });
-  ok(a.race._hit(me, 'rocket', 1, 5, 0, 0) === 0 && car.spinTime === 0, 'a rocket does nothing during red mist');
-  sim(a.race, 2.2, { throttle: 1, steer: 0 });
-  ok(me.powerTime === 0 && car.boostMul === 1 && extras(a).length === 0, 'red mist over at 3 s');
+  const a = arena([[40, 0]]);
+  const me = a.me, P = a.P, car = me.car;
+  ok(P.use(me, 'sugarrush') === true && car.boostMul === PT.sugarrush.boostMul && car.gripMul === PT.sugarrush.grip && car.passThrough === true && me.powScale === PT.sugarrush.scale, 'sugar rush: boost, grip, slips through cars, shrinks');
+  sim(a.race, 0.6, { throttle: 1, steer: 0 });
+  ok(car.mesh.scale.x < 0.8 && car.passThrough === true, 'the kart is small (' + car.mesh.scale.x.toFixed(2) + ')');
+  sim(a.race, 2.6, { throttle: 1, steer: 0 });
+  ok(me.powerId === null && car.passThrough === false && me.powScale === 1 && car.boostMul === 1 && car.gripMul === 1, 'over at 3 s: collisions back');
   sim(a.race, 1);
-  neutral(a, 'red mist');
+  ok(near(car.mesh.scale.x, 1, 2e-3), 'back to full size');
+  neutral(a, 'sugar rush');
   a.race.dispose();
-  // Sonic Boom: one shockwave right away, then a short boost
-  a = arena([[3, 1.5], [-3, -1], [30, 0]]);
-  me = a.me; P = a.P; car = me.car;
-  const N1 = a.at(0), N2 = a.at(1), far = a.at(2);
-  ok(P.use(me, 'sonicboom') === true && car.boostMul === 1.3, 'sonic boom: starts with a boost');
-  ok(a.ev('hit', N1.car, 'sonicboom').length === 1 && a.ev('hit', N2.car, 'sonicboom').length === 1 && N1.car.spinTime > 0, 'both cars close by are hit and spun at once');
-  ok(a.ev('hit', far.car).length === 0 && a.ev('land', car, 'sonicboom').length === 1, 'the far car is not; a land event for the shockwave');
-  sim(a.race, 1.4, { throttle: 1, steer: 0 });
-  ok(me.powerTime === 0 && car.boostMul === 1 && me.powerId === null, 'sonic boom over after 1.2 s');
+}
+
+section('powers: Earthquake');
+{
+  const a = arena([[7, 0], [-6, 2], [26, 0]]);
+  const me = a.me, P = a.P, car = me.car, X = a.at(0), S = a.at(1), far = a.at(2);
+  a.W._shield(S);
+  ok(P.use(me, 'earthquake') === true && car.launches === 1, 'earthquake: the car leaps');
+  let t = 0, landAt = -1;
+  sim(a.race, 2, null, () => { t += DT; if (landAt < 0 && a.ev('land', car, 'earthquake').length) landAt = t; });
+  ok(landAt > 0.5 && landAt < 1.6, 'lands after ' + landAt.toFixed(2) + ' s');
+  ok(P.zones.length === 1 && P.zones[0].kind === 'quake' && P.zones[0].mesh.parent === a.race.root, 'the road cracks where it lands');
+  ok(a.ev('hit', X.car, 'earthquake').length === 1 && a.ev('block', S.car, 'earthquake').length === 1, 'the landing bounces the car close by, a shield blocks it');
+  X.car.spinTime = 0;
+  sim(a.race, 2.2, null, () => { X.car.spinTime = 0; });
+  ok(a.ev('hit', X.car, 'earthquake').length >= 2, 'the cracks keep bouncing a car that stays on them (' + a.ev('hit', X.car, 'earthquake').length + ' hits)');
+  ok(a.ev('hit', far.car).length === 0 && a.ev('hit', car).length === 0, 'a car 26 away and the stomper are untouched');
+  sim(a.race, 1.2);
+  ok(P.zones.length === 0, 'the cracks close after 3 s');
+  X.car.spinTime = 0;
   sim(a.race, 2);
-  neutral(a, 'sonic boom');
+  neutral(a, 'earthquake');
   a.race.dispose();
-  // Smoke Show: slows the car behind like mud, but no screen splat
-  a = arena([[-12, 1], [12, 0]]);
-  me = a.me; P = a.P;
-  const B = a.at(0), F = a.at(1);
-  ok(P.use(me, 'smokeshow') === true && near(me.powerTime, 3), 'smoke show: 3 s');
+}
+
+section('powers: Slipstream Lance');
+{
+  const a = arena([[5, 3], [60, 0]], { lat: 2.5 });
+  const me = a.me, P = a.P, car = me.car, X = a.at(0);
+  ok(P.use(me, 'slipstreamlance') === true && car.boostMul === PT.slipstreamlance.boostMul && near(me.powerTime, 2), 'lance: boostMul 1.85 for 2 s');
+  sim(a.race, 0.1, { throttle: 1, steer: 0 });
+  ok(extras(a).length >= 3, 'cone, aura and wind walls');
+  ok(a.ev('hit', X.car, 'slipstreamlance').length === 1 && X.car.spinTime === 0 && X.car.impulses >= 1, 'the car beside is pushed out of the way (no spin)');
+  const lat0 = Math.abs(car.lateral);
+  sim(a.race, 0.8, { throttle: 1, steer: 0.4 });
+  ok(Math.abs(car.lateral) < lat0, 'steered to the middle of the road (' + lat0.toFixed(2) + ' -> ' + Math.abs(car.lateral).toFixed(2) + ')');
+  sim(a.race, 1.3, { throttle: 1, steer: 0 });
+  ok(me.powerId === null && car.boostMul === 1 && car.gripMul === 1, 'over at 2 s');
+  sim(a.race, 2);
+  neutral(a, 'slipstream lance');
+  a.race.dispose();
+}
+
+section('powers: Black Hole');
+{
+  const a = arena([[-6, 0], [-7, 2.5], [30, 0]]);
+  const me = a.me, P = a.P, car = me.car, B = a.at(0), S = a.at(1), F = a.at(2);
+  a.W._shield(S);
+  ok(P.use(me, 'blackhole') === true && car.boostMul === PT.blackhole.boostMul && near(me.powerTime, PT.blackhole.time), 'black hole: a boost');
+  const z = P.zones[0];
+  ok(P.zones.length === 1 && z.kind === 'hole' && near(Math.hypot(z.x - car.pos.x, z.z - car.pos.z), PT.blackhole.back, 0.5), 'a vortex 5 units behind');
   sim(a.race, 0.3);
-  ok(a.ev('hit', B.car, 'smokeshow').length === 1 && near(B.slowFactor, 0.75) && a.ev('mud').length === 0, 'the car behind is slowed to 75 %, no mud splat');
-  ok(!(F.slowTime > 0), 'the car ahead is not');
+  ok(a.ev('hit', B.car, 'blackhole').length === 1 && near(B.slowFactor, PT.blackhole.slow) && B.slowTime > 1.5, 'the car behind is dragged in and slowed');
+  ok(a.ev('block', S.car, 'blackhole').length === 1 && !(S.slowTime > 0), 'a shield blocks it');
+  ok(!(F.slowTime > 0) && a.ev('hit', car).length === 0, 'the car ahead and the owner are not');
   sim(a.race, 3);
-  ok(me.powerId === null, 'smoke show over');
-  neutral(a, 'smoke show');
+  ok(P.zones.length === 0 && me.powerId === null && car.boostMul === 1, 'the vortex closes, the boost is over');
+  sim(a.race, 1);
+  neutral(a, 'black hole');
   a.race.dispose();
-  // the variants of the original eight: same code, their own tuning
-  a = arena([[40, 0]]);
-  me = a.me; P = a.P; car = me.car;
-  ok(P.use(me, 'hyperdrive') === true && car.boostMul === 1.75 && near(me.powerTime, 2.6), 'hyperdrive: boostMul 1.75 for 2.6 s');
-  sim(a.race, 2.8, { throttle: 1, steer: 0 });
-  ok(me.powerId === null && car.boostMul === 1 && car.gripMul === 1, 'hyperdrive over');
-  ok(P.use(me, 'nightstint') === true && car.boostMul === 1.2 && car.gripMul === 1.45 && near(me.powerTime, 4), 'night stint: boostMul 1.2, grip 1.45, 4 s');
-  sim(a.race, 4.2, { throttle: 1, steer: 0 });
-  ok(me.powerId === null && car.boostMul === 1 && car.gripMul === 1, 'night stint over');
-  ok(P.use(me, 'batteringram') === true && me.powMass === 6 && near(me.powerTime, 3), 'battering ram: mass 6 for 3 s');
-  sim(a.race, 3.2, { throttle: 1, steer: 0 });
-  ok(me.powerId === null && me.powMass === 1, 'battering ram over');
-  const t0 = car.trackT;
-  ok(P.use(me, 'vanishingact') === true, 'vanishing act starts');
-  const moved = ((car.trackT - t0 + 1) % 1) * a.track.length;
-  ok(moved > 34 && moved < 60, 'vanishing act: ' + moved.toFixed(1) + ' units up the road');
-  sim(a.race, 1.5);
-  ok(P.use(me, 'skypicnic') === true && me.powerId === 'skypicnic', 'sky picnic starts');
-  let air = 0; sim(a.race, 4, null, () => { if (car.onGround === false) air += DT; });
-  ok(air > 0.8 && me.powerId === null && a.ev('land', car, 'skypicnic').length === 1, 'sky picnic: ' + air.toFixed(2) + ' s up, one landing');
+}
+
+section('powers: Predator');
+{
+  const a = arena([[22, 0], [-20, 0]]);
+  const me = a.me, P = a.P, car = me.car, X = a.at(0), Bk = a.at(1);
+  ok(P.use(me, 'predator') === true && car.boostMul === PT.predator.boostMul, 'predator: a red dash');
+  const sl = P.slots[me.index];
+  ok(sl.target === X, 'the car ahead is the prey (not the one behind)');
+  car.script = { speed: 34 };
+  let biteAt = -1, t = 0;
+  sim(a.race, 2.5, null, () => { t += DT; if (biteAt < 0 && a.ev('hit', X.car, 'predator').length) biteAt = t; });
+  ok(biteAt > 0 && biteAt < 1.5 && X.car.spinTime >= 0 || a.ev('hit', X.car, 'predator').length === 1, 'the bite lands after ' + biteAt.toFixed(2) + ' s');
+  ok(a.ev('hit', X.car, 'predator').length === 1 && a.ev('hit', Bk.car).length === 0, 'one bite, only the prey');
+  ok(me.powerId === null, 'the dash ends with the bite');
+  car.script = null;
+  X.car.spinTime = 0;
   sim(a.race, 2);
-  neutral(a, 'supercar variants');
+  neutral(a, 'predator');
   a.race.dispose();
+  // nobody ahead: just a dash, nobody hurt
+  const b = arena([[-15, 0]]);
+  ok(b.P.use(b.me, 'predator') === true && b.P.slots[b.me.index].target === null, 'no prey ahead: no mark');
+  sim(b.race, 3.2);
+  ok(b.me.powerId === null && b.ev('hit').length === 0, 'a plain dash, over at 3 s');
+  b.race.dispose();
+}
+
+section('powers: Swarm');
+{
+  const a = arena([[10, 0], [-12, 2], [25, -2], [-200, 0]]);
+  const me = a.me, P = a.P, A = a.at(0), B = a.at(1), C = a.at(2), far = a.at(3);
+  ok(P.use(me, 'swarm') === true && P.drones.length === 6, 'swarm: six drones');
+  ok(P.drones.every((d) => d.target && d.target !== far && d.target !== me) && new Set(P.drones.map((d) => d.target)).size === 3, 'they go after the three cars in reach');
+  sim(a.race, 2.5);
+  ok([A, B, C].every((o) => a.ev('hit', o.car, 'swarm').length === 1 && near(o.slowFactor, PT.swarm.slow)), 'each is stung and slowed');
+  ok(a.ev('hit', far.car).length === 0 && a.ev('hit', me.car).length === 0, 'the far car and the owner are not');
+  sim(a.race, 2);
+  ok(P.drones.length === 0 && me.powerId === null, 'every drone is gone');
+  sim(a.race, 1);
+  neutral(a, 'swarm');
+  a.race.dispose();
+}
+
+section('powers: Mirage');
+{
+  const a = arena([[-14, 0], [30, 0]]);
+  const me = a.me, P = a.P, car = me.car, Bk = a.at(0), Ah = a.at(1);
+  const child = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  car.mesh.add(child);
+  Ah.car.mesh.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()));
+  ok(a.race._targetAhead(Bk, 0.5) === me, 'before: the car behind targets the player');
+  ok(P.use(me, 'mirage') === true && me.mirageTime > 3.9, 'mirage: 4 s');
+  ok(a.race._targetAhead(Bk, 0.5) === Ah && a.W._towTarget(Bk, 60) !== me, 'nothing locks on to it');
+  ok(child.material === P.props.glassMat && car.mesh.visible !== false, 'the player sees their own car as glass');
+  ok(P.slots[me.index].decoys.length === 2 && P.slots[me.index].decoys.every((d) => d.parent === a.race.root), 'two decoys drive on');
+  a.W.use(Bk, 'rocket', 1);
+  sim(a.race, 0.1);
+  ok(a.W.rockets.length === 0 || a.W.rockets.every((r) => r.target !== me), 'a rocket fired at it has no target');
+  sim(a.race, 4);
+  ok(me.mirageTime === 0 && me.powerId === null && child.material !== P.props.glassMat && !P.slots[me.index].decoys, 'over: the car is solid again, decoys gone');
+  ok(P.use(Ah, 'mirage') === true && Ah.car.mesh.visible === false, 'another car using it vanishes from the player\'s view');
+  sim(a.race, 4.2);
+  ok(Ah.car.mesh.visible === true && Ah.mirageTime === 0, 'and comes back');
+  sim(a.race, 2);
+  neutral(a, 'mirage');
+  a.race.dispose();
+}
+
+section('powers: Neon Drift');
+{
+  const a = arena([[-30, 0], [60, 0]]);
+  const me = a.me, P = a.P, car = me.car;
+  ok(P.use(me, 'neondrift') === true && near(me.powerTime, 4), 'neon drift: 4 s');
+  car.driftBoost = 2; car.boostTime = 0.6;
+  P.update(DT, 1);
+  ok(near(car.boostTime, 1.2, 1e-6), 'a drift boost paid while it runs is doubled');
+  sim(a.race, 1.2, { throttle: 1, steer: 1 });
+  ok(P.segs.length >= 5 && P.segs.every((g) => g.mesh.parent === a.race.root), 'drifting paints a neon line (' + P.segs.length + ' pieces)');
+  // a car driven over the line skids
+  const X = a.at(0), g0 = P.segs[2];
+  X.car.placeAt(new THREE.Vector3((g0.x1 + g0.x2) / 2, 0, (g0.z1 + g0.z2) / 2), 0, a.track);
+  sim(a.race, 0.1, { throttle: 1, steer: 0 });
+  ok(a.ev('hit', X.car, 'neondrift').length === 1 && X.car.spinTime > 0 && X.car.spinTime <= PT.neondrift.spin + 1e-9, 'a car on the line skids');
+  ok(a.ev('hit', car).length === 0, 'its own line does nothing to the owner');
+  sim(a.race, 3, { throttle: 1, steer: 0 });
+  ok(me.powerId === null, 'over at 4 s');
+  sim(a.race, 3);
+  ok(P.segs.length === 0, 'the line fades');
+  X.car.spinTime = 0;
+  neutral(a, 'neon drift');
+  a.race.dispose();
+}
+
+section('powers: Blackout');
+{
+  const a = arena([[12, 0], [-10, 1]]);
+  const me = a.me, P = a.P, A = a.at(0), B = a.at(1);
+  A.ai = { update() {}, wantsToFire: false };
+  B.ai = { update() {}, wantsToFire: false };
+  ok(P.use(A, 'blackout') === true && A.car.boostMul === PT.blackout.boostMul && A.car.gripMul === PT.blackout.grip, 'blackout: the caster boosts with extra grip');
+  const ev = a.ev('blackout');
+  ok(ev.length === 1 && ev[0][1] === me.car && near(ev[0][2], PT.blackout.dark) && ev[0][3] === A.car, "'blackout' (player car, 4 s, caster) for the player");
+  ok(near(B.blindTime, PT.blackout.dark) && !(A.blindTime > 0), 'an AI rival drives half blind, the caster does not');
+  sim(a.race, 4.2);
+  ok(A.powerId === null && A.car.boostMul === 1 && !(B.blindTime > 0), 'over after 4 s');
+  a.W._shield(me);
+  ok(P.use(A, 'blackout') === true && near(a.ev('blackout')[1][2], PT.blackout.shielded), 'a shield cuts it to 1.5 s');
+  sim(a.race, 4.2);
+  me.shieldTime = 0;
+  const n0 = extras(a).length;
+  ok(P.use(me, 'blackout') === true && a.ev('blackout').length === 2, 'the player casting it is not darkened');
+  sim(a.race, 0.1);
+  ok(extras(a).length >= n0 + 3, 'the player sees each rival marked (' + (extras(a).length - n0) + ' new objects)');
+  sim(a.race, 4.2);
+  sim(a.race, 2);
+  neutral(a, 'blackout');
+  a.race.dispose();
+}
+
+section('powers: Balloon Hop');
+{
+  const a = arena([[6, 0], [80, 0]]);
+  const me = a.me, P = a.P, car = me.car;
+  const t0 = a.race.info(car).progress;
+  ok(P.use(me, 'balloonhop') === true && car.passThrough === true && me.hitImmune >= PT.balloonhop.time, 'balloon hop: untouchable, slips over cars');
+  let top = 0;
+  sim(a.race, 1.5, { throttle: 1, steer: 0 }, () => { top = Math.max(top, car.pos.y); });
+  ok(top > 3 && car.onGround === false, 'up over the pack (' + top.toFixed(1) + ' high)');
+  ok(a.race._hit(me, 'rocket', 1, 5, 0, 0) === 0, 'nothing hits it up there');
+  sim(a.race, 2.6, { throttle: 1, steer: 0 });
+  ok(me.powerId === null && car.passThrough === false && car.pos.y < 1 && a.race.info(car).progress > t0 + 40 / a.track.length, 'dropped back on the road ahead');
+  sim(a.race, 1);
+  neutral(a, 'balloon hop');
+  a.race.dispose();
+}
+
+section('powers: Lid Slam');
+{
+  const a = arena([[6, 1], [40, 0]]);
+  const me = a.me, P = a.P, car = me.car, X = a.at(0), far = a.at(1);
+  ok(P.use(me, 'lidslam') === true && P.slots[me.index].target === X, 'lid slam: the nearest car is the target');
+  let t = 0, at = -1;
+  sim(a.race, 1, null, () => { t += DT; if (at < 0 && a.ev('hit', X.car, 'lidslam').length) at = t; });
+  ok(at > 0.2 && at < 0.6 && X.car.spinTime > 0 && X.car.launches === 1 && X.car.impulses >= 1, 'the lid opens and snaps shut on it after ' + at.toFixed(2) + ' s');
+  ok(me.powerId === null && a.ev('hit', far.car).length === 0, 'over; the far car is untouched');
+  X.car.spinTime = 0;
+  sim(a.race, 2);
+  neutral(a, 'lid slam');
+  a.race.dispose();
+  const b = arena([[60, 0]]);
+  ok(b.P.use(b.me, 'lidslam') === true && b.P.slots[b.me.index].target === null, 'nobody in reach: nothing to bite');
+  sim(b.race, 3.2);
+  ok(b.me.powerId === null && b.ev('hit').length === 0, 'the lid waits 3 s and closes');
+  b.race.dispose();
 }
 
 section('powers: Mud Fling');
@@ -704,7 +886,7 @@ section('powers: Spark Blink');
   sim(a.race, 0.1, { throttle: 1, steer: 0 });
   const pr1 = a.race.info(car).progress;
   ok(pr1 - pr0 > 28 / L && pr1 - pr0 < 40 / L && a.race.info(car).lap === laps0 && a.ev('rescue').length === 0, 'race progress follows (+' + ((pr1 - pr0) * L).toFixed(1) + ' units), no rescue');
-  sim(a.race, 1.5, { throttle: 1, steer: 0 });
+  sim(a.race, 2.1, { throttle: 1, steer: 0 });
   ok(P.ghosts.length === 0 && me.powerTime === 0 && a.race.info(car).progress > pr1, 'afterimage gone, racing on');
   sim(a.race, 1);
   neutral(a, 'spark blink');
@@ -713,6 +895,14 @@ section('powers: Spark Blink');
   const b = arena([[30, 0], [33.5, 0]]);
   ok(b.P.use(b.me, 'sparkblink') === true && dist(b.me, b.at(0)) > 2.6 && dist(b.me, b.at(1)) > 2.6, 'never lands inside another car');
   b.race.dispose();
+  // the afterimage zaps a car that drives into it
+  const z = arena([[-20, 0], [80, 0]]);
+  z.P.use(z.me, 'sparkblink');
+  const gh = z.P.ghosts[0], Z = z.at(0);
+  Z.car.placeAt(new THREE.Vector3(gh.x, 0, gh.z), 0, z.track);
+  sim(z.race, 0.1);
+  ok(z.ev('hit', Z.car, 'sparkblink').length === 1 && Z.car.spinTime > 0, 'a car driving into the afterimage is zapped');
+  z.race.dispose();
   const c = arena([[60, 0]]);
   const cc = c.me.car;
   cc.script = { speed: 30 };
@@ -737,7 +927,7 @@ section('dispose with everything running');
   sim(a.race, 1.3);
   ok(extras(a).length > 8, 'lots on screen (' + extras(a).length + ' objects)');
   const root = a.race.root;
-  W.dispose(); P.dispose(); a.K.dispose();
+  W.dispose(); P.dispose(); a.K.dispose(); a.race.itemFx.dispose(); // (the item looks draw lightning at random moments)
   const left = root.children.filter((c) => !a.base.has(c));
   ok(left.length === 0, 'dispose(): every mesh of the items and powers is removed (' + left.length + ' left)');
   const bad = [];

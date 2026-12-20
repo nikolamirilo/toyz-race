@@ -93,6 +93,9 @@ export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ funct
         <div className="tr-sfx tr-sfx-jam"><i /><i /><i /></div>
         <div className="tr-sfx tr-sfx-squash"><i /><i /></div>
         <div className="tr-sfx tr-sfx-flash" />
+        <div className="tr-sfx tr-sfx-dark"><i /></div>
+        <div className="tr-uwarn"><span><b /><em /></span></div>
+        <div className="tr-ulti"><span className="tr-ulti-ic" /><span className="tr-ulti-tx"><small>Ultimate</small><b /></span></div>
         <div className="tr-h-count" />
         <div className="tr-h-flash" />
       </div>

@@ -204,8 +204,12 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     flashMessage(text, ms) { hud.flashMessage(text, ms); },
     /** small stacking toast next to the car, e.g. popup('BACKFLIP', { kind: 'trick', points: 250 }). kind: 'trick' | 'boost' | 'bonus' | 'warn' */
     popup(text, opts) { hud.popup(text, opts); },
-    /** full-screen overlay for `ms`: 'mud' (splats that slide off) | 'jam' (glitch) | 'flash' | 'squash' */
+    /** full-screen overlay for `ms`: 'mud' (splats that slide off) | 'jam' (glitch) | 'flash' | 'squash' | 'dark' (Blackout) */
     screenFx(name, ms) { hud.screenFx(name, ms); },
+    /** the player fired their ultimate: its name in its colour (0xRRGGBB), icon = svg markup */
+    ultiBanner(name, color, iconSvg) { hud.ultiBanner(name, color, iconSvg); },
+    /** a rival's ultimate reaches the player: who fired it and what, at the screen edge */
+    ultiWarn(who, name, color, ms) { hud.ultiWarn(who, name, color, ms); },
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */
     showPause(opts) {
       if (!pause.visible) sync(() => pause.show(opts));

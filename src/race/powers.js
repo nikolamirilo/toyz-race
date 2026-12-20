@@ -1,53 +1,60 @@
-// Signature powers — one per car, spent from the style meter (docs/CONTRACT-FEEL.md section 4.2).
+// Signature powers ("ultimates") — one per car, spent from the style meter (docs/CONTRACT-FEEL.md section 4.2).
 //
-//   pipsqueak    Sugar Zoomies   hyper-grip nitro                    (boostMul, gripMul)
-//   hopscotch    Triple Skip     three chained hops, every landing thumps the cars around it
-//   biscuitbus   Crumb Plough    bulldozer: heavy, hit immune, shoves cars and props aside
-//   mudmuffin    Mud Fling       mud spray that slows the cars behind ('mud' event per car hit)
-//   gruffstomper Grumpy Stomp    a leap and a big shockwave
-//   brassknuckle Scorch Marks    burnout: boost + a trail of fire that spins whoever drives into it
-//   needlenine   Needle Dart     2 s super boost
-//   ionwisp      Spark Blink     teleport up the road, an afterimage, a short boost
-//   velvetvortex Hyperdrive      (needledart)  the strongest straight-line boost, shock cone over the nose
-//   scarletfang  Red Mist        (redline)     boost in which no hit lands
-//   hornetedge   Sonic Boom      (pulse)       an instant shockwave around the car, then a short boost
-//   silversonnet Vanishing Act   (sparkblink)  a longer blink up the road
-//   neonnoodle   Smoke Show      (mudfling)    a tyre-smoke cloud that slows the cars behind (no screen splat)
-//   duskrunner   Night Stint     (zoomies)     a long, grippy boost
-//   picnicrocket Sky Picnic      (grumpystomp) a high leap, a softer landing ring
-//   ironlunchbox Battering Ram   (crumbplough) a shorter, heavier bulldozer
+//   pipsqueak    Sugar Rush        nitro; the kart shrinks and slips through other cars, a candy trail behind
+//   hopscotch    Triple Skip       three chained hops, every landing thumps the cars around it and leaves a crater
+//   biscuitbus   Crumb Plough      a cookie-cutter bulldozer: heavy, hit immune, shoves cars and props aside
+//   mudmuffin    Mud Fling         a wave of mud that slows the cars behind ('mud' event per car hit)
+//   gruffstomper Earthquake        a leap; the landing cracks the road, and for 3 s the cracks bounce cars about
+//   brassknuckle Scorch Marks      burnout: boost + a trail of fire that spins whoever drives into it
+//   needlenine   Slipstream Lance  2 s locked to the middle of the road at top speed; wind walls push cars aside
+//   ionwisp      Spark Blink       teleport up the road; the afterimage left behind zaps cars that drive into it
+//   velvetvortex Black Hole        drops a vortex behind that pulls cars in and slows them, and boosts away
+//   scarletfang  Predator          marks the car ahead, a red dash at it, a bite that spins it
+//   hornetedge   Swarm             six drones chase the nearest cars and sting them (a short slow-down)
+//   silversonnet Mirage            invisible to the others for 4 s, rockets and jammers lose it, two decoys drive on
+//   neonnoodle   Neon Drift        4 s: drift boosts doubled, every drift paints a neon line that makes cars skid
+//   duskrunner   Blackout          4 s: every rival's screen goes dark (1.5 s behind a shield), the caster boosts
+//   picnicrocket Balloon Hop       a balloon lifts the car over the pack for 3 s, untouchable, and drops it ahead
+//   ironlunchbox Lid Slam          the lid snaps shut on the nearest car and spits it out behind
 //
 // A power with `kind` runs the code of that other power with its own tuning (POWER_TUNING[id]).
 //
-// Every power lasts at most 5 s. Victims always go through race._hit / race._slowHit, so shields, hit immunity,
-// the 1.2 s spin cap and the 'hit' / 'block' events are the race's (the item id passed is the power id, the user
-// is passed as `by` for the style credit). Landings of the hop powers emit 'land' (car, powerId).
+// Every power lasts at most 5 s (marks it leaves on the road up to 3 s more). Victims always go through
+// race._powerHit / race._powerSlow, so shields, hit immunity, the 1.2 s spin cap and the 'hit' / 'block' events are
+// the race's (the item id passed is the power id, the user is passed as `by` for the style credit). Landings of the
+// hop powers emit 'land' (car, powerId). Blackout emits 'blackout' (car, seconds, caster) for the local player it
+// darkens, and blinds AI drivers (st.blindTime).
 // Per-car fields: st.powerTime (s left, 0 = none), st.powerId (string | null), st.powMass (mass request, composed
-// with Jumbo Juice in Weapons._updateStatus). Car inputs written: boostMul, gripMul (back to 1 when the power ends).
+// with Jumbo Juice in Weapons._updateStatus), st.powScale (visual size request), st.mirageTime (s: nothing locks
+// on), st.blindTime (AI: s of driving half blind). Car inputs written: boostMul, gripMul (back to 1 when the power
+// ends), passThrough (no car collisions).
 //
 // Multiplayer: the machine that simulates the car runs its power for real (boost, hops, blink); every other machine
 // runs it as a `visual` copy on the puppet (aura, particles, rings, fire) that moves no car and hits nobody.
 // Victims always go through race._powerHit / race._powerSlow, which apply the hit here (host, offline) or send it
-// to the host (a client's own car).
+// to the host (a client's own car). Effects on what a player sees (Blackout, Mirage) and pulls on a car (Black Hole)
+// are worked out on each machine for the cars it simulates, so they need no messages of their own.
+// Particles of the new powers use Math.random: they never touch the race's random stream.
 import * as THREE from 'three';
+import { UltiProps } from './ultifx.js';
 
 export const POWERS = {
-  pipsqueak: { id: 'zoomies', name: 'Sugar Zoomies', icon: '🍬', description: 'Three seconds of nitro with tyres that stick like toffee.' },
-  hopscotch: { id: 'tripleskip', name: 'Triple Skip', icon: '🐸', description: 'Three big hops in a row, and every landing thumps the cars around it.' },
-  biscuitbus: { id: 'crumbplough', name: 'Crumb Plough', icon: '🚜', description: 'Four seconds as an unstoppable bulldozer that shoves cars and props out of the way.' },
-  mudmuffin: { id: 'mudfling', name: 'Mud Fling', icon: '💦', description: 'Sprays a fan of mud that slows everyone behind and splatters their view.' },
-  gruffstomper: { id: 'grumpystomp', name: 'Grumpy Stomp', icon: '💥', description: 'Leaps up and lands with a shockwave that bounces every car nearby.' },
-  brassknuckle: { id: 'scorchmarks', name: 'Scorch Marks', icon: '🔥', description: 'A blazing burnout: a boost that leaves a trail of fire to spin whoever drives into it.' },
-  needlenine: { id: 'needledart', name: 'Needle Dart', icon: '🎯', description: 'Two seconds of needle-straight super boost.' },
-  ionwisp: { id: 'sparkblink', name: 'Spark Blink', icon: '✨', description: 'Blinks up the road in a flash, leaving an afterimage behind.' },
-  velvetvortex: { id: 'hyperdrive', kind: 'needledart', name: 'Hyperdrive', icon: '🌀', description: 'The fastest boost in the garage: almost three seconds of warp speed.' },
-  scarletfang: { id: 'redline', kind: 'redline', name: 'Red Mist', icon: '🌶️', description: 'Three seconds of boost in which nothing can touch you.' },
-  hornetedge: { id: 'sonicboom', kind: 'pulse', name: 'Sonic Boom', icon: '🔊', description: 'A shockwave blasts out from the car and spins everyone close by, then a quick boost.' },
-  silversonnet: { id: 'vanishingact', kind: 'sparkblink', name: 'Vanishing Act', icon: '🎩', description: 'Vanishes and reappears far up the road.' },
-  neonnoodle: { id: 'smokeshow', kind: 'mudfling', name: 'Smoke Show', icon: '💨', description: 'A burnout cloud of tyre smoke that slows everyone behind.' },
-  duskrunner: { id: 'nightstint', kind: 'zoomies', name: 'Night Stint', icon: '🌙', description: 'Four seconds of steady boost with tyres glued to the road.' },
-  picnicrocket: { id: 'skypicnic', kind: 'grumpystomp', name: 'Sky Picnic', icon: '🧺', description: 'A sky-high leap over the pack and a landing that bounces the cars below.' },
-  ironlunchbox: { id: 'batteringram', kind: 'crumbplough', name: 'Battering Ram', icon: '🐏', description: 'Three seconds as an armoured ram that bowls cars out of the way.' },
+  pipsqueak: { id: 'sugarrush', name: 'Sugar Rush', icon: '★', description: 'Three seconds of nitro: the kart shrinks and slips straight through other cars.' },
+  hopscotch: { id: 'tripleskip', name: 'Triple Skip', icon: '★', description: 'Three big hops in a row, and every landing thumps the cars around it.' },
+  biscuitbus: { id: 'crumbplough', name: 'Crumb Plough', icon: '★', description: 'Four seconds as an unstoppable cookie-cutter bulldozer that shoves cars out of the way.' },
+  mudmuffin: { id: 'mudfling', name: 'Mud Fling', icon: '★', description: 'A wave of mud that slows everyone behind and splatters their view.' },
+  gruffstomper: { id: 'earthquake', kind: 'grumpystomp', name: 'Earthquake', icon: '★', description: 'Leaps and lands so hard the road cracks: for three seconds the cracks bounce every car about.' },
+  brassknuckle: { id: 'scorchmarks', name: 'Scorch Marks', icon: '★', description: 'A blazing burnout: a boost that leaves a wall of fire to spin whoever drives into it.' },
+  needlenine: { id: 'slipstreamlance', kind: 'needledart', name: 'Slipstream Lance', icon: '★', description: 'Two seconds locked to the middle of the road at top speed; wind walls push cars aside.' },
+  ionwisp: { id: 'sparkblink', name: 'Spark Blink', icon: '★', description: 'Blinks up the road. The electric afterimage left behind zaps any car that drives into it.' },
+  velvetvortex: { id: 'blackhole', kind: 'surge', name: 'Black Hole', icon: '★', description: 'Drops a vortex behind that drags cars in and slows them, while you boost away.' },
+  scarletfang: { id: 'predator', name: 'Predator', icon: '★', description: 'Marks the car ahead and dashes at it; the bite spins it out.' },
+  hornetedge: { id: 'swarm', name: 'Swarm', icon: '★', description: 'Six drones chase the nearest cars and sting them with a short slow-down.' },
+  silversonnet: { id: 'mirage', name: 'Mirage', icon: '★', description: 'Invisible to everyone for four seconds while two decoys drive on. Rockets and jammers lose you.' },
+  neonnoodle: { id: 'neondrift', name: 'Neon Drift', icon: '★', description: 'Four seconds of double drift boosts, and every drift paints a neon line that makes cars skid.' },
+  duskrunner: { id: 'blackout', kind: 'surge', name: 'Blackout', icon: '★', description: 'Four seconds of darkness for every rival while you race ahead with a boost and extra grip.' },
+  picnicrocket: { id: 'balloonhop', name: 'Balloon Hop', icon: '★', description: 'A balloon lifts you over the pack for three seconds, untouchable, and drops you ahead.' },
+  ironlunchbox: { id: 'lidslam', name: 'Lid Slam', icon: '★', description: 'The lid snaps shut on the nearest car and spits it out behind you.' },
 };
 
 // a car this file does not know (mods, test doubles) still gets something to spend its meter on
@@ -56,29 +63,45 @@ const FALLBACK = { id: 'surge', name: 'Power Surge', icon: '★', description: '
 const BY_ID = Object.create(null);
 for (const k of Object.keys(POWERS)) BY_ID[POWERS[k].id] = POWERS[k];
 BY_ID[FALLBACK.id] = FALLBACK;
+// the old kinds, kept runnable by id for tests and cheats (no car uses them)
+BY_ID.zoomies = { id: 'zoomies', name: 'Sugar Zoomies', icon: '★', description: '' };
+BY_ID.needledart = { id: 'needledart', name: 'Needle Dart', icon: '★', description: '' };
+BY_ID.grumpystomp = { id: 'grumpystomp', name: 'Grumpy Stomp', icon: '★', description: '' };
 
 export const POWER_TUNING = {
-  surge: { time: 2, boostMul: 1.3 },
-  zoomies: { time: 3, boostMul: 1.25, grip: 1.6 },
+  surge: { time: 2, boostMul: 1.3, color: 0x9fd8ff },
+  zoomies: { time: 3, boostMul: 1.25, grip: 1.6, color: 0xff7ad9 },
+  sugarrush: { time: 3, boostMul: 1.28, grip: 1.55, scale: 0.68, color: 0xff9ad5 },
   // hops: `launch` (the third: `last`), landing ring `radius` (third: `lastRadius`) shoves cars (`nudge`, `hop`), no spin
-  tripleskip: { launch: 12.5, last: 14, kick: 5, radius: 6.5, lastRadius: 9, nudge: 7, hop: 3, boost: 0.7, max: 5 },
-  crumbplough: { time: 4, mass: 5, boostMul: 0.55, shove: 9, hop: 3, reach: 1.2 },
+  tripleskip: { launch: 12.5, last: 14, kick: 5, radius: 6.5, lastRadius: 9, nudge: 7, hop: 3, boost: 0.7, max: 5, color: 0x5ee36a },
+  crumbplough: { time: 4, mass: 5, boostMul: 0.55, shove: 9, hop: 3, reach: 1.2, color: 0xe0a24a },
   // mud: cars up to `range` behind inside a fan (`width` + `fan` x distance either side) are capped at `slow` x top
-  mudfling: { time: 3, range: 24, width: 2.2, fan: 0.32, slow: 0.7, slowTime: 2 },
-  grumpystomp: { launch: 15, kick: 3, radius: 13, spin: 0.9, hop: 6, impulse: 9, boost: 0.5, max: 4 },
+  mudfling: { time: 3, range: 24, width: 2.2, fan: 0.32, slow: 0.7, slowTime: 2, color: 0x9a6a35 },
+  grumpystomp: { launch: 15, kick: 3, radius: 13, spin: 0.9, hop: 6, impulse: 9, boost: 0.5, max: 4, color: 0xb6ff3b },
+  // a stomp, then a cracked zone (`zone` radius, `zoneTime` s) that bounces cars on the ground (`quakeHop`, `quakeSpin`)
+  earthquake: { launch: 14, kick: 3, radius: 10, spin: 0.7, hop: 5, impulse: 8, boost: 0.5, max: 4, zone: 10, zoneTime: 3, quakeHop: 3.5, quakeSpin: 0.35, quakePush: 3, color: 0xb6ff3b },
   // fire: a patch every `gap` units for `time` s; each burns `patchLife` s, all are out `total` s after the start
-  scorchmarks: { time: 2.4, boostMul: 1.15, gap: 2.6, radius: 1.5, patchLife: 2.6, spin: 0.8, total: 5, max: 28 },
-  needledart: { time: 2, boostMul: 1.8, grip: 1.25, flick: 6, hop: 2 },
-  sparkblink: { distance: 30, boost: 0.9, ghost: 0.6 },
-  hyperdrive: { time: 2.6, boostMul: 1.75, grip: 1.2, flick: 6, hop: 2, color: 0x9b7bff },
-  redline: { time: 3, boostMul: 1.35, color: 0xff2a3a },
-  // pulse: one shockwave at once (`radius`, `spin`, `hop`, `impulse`), then a boost for `time` s
-  sonicboom: { time: 1.2, boostMul: 1.3, radius: 9.5, spin: 0.8, hop: 3, impulse: 8, color: 0xffd400 },
-  vanishingact: { distance: 38, boost: 0.8, ghost: 0.6, color: 0xd5dae2 },
-  smokeshow: { time: 3, range: 22, width: 2.4, fan: 0.34, slow: 0.75, slowTime: 1.8, tint: [1, 1, 1.08], grey: 0.75, splat: false },
-  nightstint: { time: 4, boostMul: 1.2, grip: 1.45, color: 0x4f7bff },
-  skypicnic: { launch: 17, kick: 4, radius: 10, spin: 0.6, hop: 5, impulse: 8, boost: 0.6, max: 4, color: 0x7cffb2 },
-  batteringram: { time: 3, mass: 6, boostMul: 0.6, shove: 11, hop: 3, reach: 1.3, color: 0x9aa3ad },
+  scorchmarks: { time: 2.4, boostMul: 1.15, gap: 2.6, radius: 1.5, patchLife: 2.6, spin: 0.8, total: 5, max: 28, color: 0xff5a1a },
+  needledart: { time: 2, boostMul: 1.8, grip: 1.25, flick: 6, hop: 2, color: 0xffffff },
+  // the lance: steered to the middle of the road (`lock` /s), cars inside the wind walls (`wall` either side) pushed out
+  slipstreamlance: { time: 2, boostMul: 1.85, grip: 1.3, flick: 6, hop: 1.5, lock: 7, wall: 5, push: 9, color: 0x4fa8ff },
+  // blink: the afterimage stays `ghost` s and zaps (`spin`, `hop`) a car that comes within `zap`
+  sparkblink: { distance: 30, boost: 0.9, ghost: 2, zap: 1.9, spin: 0.7, zapHop: 1.5, color: 0x22e6ff },
+  // a vortex `back` units behind, `radius` wide, for `life` s: pulls cars (`pull` u/s² at the core) and slows them once
+  blackhole: { time: 2.5, boostMul: 1.45, back: 5, radius: 8.5, life: 3, pull: 22, slow: 0.65, slowTime: 2, color: 0x9b5bff },
+  // the prey: the nearest car ahead within `range`; homing at `turn` rad/s; a bite when within `bite` of bumper to bumper
+  predator: { time: 3, boostMul: 1.6, range: 80, turn: 1.6, bite: 1.2, spin: 1.1, hop: 2.5, impulse: 6, after: 0.6, color: 0xff2a3a },
+  // drones: `count`, chase cars within `range` at `speed` for `life` s; a sting slows (`slow`, `slowTime`)
+  swarm: { time: 0.8, count: 6, range: 70, speed: 42, life: 4, slow: 0.72, slowTime: 1.2, color: 0xffd400 },
+  mirage: { time: 4, offset: 2.8, lead: 5, color: 0xd5dae2 },
+  // neon: a piece every `gap` units while drifting, each `life` s; a car that touches one skids (`spin`, `impulse`)
+  neondrift: { time: 4, gap: 1.1, life: 2.6, spin: 0.55, impulse: 3, width: 0.55, color: 0xff2bd6 },
+  // dark for `dark` s (`shielded` s behind a shield); AI drivers lose `aiSlow` of their throttle for as long
+  blackout: { time: 4, boostMul: 1.3, grip: 1.4, dark: 4, shielded: 1.5, aiSlow: 0.78, color: 0xff8a1f },
+  // the balloon: `height` over the road, `speed` x the car's top speed, `rise` s up and down
+  balloonhop: { time: 3, height: 4.5, speed: 1.05, rise: 0.5, color: 0x7cffb2 },
+  // the lid: a car within `range` is the target; it snaps once the car is within `snap` (`open` s to open)
+  lidslam: { time: 3, range: 15, snap: 9, open: 0.3, spin: 1.2, hop: 5.5, impulse: 14, boost: 1.2, boostMul: 1.2, color: 0x9aa3ad },
 };
 const PT = POWER_TUNING;
 
@@ -86,6 +109,15 @@ const PT = POWER_TUNING;
 export function powerFor(carId) {
   return POWERS[carId] || FALLBACK;
 }
+
+/** the colour of a power, 0xRRGGBB (banners, warnings, boost flames) */
+export function colorOf(id) {
+  const P = PT[id];
+  return P && P.color != null ? P.color : 0x9fd8ff;
+}
+
+/** powers that reach every rival wherever they are (the others only matter to the cars close by) */
+export const GLOBAL_POWERS = ['blackout', 'swarm', 'predator'];
 
 const TAU = Math.PI * 2;
 const _v = new THREE.Vector3();
@@ -97,6 +129,8 @@ function wrapAngle(a) {
   return a;
 }
 const out = (o) => o.finished || o.eliminated === true || o.car.noCollide === true;
+const mr = Math.random; // particles of the new powers: never the race's random stream
+const MAX_SEGS = 90;
 
 export class Powers {
   constructor(race) {
@@ -108,14 +142,25 @@ export class Powers {
     this.ghosts = [];      // afterimages (Spark Blink)
     this._ghostFree = [];
     this._res = [];
+    this.props = new UltiProps(race);
+    this.zones = [];       // cracked road (Earthquake) and vortices (Black Hole)
+    this.drones = [];      // Swarm
+    this.segs = [];        // neon line pieces (Neon Drift)
     const keep = (x) => { this._res.push(x); return x; };
 
-    // bulldozer blade: a curved shield in front of the car (car space: +Z forward)
-    const blade = new THREE.CylinderGeometry(1.55, 1.75, 0.95, 12, 1, true, -0.95, 1.9);
+    // bulldozer blade: a cookie cutter in front of the car (car space: +Z forward), scalloped along the top
+    const blade = new THREE.CylinderGeometry(1.55, 1.75, 0.95, 36, 2, true, -0.95, 1.9);
+    const bp = blade.attributes.position;
+    for (let i = 0; i < bp.count; i++) {
+      if (bp.getY(i) < 0.4) continue;
+      const a = Math.atan2(bp.getX(i), bp.getZ(i));
+      bp.setY(i, bp.getY(i) + 0.13 * Math.abs(Math.sin(a * 9)));
+    }
+    blade.computeVertexNormals();
     blade.translate(0, 0.5, 0.25);
     this.bladeGeo = keep(blade);
     this.bladeMat = keep(new THREE.MeshStandardMaterial({
-      color: 0xffa126, emissive: 0x7a3a00, emissiveIntensity: 0.7, roughness: 0.45, metalness: 0.3, side: THREE.DoubleSide,
+      color: 0xe0a24a, emissive: 0x6a3a08, emissiveIntensity: 0.55, roughness: 0.35, metalness: 0.55, side: THREE.DoubleSide,
     }));
     // dart: a shock cone over the nose, tip forward
     const cone = new THREE.ConeGeometry(1.05, 3.6, 14, 1, true);
@@ -168,12 +213,17 @@ export class Powers {
     if (!s) {
       if (st.powerTime === undefined) this._initState(st);
       s = this.slots[st.index] = {
-        st, def: null, id: '', kind: '', vis: false, t: 0, t0: 0, phase: 0, n: 0, acc: 0, acc2: 0, tick: 0, lx: 0, lz: 0, dur: 0,
-        aura: null, auraMat: null, blade: null, cone: null,
+        st, def: null, id: '', kind: '', vis: false, t: 0, t0: 0, t2: 0, phase: 0, n: 0, acc: 0, acc2: 0, tick: 0, lx: 0, lz: 0, dur: 0,
+        aura: null, auraMat: null, blade: null, cone: null, boosted: false, gripped: false,
+        target: null, walls: null, reticle: null, lid: null, ball: null, marks: null, decoys: null, saved: null, hid: false,
+        dT: 0, lat: 0,
       };
     }
     return s;
   }
+
+  /** the colour of a power (0xRRGGBB) */
+  colorOf(id) { return colorOf(id); }
 
   /** the power of `st` that is running right now, or null */
   active(st) {
@@ -205,34 +255,57 @@ export class Powers {
     const P = PT[def.id];
     const kind = def.kind || def.id;
     s.def = def; s.id = def.id; s.kind = kind;
+    car.ultiOn = true;
     s.t = 0; s.t0 = 0; s.phase = 0; s.n = 0; s.acc = 0; s.acc2 = 0; s.tick = 0;
     s.dur = P.time || P.max || P.boost || 1;
     st.powerId = def.id;
     st.powerTime = s.dur;
     st.pwWait = -1;
     const p = car.pos;
+    s.boosted = false; s.gripped = false;
+    this._windup(st, P.color != null ? P.color : 0x9fd8ff);
     switch (kind) {
-      case 'zoomies': this._aura(s, P.color || 0xff7ad9); this._boost(car, P, visual); race.fx.burst(p.x, p.y + 0.5, p.z, 26, 9, 0.5, 0.5, 0.08, 1.0, 0.5, 0.85, 1, 0, 2, 0.5, race.random); break;
-      case 'surge': this._aura(s, 0x9fd8ff); this._boost(car, P, visual); break;
-      case 'needledart': this._aura(s, P.color || 0xffffff); this._boost(car, P, visual); this._attach(s, 'cone'); break;
-      case 'crumbplough': this._aura(s, P.color || 0xffa126); this._boost(car, P, visual); if (!visual) st.powMass = P.mass; this._attach(s, 'blade'); break;
-      case 'scorchmarks': this._aura(s, 0xff5a1a); this._boost(car, P, visual); s.lx = p.x; s.lz = p.z; break;
+      case 'zoomies': this._aura(s, P.color || 0xff7ad9); this._boost(car, P, visual, s); race.fx.burst(p.x, p.y + 0.5, p.z, 26, 9, 0.5, 0.5, 0.08, 1.0, 0.5, 0.85, 1, 0, 2, 0.5, race.random); break;
+      case 'sugarrush':
+        this._aura(s, P.color); this._boost(car, P, visual, s);
+        car.passThrough = true; st.powScale = P.scale;
+        race.fx.burst(p.x, p.y + 0.5, p.z, 26, 9, 0.5, 0.5, 0.08, 1.0, 0.5, 0.85, 1, 0, 2, 0.5, race.random); // (Sugar Zoomies' burst: same draws)
+        break;
+      case 'surge':
+        this._aura(s, P.color || 0x9fd8ff); this._boost(car, P, visual, s);
+        if (def.id === 'blackhole') this._hole(st, P);
+        else if (def.id === 'blackout') this._blackout(s, P);
+        break;
+      case 'needledart':
+        this._aura(s, P.color || 0xffffff); this._boost(car, P, visual, s); this._attach(s, 'cone');
+        if (def.id === 'slipstreamlance') s.walls = this.props.walls();
+        break;
+      case 'crumbplough': this._aura(s, P.color || 0xffa126); this._boost(car, P, visual, s); if (!visual) st.powMass = P.mass; this._attach(s, 'blade'); break;
+      case 'scorchmarks': this._aura(s, 0xff5a1a); this._boost(car, P, visual, s); s.lx = p.x; s.lz = p.z; break;
       case 'mudfling': break;
       case 'tripleskip': this._hop(s, P.launch, P.kick); break;
       case 'grumpystomp': this._hop(s, P.launch, P.kick); break;
       case 'sparkblink': this._blink(s); this._aura(s, P.color || 0x22e6ff); break;
-      case 'redline': this._aura(s, P.color); this._boost(car, P, visual); st.hitImmune = Math.max(st.hitImmune || 0, P.time); break;
-      case 'pulse':
-        this._aura(s, P.color); this._boost(car, P, visual);
-        this._shock(st, P.radius, def.id, P.spin, P.hop, P.impulse, P.color);
-        if (this.race.weapons && this.race.weapons.shockRing) this.race.weapons.shockRing(p.x, p.y + 0.3, p.z, P.radius * 0.55, 0xffffff, 0.3);
+      case 'predator':
+        this._aura(s, P.color); this._boost(car, P, visual, s);
+        s.target = this._prey(st, P.range); s.tick = 0.25;
+        break;
+      case 'swarm': this._aura(s, P.color); this._swarm(st, P); break;
+      case 'mirage': this._aura(s, P.color); this._mirage(s, P, true); break;
+      case 'neondrift': this._aura(s, P.color); s.lx = p.x - Math.sin(car.heading) * 0.9; s.lz = p.z - Math.cos(car.heading) * 0.9; break;
+      case 'balloonhop': this._balloon(s, P); break;
+      case 'lidslam':
+        this._aura(s, P.color);
+        s.lid = this.props.lid();
+        s.target = this._lidPrey(st, P.range); s.tick = 0.2; s.phase = 0; s.t2 = 0;
         break;
       default:
     }
     return true;
   }
 
-  _boost(car, P, visual) {
+  _boost(car, P, visual, s) {
+    if (s) { s.boosted = true; s.gripped = !!P.grip; }
     if (visual) return; // a puppet: its owner boosts the real car
     car.boostMul = P.boostMul;
     if (!(car.boostTime >= P.time)) car.boostTime = P.time;
@@ -298,12 +371,24 @@ export class Powers {
   update(dt, time) {
     if (!(dt > 0)) return;
     this.now += dt;
+    const T = time || this.now;
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i];
-      if (s && s.def) this._step(s, dt, time || this.now);
+      if (s && s.def) this._step(s, dt, T);
     }
-    if (this.patches.length) this._updatePatches(dt, time || this.now);
+    if (this.patches.length) this._updatePatches(dt, T);
     if (this.ghosts.length) this._updateGhosts(dt);
+    if (this.zones.length) this._updateZones(dt, T);
+    if (this.drones.length) this._updateDrones(dt, T);
+    if (this.segs.length) this._updateSegs(dt, T);
+    if (this.props.fading.length) this.props.update(dt);
+    // blinded AI drivers and mirage timers count down here (the effects themselves live elsewhere)
+    const S = this.race.states;
+    for (let i = 0; i < S.length; i++) {
+      const st = S[i];
+      if (st.blindTime > 0) st.blindTime -= dt;
+      if (st.mirageTime > 0 && !(this.slots[i] && this.slots[i].id === 'mirage')) st.mirageTime = 0;
+    }
   }
 
   _step(s, dt, time) {
@@ -312,7 +397,7 @@ export class Powers {
     const h = car.heading, fx_ = Math.sin(h), fz_ = Math.cos(h); // forward; left = (fz_, -fx_)
     let rem = s.dur - s.t;
     switch (kind) {
-      case 'zoomies': case 'surge': case 'needledart': case 'crumbplough': case 'scorchmarks': case 'redline': case 'pulse': {
+      case 'zoomies': case 'sugarrush': case 'surge': case 'needledart': case 'crumbplough': case 'scorchmarks': {
         if (rem <= 0) { this._end(s); return; }
         // the boost runs for the whole power, at this power's strength
         if (!s.vis) {
@@ -320,15 +405,18 @@ export class Powers {
           if (!(car.boostTime >= rem)) car.boostTime = rem;
           if (P.grip) car.gripMul = P.grip;
         }
-        if (kind === 'redline') {
-          if (!(st.hitImmune >= rem)) st.hitImmune = rem;
-          s.acc += dt * 50;
-          while (s.acc >= 1) { // red heat haze off the tail
-            s.acc -= 1;
-            const side = (rnd() - 0.5) * 1.1;
-            race.fx.emit(p.x - fx_ * 1.0 + fz_ * side, p.y + 0.3 + rnd() * 0.4, p.z - fz_ * 1.0 - fx_ * side, -car.vel.x * 0.3, 1 + rnd() * 2, -car.vel.z * 0.3,
-              0.4, 0.35, 0.06, 1, 0.15 + rnd() * 0.25, 0.15, 1, 2, 0.4);
+        if (kind === 'sugarrush') {
+          car.passThrough = true;
+          if (st.powScale !== P.scale) st.powScale = P.scale;
+          s.acc2 += dt * 90;
+          while (s.acc2 >= 1) { // a candy trail: pink, white and mint sprinkles off the tail
+            s.acc2 -= 1;
+            const c = mr(), side = (mr() - 0.5) * 0.9;
+            race.fx.emit(p.x - fx_ * 0.7 + fz_ * side, p.y + 0.25 + mr() * 0.3, p.z - fz_ * 0.7 - fx_ * side, (mr() - 0.5) * 1.5, 0.5 + mr(), (mr() - 0.5) * 1.5,
+              0.55, 0.32, 0.06, c < 0.45 ? 1 : c < 0.75 ? 1 : 0.55, c < 0.45 ? 0.5 : c < 0.75 ? 1 : 1, c < 0.45 ? 0.85 : c < 0.75 ? 1 : 0.8, 1, 3, 0.6);
           }
+        } else if (kind === 'surge' && s.id === 'blackout') {
+          this._blackoutStep(s, dt, time);
         } else if (kind === 'zoomies') {
           s.acc += dt * 70;
           while (s.acc >= 1) { // candy sparks off the rear wheels
@@ -348,6 +436,7 @@ export class Powers {
               0.22, 0.3, 0.04, 1, 0.85, 0.95, 0.8, 0, 0);
           }
           this._touch(st, s.id, 0, P.hop, P.flick, 0.3);
+          if (s.id === 'slipstreamlance') this._lance(s, P, dt, time);
         } else if (kind === 'crumbplough') {
           if (!s.vis) st.powMass = P.mass;
           if (!(st.hitImmune >= rem)) st.hitImmune = rem;
@@ -360,7 +449,17 @@ export class Powers {
             race.smoke.emit(p.x + fx_ * 1.6 + fz_ * side, p.y + 0.2, p.z + fz_ * 1.6 - fx_ * side, fz_ * side * 2, 1 + rnd() * 2, -fx_ * side * 2,
               0.5, 0.4, 1.6, g, g * 0.85, g * 0.6, 0.4, 3, 1);
           }
+          if (mr() < dt * 40) { // chunky crumbs thrown off the cutter's edge
+            const side = (mr() - 0.5) * 3, sp = 3 + mr() * 4, b = 0.75 + mr() * 0.2;
+            race.fx.emit(p.x + fx_ * 1.7 + fz_ * side, p.y + 0.6, p.z + fz_ * 1.7 - fx_ * side, fz_ * side * sp * 0.5 + car.vel.x * 0.6, 3 + mr() * 4,
+              -fx_ * side * sp * 0.5 + car.vel.z * 0.6, 0.6, 0.22, 0.12, b, b * 0.72, b * 0.4, 1, 16, 0.2);
+          }
         } else if (kind === 'scorchmarks') {
+          if (mr() < dt * 45) { // red-hot body: sparks and embers off the car
+            const side = (mr() - 0.5) * 1.2;
+            race.fx.emit(p.x + fz_ * side, p.y + 0.4 + mr() * 0.5, p.z - fx_ * side, (mr() - 0.5) * 2, 2 + mr() * 3, (mr() - 0.5) * 2,
+              0.5, 0.18, 0.04, 1, 0.45 + mr() * 0.3, 0.1, 1, -1, 0.5);
+          }
           if (car.onGround !== false) {
             const dx = p.x - s.lx, dz = p.z - s.lz;
             if (dx * dx + dz * dz >= P.gap * P.gap) {
@@ -383,6 +482,13 @@ export class Powers {
           race.smoke.emit(p.x - fx_ * 0.9 + fz_ * side, p.y + 0.25, p.z - fz_ * 0.9 - fx_ * side,
             car.vel.x * 0.4 + bx * sp, 3 + rnd() * 5, car.vel.z * 0.4 + bz * sp, 0.55 + rnd() * 0.35, 0.3, 0.7, tr, tg, tb, 0.95, 12, 0.4);
         }
+        if (mr() < dt * 26) { // heavy clumps in the wave
+          const side = mr() < 0.5 ? -0.5 : 0.5, sp = 8 + mr() * 8, a = (mr() - 0.5) * 0.8, b = 0.28 + mr() * 0.12;
+          const bx = -(fx_ * Math.cos(a) + fz_ * Math.sin(a)), bz = -(fz_ * Math.cos(a) - fx_ * Math.sin(a));
+          const tr = P.tint ? b * P.tint[0] : b, tg = P.tint ? b * P.tint[1] : b * 0.62, tb = P.tint ? Math.min(1, b * P.tint[2]) : b * 0.3;
+          race.fx.emit(p.x - fx_ * 0.9 + fz_ * side, p.y + 0.4, p.z - fz_ * 0.9 - fx_ * side, car.vel.x * 0.4 + bx * sp, 4 + mr() * 4, car.vel.z * 0.4 + bz * sp,
+            0.8, 0.5, 0.35, tr, tg, tb, 1, 18, 0.2);
+        }
         s.tick -= dt;
         if (s.tick <= 0) {
           s.tick = 0.1;
@@ -403,6 +509,7 @@ export class Powers {
       }
       case 'tripleskip': case 'grumpystomp': {
         rem = P.max - s.t;
+        if (s.phase === 2 && car.onGround === false) this._dustTrail(s, P.color || 0xb6ff3b);
         if (s.phase === 1) {
           if (car.onGround === false) s.phase = 2;
           else if (s.t - s.t0 > (s.vis ? 1 : 0.3)) { this._end(s); return; } // never left the ground (a puppet's lift-off shows late)
@@ -410,11 +517,14 @@ export class Powers {
           if (kind === 'grumpystomp') {
             this._shock(st, P.radius, s.id, P.spin, P.hop, P.impulse, P.color || 0xb6ff3b);
             if (!s.vis && !(car.boostTime >= P.boost)) car.boostTime = P.boost;
+            if (s.id === 'earthquake') this._quake(st, P);
+            else this.props.crater(p.x, p.y, p.z, P.radius * 0.6, 0xcfe7a0);
             this._end(s); return;
           }
           s.n++;
           const last = s.n >= 3;
           this._shock(st, last ? P.lastRadius : P.radius, s.id, 0, P.hop, P.nudge, last ? 0xff7b1c : 0xffd76a);
+          this.props.crater(p.x, p.y, p.z, (last ? P.lastRadius : P.radius) * 0.55, 0xd9c7a0);
           if (last || car.spinTime > 0) {
             if (last && !s.vis && !(car.boostTime >= P.boost)) car.boostTime = P.boost;
             this._end(s); return;
@@ -431,6 +541,36 @@ export class Powers {
           s.acc -= 1;
           race.fx.emit(p.x + (rnd() - 0.5) * 1.4, p.y + 0.2 + rnd() * 0.8, p.z + (rnd() - 0.5) * 1.4, 0, 1 + rnd() * 2, 0, 0.3, 0.3, 0.04, 0.3, 0.9, 1, 0.9, 0, 0);
         }
+        break;
+      }
+      case 'predator': {
+        if (rem <= 0) { this._end(s); return; }
+        if (this._predatorStep(s, P, dt, time, rem)) return;
+        break;
+      }
+      case 'swarm': {
+        if (rem <= 0) { this._end(s); return; }
+        break;
+      }
+      case 'mirage': {
+        if (rem <= 0) { this._end(s); return; }
+        st.mirageTime = rem;
+        this._decoyStep(s, P, dt, time);
+        break;
+      }
+      case 'neondrift': {
+        if (rem <= 0) { this._end(s); return; }
+        this._neonStep(s, P, dt, time);
+        break;
+      }
+      case 'balloonhop': {
+        if (rem <= 0) { this._end(s); return; }
+        this._balloonStep(s, P, dt, time, rem);
+        break;
+      }
+      case 'lidslam': {
+        if (rem <= 0) { this._end(s); return; }
+        if (this._lidStep(s, P, dt, time)) return;
         break;
       }
       default:
@@ -470,19 +610,582 @@ export class Powers {
   }
 
   _end(s) {
-    const st = s.st, car = st.car, id = s.kind || s.id;
-    if (!s.vis && (id === 'zoomies' || id === 'surge' || id === 'needledart' || id === 'crumbplough' || id === 'scorchmarks' || id === 'redline' || id === 'pulse')) {
+    const st = s.st, car = st.car, race = this.race, props = this.props;
+    if (!s.vis && s.boosted) {
       car.boostMul = 1;
-      if (PT[s.id].grip) car.gripMul = 1;
+      if (s.gripped) car.gripMul = 1;
     }
-    if (id === 'crumbplough' && !s.vis) st.powMass = 1;
-    const root = this.race.root;
+    if (s.kind === 'crumbplough' && !s.vis) st.powMass = 1;
+    if (s.id === 'sugarrush' || s.id === 'balloonhop') car.passThrough = false;
+    if (s.id === 'sugarrush') st.powScale = 1;
+    if (s.id === 'mirage') this._mirage(s, null, false);
+    if (s.id === 'balloonhop') { car.noTricks = false; if (s.ball) this._pop(s.ball.position, 0xff5b6e); }
+    const root = race.root;
     if (s.aura) { s.aura.visible = false; root.remove(s.aura); }
     if (s.blade) { s.blade.visible = false; root.remove(s.blade); }
     if (s.cone) { s.cone.visible = false; root.remove(s.cone); }
-    s.def = null; s.id = ''; s.kind = ''; s.vis = false;
+    if (s.walls) { props.put('walls', s.walls); s.walls = null; }
+    if (s.reticle) { props.put('reticle', s.reticle); s.reticle = null; }
+    if (s.lid) { props.put('lid', s.lid); s.lid = null; }
+    if (s.ball) { props.put('balloon', s.ball); s.ball = null; }
+    if (s.marks) { for (const m of s.marks) if (m) props.put('marker', m); s.marks = null; }
+    s.target = null;
+    car.ultiOn = false;
+    s.def = null; s.id = ''; s.kind = ''; s.vis = false; s.boosted = false; s.gripped = false;
     st.powerTime = 0;
     st.powerId = null;
+  }
+
+  /** this machine moves this car (its own physics, not a copy of someone else's) */
+  _local(o) {
+    const r = this.race;
+    return r._replica ? o === r._pst : !o.pup;
+  }
+
+  /** the 0.3 s wind-up every power starts with: light pulled in from a ring around the car, a column of colour */
+  _windup(st, color) {
+    const race = this.race, p = st.car.pos, fx = race.fx;
+    const r_ = ((color >> 16) & 255) / 255, g_ = ((color >> 8) & 255) / 255, b_ = (color & 255) / 255;
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2, R = 3.6 + mr() * 0.6;
+      fx.emit(p.x + Math.cos(a) * R, p.y + 0.4 + mr() * 0.8, p.z + Math.sin(a) * R, -Math.cos(a) * R / 0.3, 0, -Math.sin(a) * R / 0.3,
+        0.3, 0.32, 0.1, r_, g_, b_, 1, 0, 0);
+    }
+    for (let i = 0; i < 10; i++) {
+      fx.emit(p.x + (mr() - 0.5) * 0.8, p.y + 0.3, p.z + (mr() - 0.5) * 0.8, 0, 7 + mr() * 6, 0, 0.45, 0.45, 0.08, Math.min(1, r_ + 0.3), Math.min(1, g_ + 0.3), Math.min(1, b_ + 0.3), 1, 0, 1);
+    }
+    if (race.weapons && race.weapons.shockRing) race.weapons.shockRing(p.x, p.y + 0.15, p.z, 3.2, color, 0.3);
+  }
+
+  /** a balloon (or anything) popping: a ring of bits */
+  _pop(pos, color) {
+    const r_ = ((color >> 16) & 255) / 255, g_ = ((color >> 8) & 255) / 255, b_ = (color & 255) / 255;
+    for (let i = 0; i < 26; i++) {
+      const a = mr() * Math.PI * 2, e = (mr() - 0.3) * 1.2, sp = 5 + mr() * 6;
+      this.race.fx.emit(pos.x, pos.y + 3.6, pos.z, Math.cos(a) * sp, e * sp, Math.sin(a) * sp, 0.6, 0.3, 0.08, i % 2 ? 1 : r_, i % 2 ? 1 : g_, i % 2 ? 1 : b_, 1, 12, 0.8);
+    }
+  }
+
+  /** dust and colour streaming off a car in the air (Earthquake's leap) */
+  _dustTrail(s, color) {
+    const p = s.st.car.pos;
+    if (mr() > 0.5) return;
+    const r_ = ((color >> 16) & 255) / 255, g_ = ((color >> 8) & 255) / 255, b_ = (color & 255) / 255;
+    this.race.fx.emit(p.x + (mr() - 0.5), p.y + 0.2, p.z + (mr() - 0.5), 0, -1, 0, 0.4, 0.35, 0.05, r_, g_, b_, 0.8, 0, 1);
+  }
+
+  /** turn a car (and its velocity) by `da` radians */
+  _turn(car, da) {
+    const cs = Math.cos(da), sn = Math.sin(da), vx = car.vel.x, vz = car.vel.z;
+    car.vel.x = vx * cs + vz * sn;
+    car.vel.z = -vx * sn + vz * cs;
+    car.heading += da;
+  }
+
+  // ------------------------------------------------------------------ Earthquake
+  _quake(st, P) {
+    const p = st.car.pos, m = this.props.crack();
+    m.position.set(p.x, p.y + 0.06, p.z);
+    m.rotation.y = mr() * Math.PI * 2;
+    m.scale.set(0.01, 1, 0.01);
+    this.zones.push({ kind: 'quake', owner: st, id: 'earthquake', x: p.x, y: p.y, z: p.z, r: P.zone, life: P.zoneTime, max: P.zoneTime, tick: 0, mesh: m, hit: null });
+    for (let i = 0; i < 18; i++) { // rubble thrown up
+      const a = mr() * Math.PI * 2, d = mr() * P.zone * 0.8, b = 0.45 + mr() * 0.25;
+      this.race.fx.emit(p.x + Math.cos(a) * d, p.y + 0.2, p.z + Math.sin(a) * d, Math.cos(a) * 2, 5 + mr() * 6, Math.sin(a) * 2, 0.9, 0.45, 0.3, b, b * 0.9, b * 0.75, 1, 22, 0.2);
+    }
+  }
+
+  // ------------------------------------------------------------------ Black Hole
+  _hole(st, P) {
+    const car = st.car, p = car.pos, race = this.race;
+    const fx_ = Math.sin(car.heading), fz_ = Math.cos(car.heading);
+    let x = p.x - fx_ * P.back, z = p.z - fz_ * P.back, y = p.y;
+    const pr = race.track && race.track.project ? race.track.project(_v.set(x, y, z), car.trackT) : null;
+    if (pr && Number.isFinite(pr.y)) y = pr.y;
+    const m = this.props.vortex();
+    m.position.set(x, y + 0.08, z);
+    m.scale.setScalar(0.01);
+    this.zones.push({ kind: 'hole', owner: st, id: 'blackhole', x, y, z, r: P.radius, life: P.life, max: P.life, tick: 0, mesh: m, hit: new Set() });
+  }
+
+  _updateZones(dt, time) {
+    const race = this.race, S = race.states, fx = race.fx;
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const z = this.zones[i];
+      z.life -= dt;
+      if (z.life <= 0) {
+        this.props.put(z.kind === 'quake' ? 'crack' : 'vortex', z.mesh);
+        this.zones.splice(i, 1);
+        continue;
+      }
+      const age = z.max - z.life, grow = Math.min(1, age / 0.25), fade = Math.min(1, z.life / 0.4);
+      const P = PT[z.id], owner = z.owner;
+      if (z.kind === 'quake') {
+        const k = z.r * grow * (1 + 0.03 * Math.sin(time * 40));
+        z.mesh.scale.set(k, 1, k);
+        z.mesh.material.opacity = (0.65 + 0.35 * Math.sin(time * 18 + i)) * fade;
+        if (mr() < dt * 30) { // dust and grit jumping off the cracks
+          const a = mr() * Math.PI * 2, d = mr() * z.r, b = 0.6 + mr() * 0.2;
+          race.smoke.emit(z.x + Math.cos(a) * d, z.y + 0.2, z.z + Math.sin(a) * d, 0, 1.5 + mr() * 2, 0, 0.8, 0.5, 1.4, b, b * 0.9, b * 0.72, 0.35 * fade, 0, 1);
+          fx.emit(z.x + Math.cos(a) * d, z.y + 0.2, z.z + Math.sin(a) * d, 0, 3 + mr() * 4, 0, 0.5, 0.2, 0.12, 1, 0.7, 0.3, 1, 20, 0.2);
+        }
+        z.tick -= dt;
+        if (z.tick > 0) continue;
+        z.tick = 0.2;
+        for (let j = 0; j < S.length; j++) {
+          const o = S[j];
+          if (o === owner || out(o) || o.car.onGround === false) continue;
+          const cp = o.car.pos, dx = cp.x - z.x, dz = cp.z - z.z, d = Math.hypot(dx, dz);
+          if (d > z.r + (o.car.radius || 1) * 0.5 || Math.abs(cp.y - z.y) > 2) continue;
+          const inv = d > 1e-3 ? 1 / d : 0;
+          race._powerHit(owner, o, z.id, P.quakeSpin, P.quakeHop, dx * inv * P.quakePush, dz * inv * P.quakePush);
+        }
+      } else {
+        const d0 = z.mesh.userData;
+        const k = z.r * grow * fade * (1 + 0.05 * Math.sin(time * 6));
+        z.mesh.scale.set(k, k * 0.6, k);
+        d0.disk.rotation.y -= dt * 5;
+        d0.rim.rotation.y += dt * 2;
+        d0.core.scale.setScalar(0.22 * (1 + 0.15 * Math.sin(time * 11)));
+        d0.core.position.y = 0.25;
+        if (mr() < dt * 60) { // light spiralling into the core
+          const a = mr() * Math.PI * 2, R = z.r * grow * (0.7 + mr() * 0.3), w = 7;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          fx.emit(z.x + ca * R, z.y + 0.3 + mr() * 0.6, z.z + sa * R, (-ca * 0.8 - sa * 0.6) * w, 0.4, (-sa * 0.8 + ca * 0.6) * w,
+            0.55, 0.3, 0.04, 0.7, 0.45, 1, 1, 0, 0);
+        }
+        for (let j = 0; j < S.length; j++) {
+          const o = S[j];
+          if (o === owner || out(o)) continue;
+          const cp = o.car.pos, dx = cp.x - z.x, dz = cp.z - z.z, d = Math.hypot(dx, dz);
+          if (d > z.r || Math.abs(cp.y - z.y) > 3) continue;
+          if (this._local(o) && !(o.shieldTime > 0) && d > 0.6) {
+            const f = P.pull * (1 - d / z.r) * dt / d;
+            o.car.vel.x -= dx * f;
+            o.car.vel.z -= dz * f;
+          }
+          if (!z.hit.has(o)) {
+            z.hit.add(o);
+            race._powerSlow(owner, o, z.id, P.slowTime, P.slow, false);
+          }
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ Slipstream Lance
+  _lance(s, P, dt, time) {
+    const st = s.st, car = st.car, race = this.race, p = car.pos, S = race.states;
+    const fx_ = Math.sin(car.heading), fz_ = Math.cos(car.heading), ra = car.radius || 1;
+    const w = s.walls;
+    if (w) {
+      this._follow(w, car, 1, 1);
+      w.userData.mat.opacity = 0.55 * Math.min(1, s.t * 6, (s.dur - s.t) * 4);
+      if (w.userData.mat.map) w.userData.mat.map.offset.x = (time * 3) % 1;
+    }
+    if (!s.vis && race.track && race.track.project) {
+      // locked to the middle of the road: aim along the road, back toward the centre line
+      const pr = race.track.project(p, Number.isFinite(car.trackT) ? car.trackT : undefined);
+      if (pr && Number.isFinite(pr.t)) {
+        const sp = race.track.sample(pr.t, undefined, pr.branch);
+        const lat = Number.isFinite(pr.lateral) ? pr.lateral : 0;
+        const k = clamp(lat * 0.12, -0.45, 0.45);
+        const dx = sp.tangent.x - sp.right.x * k, dz = sp.tangent.z - sp.right.z * k;
+        const da = wrapAngle(Math.atan2(dx, dz) - car.heading);
+        if (Math.abs(da) < 1.2) this._turn(car, da * Math.min(1, dt * P.lock));
+      }
+    }
+    // the wind walls push the cars beside and just ahead out of the way
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || out(o) || o.hitImmune > 0) continue;
+      const cp = o.car.pos, dx = cp.x - p.x, dz = cp.z - p.z, ro = o.car.radius || 1;
+      const along = dx * fx_ + dz * fz_, side = dx * fz_ - dz * fx_;
+      if (along < -2 || along > ra + ro + 4 || Math.abs(side) > P.wall || Math.abs(cp.y - p.y) > 2) continue;
+      const sg = side >= 0 ? 1 : -1;
+      race._powerHit(st, o, s.id, 0, P.hop, fz_ * sg * P.push, -fx_ * sg * P.push);
+    }
+    if (mr() < dt * 50) {
+      const sg = mr() < 0.5 ? -1 : 1;
+      race.fx.emit(p.x + fz_ * sg * 2.2 + fx_ * 2, p.y + 0.4 + mr() * 1.2, p.z - fx_ * sg * 2.2 + fz_ * 2, -car.vel.x * 0.6, 0, -car.vel.z * 0.6,
+        0.25, 0.25, 0.03, 0.75, 0.9, 1, 0.9, 0, 0);
+    }
+  }
+
+  // ------------------------------------------------------------------ Predator
+  /** the nearest car ahead within `range` units (by progress) that can be seen */
+  _prey(st, range) {
+    const race = this.race, S = race.states, len = (race.track && race.track.length) || 500;
+    let best = null, bd = range / len;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || out(o) || o.mirageTime > 0) continue;
+      let d = (o.progress - st.progress) % 1;
+      if (d < 0) d += 1;
+      if (d < bd) { bd = d; best = o; }
+    }
+    return best;
+  }
+
+  _predatorStep(s, P, dt, time, rem) {
+    const st = s.st, car = st.car, race = this.race, p = car.pos;
+    if (!s.vis) {
+      car.boostMul = P.boostMul;
+      if (!(car.boostTime >= rem)) car.boostTime = rem;
+    }
+    let tg = s.target;
+    if (tg && (out(tg) || tg.mirageTime > 0)) tg = s.target = null;
+    if (!tg) {
+      s.tick -= dt;
+      if (s.tick <= 0) { s.tick = 0.25; tg = s.target = this._prey(st, P.range); }
+    }
+    const fx_ = Math.sin(car.heading), fz_ = Math.cos(car.heading);
+    if (mr() < dt * 60) { // red streaks off the flanks
+      const sg = mr() < 0.5 ? -0.6 : 0.6;
+      race.fx.emit(p.x + fz_ * sg - fx_ * 0.6, p.y + 0.45, p.z - fx_ * sg - fz_ * 0.6, -car.vel.x * 0.4, 0.3, -car.vel.z * 0.4, 0.35, 0.3, 0.04, 1, 0.12, 0.15, 1, 0, 0);
+    }
+    if (!tg) {
+      if (s.reticle) { this.props.put('reticle', s.reticle); s.reticle = null; }
+      return false;
+    }
+    const tp = tg.car.pos, dx = tp.x - p.x, dz = tp.z - p.z, d = Math.hypot(dx, dz);
+    if (!s.reticle) s.reticle = this.props.reticle();
+    const rk = 1.2 + 0.15 * Math.sin(time * 14);
+    s.reticle.position.set(tp.x, tp.y + 0.2, tp.z);
+    s.reticle.rotation.set(-Math.PI / 2, 0, time * 2.5);
+    s.reticle.scale.setScalar(rk * Math.max(1, (tg.car.radius || 1)));
+    if (!s.vis && d > 1e-3) { // the dash bends toward the prey
+      const da = wrapAngle(Math.atan2(dx, dz) - car.heading);
+      if (Math.abs(da) < 1.0) this._turn(car, clamp(da, -P.turn * dt, P.turn * dt));
+    }
+    if (d < (car.radius || 1) + (tg.car.radius || 1) + P.bite && Math.abs(tp.y - p.y) < 2.5) {
+      race._powerHit(st, tg, s.id, P.spin, P.hop, fx_ * P.impulse, fz_ * P.impulse);
+      this.props.jaws(tp.x, tp.y, tp.z, car.heading);
+      race.fx.burst(tp.x, tp.y + 0.8, tp.z, 24, 9, 0.4, 0.45, 0.06, 1, 0.15, 0.2, 1, 6, 1, 0.4, mr);
+      const vis = s.vis;
+      this._end(s);
+      if (!vis && !(car.boostTime >= P.after)) car.boostTime = P.after;
+      return true;
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------------ Swarm
+  _swarm(st, P) {
+    const race = this.race, S = race.states, p = st.car.pos;
+    const list = [];
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || out(o) || o.mirageTime > 0) continue;
+      const d = Math.hypot(o.car.pos.x - p.x, o.car.pos.z - p.z);
+      if (d <= P.range) list.push([d, o]);
+    }
+    list.sort((a, b) => a[0] - b[0]);
+    const n = Math.min(list.length, P.count);
+    for (let i = 0; i < P.count; i++) {
+      const m = this.props.drone();
+      const a = (i / P.count) * Math.PI * 2 + st.car.heading;
+      const dr = {
+        mesh: m, owner: st, target: n ? list[i % n][1] : null, life: n ? P.life : 1.2,
+        x: p.x + Math.cos(a) * 1.2, y: p.y + 1.2, z: p.z + Math.sin(a) * 1.2,
+        vx: Math.cos(a) * 9, vy: 6, vz: Math.sin(a) * 9, ph: mr() * 6,
+      };
+      m.position.set(dr.x, dr.y, dr.z);
+      this.drones.push(dr);
+    }
+  }
+
+  _updateDrones(dt, time) {
+    const race = this.race, P = PT.swarm, S = race.states;
+    for (let i = this.drones.length - 1; i >= 0; i--) {
+      const dr = this.drones[i];
+      dr.life -= dt;
+      let tg = dr.target;
+      if (tg && (out(tg) || tg.mirageTime > 0)) {
+        // lost it: the nearest other car within reach, if any
+        tg = dr.target = null;
+        let bd = P.range;
+        for (let j = 0; j < S.length; j++) {
+          const o = S[j];
+          if (o === dr.owner || out(o) || o.mirageTime > 0) continue;
+          const d = Math.hypot(o.car.pos.x - dr.x, o.car.pos.z - dr.z);
+          if (d < bd) { bd = d; tg = dr.target = o; }
+        }
+      }
+      if (dr.life <= 0) {
+        race.fx.burst(dr.x, dr.y, dr.z, 8, 4, 0.3, 0.25, 0.04, 1, 0.85, 0.2, 1, 6, 1, 0.5, mr);
+        this.props.put('drone', dr.mesh);
+        this.drones.splice(i, 1);
+        continue;
+      }
+      let tx, ty, tz;
+      if (tg) { const q = tg.car.pos; tx = q.x; ty = q.y + 0.8; tz = q.z; }
+      else { const q = dr.owner.car.pos, a = time * 4 + i; tx = q.x + Math.cos(a) * 2; ty = q.y + 2; tz = q.z + Math.sin(a) * 2; }
+      const dx = tx - dr.x, dy = ty - dr.y, dz = tz - dr.z, d = Math.hypot(dx, dy, dz) || 1;
+      const sp = P.speed * Math.min(1, 0.45 + (P.life - dr.life) * 1.2);
+      const k = Math.min(1, dt * 5);
+      dr.vx += (dx / d * sp - dr.vx) * k;
+      dr.vy += (dy / d * sp - dr.vy) * k + Math.sin(time * 9 + dr.ph) * dt * 6;
+      dr.vz += (dz / d * sp - dr.vz) * k;
+      dr.x += dr.vx * dt; dr.y += dr.vy * dt; dr.z += dr.vz * dt;
+      const m = dr.mesh;
+      m.position.set(dr.x, dr.y, dr.z);
+      m.rotation.set(0, Math.atan2(dr.vx, dr.vz), 0);
+      const fl = 0.35 + 0.65 * Math.abs(Math.sin(time * 70 + dr.ph));
+      m.userData.w1.scale.set(1, 1, fl); m.userData.w2.scale.set(1, 1, fl);
+      if (mr() < dt * 30) race.fx.emit(dr.x, dr.y, dr.z, 0, 0, 0, 0.25, 0.18, 0.02, 1, 0.85, 0.2, 0.9, 0, 0);
+      if (tg && d < 1.3 + (tg.car.radius || 1) * 0.4) {
+        race._powerSlow(dr.owner, tg, 'swarm', P.slowTime, P.slow, false);
+        race.fx.burst(dr.x, dr.y, dr.z, 14, 7, 0.3, 0.3, 0.04, 1, 0.9, 0.25, 1, 4, 1, 0.5, mr);
+        this.props.put('drone', m);
+        this.drones.splice(i, 1);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ Mirage
+  _mirage(s, P, on) {
+    const st = s.st, car = st.car, race = this.race, props = this.props;
+    if (on) {
+      st.mirageTime = P.time;
+      const mine = st === race._pst && !race.spectating;
+      if (car.mesh) {
+        s.decoys = [props.decoy(car.mesh), props.decoy(car.mesh)];
+        if (mine) s.saved = props.glass(car.mesh, true);
+        else { s.hid = true; car.mesh.visible = false; car._mirageHidden = true; }
+      }
+      s.dT = Number.isFinite(car.trackT) ? car.trackT : 0;
+      s.lat = Number.isFinite(car.lateral) ? car.lateral : 0;
+      // rockets already flying at this car lose it
+      const W = race.weapons;
+      if (W && W.rockets) for (const r of W.rockets) if (r.target === st) r.target = null;
+      const p = car.pos;
+      race.fx.burst(p.x, p.y + 0.6, p.z, 34, 8, 0.5, 0.5, 0.06, 0.85, 0.9, 1, 1, 0, 1.5, 0.5, mr);
+      return;
+    }
+    st.mirageTime = 0;
+    if (s.saved) { props.glass(car.mesh, false, s.saved); s.saved = null; }
+    if (s.hid) { s.hid = false; if (car.mesh) car.mesh.visible = true; car._mirageHidden = false; }
+    if (s.decoys) {
+      for (const d of s.decoys) {
+        race.fx.burst(d.position.x, d.position.y + 0.6, d.position.z, 18, 6, 0.4, 0.45, 0.05, 0.85, 0.9, 1, 1, 0, 1.5, 0.5, mr);
+        props.dropDecoy(d);
+      }
+      s.decoys = null;
+    }
+    const p = car.pos;
+    race.fx.burst(p.x, p.y + 0.6, p.z, 24, 6, 0.45, 0.45, 0.05, 0.85, 0.9, 1, 1, 0, 1.5, 0.5, mr);
+  }
+
+  _decoyStep(s, P, dt, time) {
+    const st = s.st, car = st.car, race = this.race, track = race.track;
+    if (s.hid && car.mesh && car.mesh.visible) car.mesh.visible = false; // something else showed it again
+    if (!s.decoys || !track || !track.sample) return;
+    const len = track.length || 500, sp = Math.max(8, Math.hypot(car.vel.x, car.vel.z));
+    s.dT = (s.dT + sp * dt / len) % 1;
+    for (let k = 0; k < s.decoys.length; k++) {
+      const d = s.decoys[k];
+      const smp = track.sample((s.dT + (P.lead + k * 2) / len) % 1, undefined, car.branch);
+      const lim = Math.max(0, smp.halfWidth - 1.4);
+      const lat = clamp(s.lat + (k ? -1 : 1) * P.offset + Math.sin(time * 2 + k * 3) * 0.6, -lim, lim);
+      d.position.set(smp.pos.x + smp.right.x * lat, smp.pos.y, smp.pos.z + smp.right.z * lat);
+      d.rotation.set(0, Math.atan2(smp.tangent.x, smp.tangent.z), 0);
+      d.scale.copy(car.mesh ? car.mesh.scale : d.scale);
+    }
+    if (mr() < dt * 10) { // the odd shimmer where the real car is
+      const p = car.pos;
+      race.fx.emit(p.x + (mr() - 0.5) * 1.5, p.y + 0.3 + mr() * 0.8, p.z + (mr() - 0.5) * 1.5, 0, 0.6, 0, 0.4, 0.2, 0.02, 0.85, 0.9, 1, 0.5, 0, 0);
+    }
+  }
+
+  // ------------------------------------------------------------------ Neon Drift
+  _neonStep(s, P, dt, time) {
+    const st = s.st, car = st.car, race = this.race, p = car.pos;
+    if (!s.vis && car.driftBoost > 0) car.boostTime *= 2; // this step paid a drift boost: double it
+    const fx_ = Math.sin(car.heading), fz_ = Math.cos(car.heading);
+    const rx = p.x - fx_ * 0.9, rz = p.z - fz_ * 0.9;
+    const painting = car.onGround !== false && (car.drifting || (st.ai && Math.abs(car.controls.steer || 0) > 0.45));
+    if (painting) {
+      const dx = rx - s.lx, dz = rz - s.lz, d = Math.hypot(dx, dz);
+      if (d >= P.gap) {
+        if (d < P.gap * 4) this._seg(st, s.lx, p.y, s.lz, rx, rz, P, s.n++);
+        s.lx = rx; s.lz = rz;
+      }
+    } else { s.lx = rx; s.lz = rz; }
+    if (mr() < dt * 40) { // underglow
+      const c = mr() < 0.5;
+      race.fx.emit(p.x + (mr() - 0.5) * 1.6, p.y + 0.12, p.z + (mr() - 0.5) * 1.6, 0, 0.3, 0, 0.35, 0.5, 0.1, c ? 1 : 0.17, c ? 0.17 : 0.9, c ? 0.84 : 1, 0.8, 0, 0);
+    }
+  }
+
+  _seg(owner, x1, y, z1, x2, z2, P, n) {
+    if (this.segs.length >= MAX_SEGS) {
+      const old = this.segs.shift();
+      this.props.put(old.kind, old.mesh);
+    }
+    const kind = 'neon' + (n & 1), m = this.props.neon(n);
+    const dx = x2 - x1, dz = z2 - z1, l = Math.hypot(dx, dz);
+    m.position.set((x1 + x2) / 2, y + 0.03, (z1 + z2) / 2);
+    m.rotation.set(0, Math.atan2(dx, dz), 0);
+    m.scale.set(P.width, 1, l + 0.15);
+    this.segs.push({ mesh: m, kind, owner, x1, z1, x2, z2, y, life: P.life, max: P.life });
+  }
+
+  _updateSegs(dt, time) {
+    const race = this.race, S = race.states, P = PT.neondrift;
+    for (let i = this.segs.length - 1; i >= 0; i--) {
+      const g = this.segs[i];
+      g.life -= dt;
+      if (g.life <= 0) { this.props.put(g.kind, g.mesh); this.segs.splice(i, 1); continue; }
+      const f = Math.min(1, g.life / 0.5);
+      g.mesh.scale.y = 0.6 + 0.4 * f + 0.15 * Math.sin(time * 30 + i);
+      g.mesh.scale.x = P.width * (0.4 + 0.6 * f);
+      const ex = g.x2 - g.x1, ez = g.z2 - g.z1, ll = ex * ex + ez * ez || 1;
+      for (let j = 0; j < S.length; j++) {
+        const o = S[j];
+        if (o === g.owner || out(o) || o.hitImmune > 0 || o.car.onGround === false) continue;
+        const cp = o.car.pos;
+        if (Math.abs(cp.y - g.y) > 1.5) continue;
+        const t = clamp(((cp.x - g.x1) * ex + (cp.z - g.z1) * ez) / ll, 0, 1);
+        const qx = g.x1 + ex * t - cp.x, qz = g.z1 + ez * t - cp.z, rr = P.width * 0.5 + (o.car.radius || 1) * 0.6;
+        if (qx * qx + qz * qz > rr * rr) continue;
+        const sx = Math.sin(o.car.heading), sz = Math.cos(o.car.heading);
+        race._powerHit(g.owner, o, 'neondrift', P.spin, 0, sz * P.impulse, -sx * P.impulse);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ Blackout
+  _blackout(s, P) {
+    const st = s.st, race = this.race, S = race.states, me = race._pst;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || out(o)) continue;
+      const dur = o.shieldTime > 0 ? P.shielded : P.dark;
+      if (o === me && !race.spectating) race._emit('blackout', o.car, dur, st.car);
+      else if (o.ai && !o.pup) o.blindTime = Math.max(o.blindTime || 0, dur);
+    }
+    const p = st.car.pos;
+    for (let i = 0; i < 40; i++) { // night falls: dark smoke rolling out from the car
+      const a = mr() * Math.PI * 2, sp = 6 + mr() * 8;
+      race.smoke.emit(p.x, p.y + 0.5, p.z, Math.cos(a) * sp, 0.5 + mr(), Math.sin(a) * sp, 1.2, 0.8, 3, 0.05, 0.04, 0.08, 0.7, 0, 1.2);
+    }
+    if (race.weapons && race.weapons.shockRing) race.weapons.shockRing(p.x, p.y + 0.2, p.z, 14, P.color, 0.5);
+  }
+
+  /** the caster sees every rival marked in orange, through walls */
+  _blackoutStep(s, dt, time) {
+    const st = s.st, race = this.race, S = race.states;
+    if (st !== race._pst || race.spectating) return;
+    if (!s.marks) s.marks = [];
+    const p = st.car.pos;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      let m = s.marks[i];
+      if (o === st || out(o)) {
+        if (m) { this.props.put('marker', m); s.marks[i] = null; }
+        continue;
+      }
+      if (!m) m = s.marks[i] = this.props.marker();
+      const cp = o.car.pos, d = Math.hypot(cp.x - p.x, cp.z - p.z);
+      m.position.set(cp.x, cp.y + 2.2, cp.z);
+      m.lookAt(p.x, cp.y + 2.2, p.z);
+      m.scale.setScalar((1 + d * 0.02) * (1 + 0.08 * Math.sin(time * 9 + i)));
+    }
+  }
+
+  // ------------------------------------------------------------------ Balloon Hop
+  _balloon(s, P) {
+    const st = s.st, car = st.car;
+    s.ball = this.props.balloon();
+    s.ball.position.copy(car.pos);
+    s.ball.userData.ball.scale.setScalar(0.2);
+    car.passThrough = true;
+    st.hitImmune = Math.max(st.hitImmune || 0, P.time + 0.25);
+    s.lat = Number.isFinite(car.lateral) ? car.lateral : 0;
+    if (!s.vis) { car.noTricks = true; car.launch(5); }
+  }
+
+  _balloonStep(s, P, dt, time, rem) {
+    const st = s.st, car = st.car, race = this.race, p = car.pos, track = race.track;
+    car.passThrough = true;
+    if (!(st.hitImmune >= rem)) st.hitImmune = rem;
+    const b = s.ball;
+    if (b) {
+      b.position.set(p.x, p.y + 0.3, p.z);
+      b.rotation.set(Math.sin(time * 2.3) * 0.12, car.heading, Math.sin(time * 3.1) * 0.12);
+      b.userData.ball.scale.setScalar(0.2 + 1.05 * Math.min(1, s.t / 0.35));
+    }
+    if (s.vis || !track || !track.project) return;
+    car.noTricks = true;
+    const pr = track.project(p, Number.isFinite(car.trackT) ? car.trackT : undefined);
+    if (!pr || !Number.isFinite(pr.t)) return;
+    const sp = track.sample(pr.t, undefined, pr.branch);
+    const ground = Number.isFinite(pr.y) ? pr.y : sp.pos.y;
+    const up = Math.min(1, s.t / P.rise), down = Math.min(1, rem / P.rise);
+    const e = Math.min(up, down), h = P.height * e * e * (3 - 2 * e);
+    const top = (car.def && car.def.topSpeed) || 35;
+    const v = Math.max(Math.hypot(car.vel.x, car.vel.z), top * P.speed);
+    const lim = Math.max(0, sp.halfWidth - (car.radius || 1) - 0.5);
+    const lat = Number.isFinite(pr.lateral) ? pr.lateral : 0, err = clamp(s.lat, -lim, lim) - lat;
+    car.vel.x = sp.tangent.x * v + sp.right.x * err * 2;
+    car.vel.z = sp.tangent.z * v + sp.right.z * err * 2;
+    const want = ground + h, dy = want - p.y;
+    p.y += dy * (1 - Math.exp(-8 * dt));
+    if (p.y > ground + 0.05) car.onGround = false;
+    car._vy = dy * 4;
+    const da = wrapAngle(Math.atan2(sp.tangent.x, sp.tangent.z) - car.heading);
+    this._turn(car, da * Math.min(1, dt * 5));
+  }
+
+  // ------------------------------------------------------------------ Lid Slam
+  /** the car to swallow: the nearest within `range`, those in front count as closer */
+  _lidPrey(st, range) {
+    const S = this.race.states, car = st.car, p = car.pos;
+    const fx_ = Math.sin(car.heading), fz_ = Math.cos(car.heading);
+    let best = null, bs = Infinity;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || out(o) || o.mirageTime > 0) continue;
+      const dx = o.car.pos.x - p.x, dz = o.car.pos.z - p.z, d = Math.hypot(dx, dz);
+      if (d > range || Math.abs(o.car.pos.y - p.y) > 3) continue;
+      const score = d - (dx * fx_ + dz * fz_) * 0.3;
+      if (score < bs) { bs = score; best = o; }
+    }
+    return best;
+  }
+
+  /** returns true when the power ended */
+  _lidStep(s, P, dt, time) {
+    const st = s.st, car = st.car, race = this.race, p = car.pos;
+    const lid = s.lid, hinge = lid && lid.userData.hinge;
+    if (lid) this._follow(lid, car, 1, 1);
+    let tg = s.target;
+    if (tg && (out(tg) || tg.mirageTime > 0)) tg = s.target = null;
+    if (s.phase === 0) {
+      if (!tg) { s.tick -= dt; if (s.tick <= 0) { s.tick = 0.2; tg = s.target = this._lidPrey(st, P.range); } }
+      if (hinge) hinge.rotation.x = -0.08 * Math.abs(Math.sin(time * 18)); // rattling
+      if (tg && Math.hypot(tg.car.pos.x - p.x, tg.car.pos.z - p.z) < P.snap + (tg.car.radius || 1)) { s.phase = 1; s.t2 = 0; }
+      return false;
+    }
+    s.t2 += dt;
+    if (s.phase === 1) {
+      if (hinge) hinge.rotation.x = -1.25 * Math.min(1, s.t2 / P.open);
+      if (s.t2 < P.open) return false;
+      const fx_ = Math.sin(car.heading), fz_ = Math.cos(car.heading);
+      if (tg && Math.hypot(tg.car.pos.x - p.x, tg.car.pos.z - p.z) < (P.snap + (tg.car.radius || 1)) * 1.4) {
+        const tp = tg.car.pos;
+        race._powerHit(st, tg, s.id, P.spin, P.hop, -fx_ * P.impulse, -fz_ * P.impulse);
+        race.fx.burst(tp.x, tp.y + 0.8, tp.z, 26, 9, 0.45, 0.45, 0.08, 0.85, 0.88, 0.95, 1, 10, 1, 0.5, mr);
+        if (race.weapons && race.weapons.shockRing) race.weapons.shockRing(tp.x, tp.y + 0.3, tp.z, 4, P.color, 0.35);
+        this._boost(car, { boostMul: P.boostMul, time: P.boost }, s.vis, s);
+      }
+      s.phase = 2; s.t2 = 0;
+      return false;
+    }
+    if (hinge) hinge.rotation.x = -1.25 * Math.max(0, 1 - s.t2 / 0.12);
+    if (s.t2 > 0.35) { this._end(s); return true; }
+    return false;
   }
 
   // ------------------------------------------------------------------ scorch marks
@@ -526,6 +1229,11 @@ export class Powers {
         fx.emit(pa.x + (rnd() - 0.5) * P.radius * 1.4, pa.y + 0.15, pa.z + (rnd() - 0.5) * P.radius * 1.4, (rnd() - 0.5), 2.5 + rnd() * 3, (rnd() - 0.5),
           0.35 + rnd() * 0.25, 0.7 * fade, 0.1, 1.0, 0.35 + hot * 0.5, 0.08, 1, -2, 0.5);
       }
+      if (mr() < dt * 14) { // a wall of flame: tall licks and embers drifting up
+        fx.emit(pa.x + (mr() - 0.5) * P.radius, pa.y + 0.3, pa.z + (mr() - 0.5) * P.radius, (mr() - 0.5) * 0.5, 5 + mr() * 3, (mr() - 0.5) * 0.5,
+          0.45, 0.9 * fade, 0.2, 1, 0.55 + mr() * 0.3, 0.12, 0.9, -3, 0.8);
+        fx.emit(pa.x, pa.y + 0.8, pa.z, (mr() - 0.5) * 3, 3 + mr() * 3, (mr() - 0.5) * 3, 1.1, 0.12, 0.05, 1, 0.6, 0.2, 1, -1, 0.3);
+      }
       for (let j = 0; j < S.length; j++) {
         const o = S[j];
         if (o === pa.owner || o.hitImmune > 0 || o.car.onGround === false || o.car.noCollide === true) continue;
@@ -540,7 +1248,7 @@ export class Powers {
     const st = s.st, car = st.car, race = this.race, track = race.track, P = PT[s.id] || PT.sparkblink, rnd = race.random;
     if (s.vis) {
       // a puppet: its owner moves the car (the next state packets show the jump); leave the afterimage behind
-      this._ghost(car.pos.x, car.pos.y, car.pos.z, car.heading, st.sclX || 1);
+      this._ghost(car.pos.x, car.pos.y, car.pos.z, car.heading, st.sclX || 1, st);
       race.fx.burst(car.pos.x, car.pos.y + 0.5, car.pos.z, 22, 9, 0.4, 0.5, 0.06, 0.3, 0.9, 1, 1, 0, 2, 0.5, rnd);
       if (race.weapons && race.weapons.shockRing) race.weapons.shockRing(car.pos.x, car.pos.y + 0.2, car.pos.z, 3, 0x22e6ff, 0.35);
       st.blinkOk = race.time + 1.5; // host: the jump in this car's progress is real
@@ -580,7 +1288,7 @@ export class Powers {
       adv += 3.5;
     }
     // what stays behind: an afterimage and a bolt along the road
-    this._ghost(ox, oy, oz, car.heading, st.sclX || 1);
+    this._ghost(ox, oy, oz, car.heading, st.sclX || 1, st);
     for (let k = 0; k <= 16; k++) {
       const sp = track.sample((t0 + ((adv / len) * k) / 16) % 1, undefined, br);
       race.fx.emit(sp.pos.x + sp.right.x * lat0 + (rnd() - 0.5) * 0.8, sp.pos.y + above + 0.5 + (rnd() - 0.5) * 0.5, sp.pos.z + sp.right.z * lat0 + (rnd() - 0.5) * 0.8,
@@ -620,7 +1328,7 @@ export class Powers {
     }
   }
 
-  _ghost(x, y, z, heading, scale) {
+  _ghost(x, y, z, heading, scale, owner) {
     let g = this._ghostFree.pop();
     if (!g) {
       const mat = this._lightMat(0x22e6ff, 0.6);
@@ -630,6 +1338,8 @@ export class Powers {
       g = { mesh, mat, t: 0 };
     }
     g.t = 0;
+    g.owner = owner || null;
+    g.x = x; g.y = y; g.z = z;
     g.mesh.position.set(x, y, z);
     g.mesh.rotation.y = heading;
     g.mesh.scale.setScalar(scale);
@@ -638,19 +1348,36 @@ export class Powers {
   }
 
   _updateGhosts(dt) {
-    const life = PT.sparkblink.ghost;
+    const P = PT.sparkblink, life = P.ghost, race = this.race, S = race.states;
     for (let i = this.ghosts.length - 1; i >= 0; i--) {
       const g = this.ghosts[i];
       g.t += dt;
       const k = g.t / life;
       if (k >= 1) {
-        this.race.root.remove(g.mesh);
+        race.root.remove(g.mesh);
+        g.owner = null;
         this._ghostFree.push(g);
         this.ghosts.splice(i, 1);
         continue;
       }
-      g.mat.opacity = 0.6 * (1 - k);
-      g.mesh.scale.y = 1 + k * 1.5; // stretches up as it fades
+      g.mat.opacity = (0.55 + 0.2 * Math.sin(g.t * 40)) * (1 - k * k);
+      g.mesh.scale.y = 1 + Math.max(0, k - 0.7) * 4; // stretches up as it goes
+      if (mr() < dt * 24) { // it crackles
+        const a = mr() * Math.PI * 2;
+        race.fx.emit(g.x + Math.cos(a) * 0.7, g.y + 0.3 + mr() * 0.6, g.z + Math.sin(a) * 0.7, Math.cos(a) * 3, 1 + mr() * 2, Math.sin(a) * 3,
+          0.2, 0.18, 0.02, 0.4, 0.95, 1, 1, 0, 0);
+      }
+      if (!g.owner || k > 0.9) continue;
+      // a car that drives into the afterimage gets zapped
+      for (let j = 0; j < S.length; j++) {
+        const o = S[j];
+        if (o === g.owner || out(o) || o.hitImmune > 0) continue;
+        const cp = o.car.pos, dx = cp.x - g.x, dz = cp.z - g.z, rr = P.zap + (o.car.radius || 1) * 0.5;
+        if (dx * dx + dz * dz > rr * rr || Math.abs(cp.y - g.y) > 2) continue;
+        if (race._powerHit(g.owner, o, 'sparkblink', P.spin, P.zapHop, 0, 0) === 1) {
+          race.fx.burst(cp.x, cp.y + 0.6, cp.z, 18, 8, 0.3, 0.35, 0.04, 0.4, 0.95, 1, 1, 0, 1.5, 0.5, mr);
+        }
+      }
     }
   }
 
@@ -663,7 +1390,7 @@ export class Powers {
     if (s && s.def) return false;
     if (!(st.pwWait >= 0)) st.pwWait = this.now;
     const waited = this.now - st.pwWait;
-    const pd = powerFor(car.def && car.def.id), id = pd.kind || pd.id;
+    const pd = powerFor(car.def && (car.def.powerCar || car.def.id)), id = pd.id, kind = pd.kind || pd.id;
     const top = (car.def && car.def.topSpeed) || 35, S = race.states, p = car.pos;
     const fx_ = Math.sin(car.heading), fz_ = Math.cos(car.heading);
     const ground = car.onGround !== false;
@@ -680,13 +1407,23 @@ export class Powers {
     }
     switch (id) {
       case 'tripleskip': return ground && fast && straight && (near < 9 || waited > 4);
-      case 'grumpystomp': return ground && (near < 11 || (waited > 8 && straight));
+      case 'earthquake': return ground && (near < 11 || (waited > 8 && straight));
       case 'crumbplough': return ground && fast && (ahead < 16 || waited > 6);
       case 'mudfling': return ground && fast && (behind < 20 || waited > 10);
       case 'sparkblink': return ground && fast && (waited > 0.5 || ahead < 25);
-      case 'pulse': return ground && (near < 8 || waited > 8);
-      case 'redline': return ground && fast && (near < 10 || straight);
-      default: return ground && fast && straight; // the boosts: any clear straight
+      case 'sugarrush': return ground && fast && (ahead < 10 || (straight && waited > 2));
+      case 'slipstreamlance': return ground && fast && (straight || ahead < 18);
+      case 'blackhole': return ground && fast && (behind < 18 || waited > 6);
+      case 'predator': return ground && fast && (!!this._prey(st, PT.predator.range * 0.6) || waited > 8);
+      case 'swarm': return near < 40 || waited > 5;
+      case 'mirage': return waited > 1.5;
+      case 'neondrift': return ground && fast && (!straight || waited > 6);
+      case 'blackout': return ground && fast && waited > 1;
+      case 'balloonhop': return ground && fast && (ahead < 14 || waited > 6);
+      case 'lidslam': return ground && (near < 9 || waited > 9);
+      default:
+        if (kind === 'grumpystomp') return ground && (near < 11 || (waited > 8 && straight));
+        return ground && fast && straight; // the boosts: any clear straight
     }
   }
 
@@ -703,6 +1440,7 @@ export class Powers {
     ];
     list[0].castShadow = true;
     for (const m of list) { m.frustumCulled = false; g.add(m); }
+    this.props.warm(g);
     g.scale.setScalar(0.01);
     return g;
   }
@@ -719,12 +1457,20 @@ export class Powers {
       if (s.cone) root.remove(s.cone);
     }
     this.slots.length = 0;
+    for (const z of this.zones) this.props.put(z.kind === 'quake' ? 'crack' : 'vortex', z.mesh);
+    for (const d of this.drones) this.props.put('drone', d.mesh);
+    for (const g of this.segs) this.props.put(g.kind, g.mesh);
+    this.zones.length = this.drones.length = this.segs.length = 0;
+    this.props.dispose();
     for (const pa of this.patches) root.remove(pa.mesh);
     for (const g of this.ghosts) { root.remove(g.mesh); g.mat.dispose(); }
     for (const g of this._ghostFree) g.mat.dispose();
     this.patches.length = this._patchFree.length = this.ghosts.length = this._ghostFree.length = 0;
     if (this._warmMat) { this._warmMat.dispose(); this._warmMat = null; }
-    for (const st of this.race.states) { st.powerTime = 0; st.powerId = null; st.powMass = 1; }
+    for (const st of this.race.states) {
+      st.powerTime = 0; st.powerId = null; st.powMass = 1; st.powScale = 1; st.mirageTime = 0; st.blindTime = 0;
+      if (st.car) { st.car.passThrough = false; st.car.noTricks = false; }
+    }
     for (const x of this._res) x.dispose();
     this._res.length = 0;
   }

@@ -8,7 +8,7 @@ import { Weapons } from './weapons.js';
 import { PuppetTrack } from './puppet.js';
 import { Kickables } from './kickables.js';
 import { HostNet, ClientNet } from './net.js';
-import { Powers, powerFor } from './powers.js';
+import { Powers, powerFor, POWER_TUNING as powerTuning } from './powers.js';
 import { ItemFx } from './itemfx.js';
 import { Stunts, COMBO_WINDOW } from './stunts.js';
 
@@ -685,6 +685,11 @@ export class RaceCore {
       } else if (st.ai) {
         if ('playerProgressDelta' in st.ai) st.ai.playerProgressDelta = st.progress - ref; // laps, + = AI ahead of the player
         st.ai.update(dt, track, live);
+        if (st.blindTime > 0) { // Blackout: driving half blind, off the throttle and wobbly
+          const c = st.car.controls;
+          c.throttle *= powerTuning.blackout.aiSlow;
+          c.steer = Math.max(-1, Math.min(1, (c.steer || 0) + Math.sin(this.time * 5.3 + i) * 0.18));
+        }
       } else if (pc && st === pst) {
         const c = st.car.controls;
         c.throttle = +pc.throttle || 0;
@@ -1499,7 +1504,7 @@ export class RaceCore {
     if (this.state === 'countdown' || st.finished || st.eliminated) return;
     const power = powerFor(st.car.def && (st.car.def.powerCar || st.car.def.id));
     if (power && power.id) this._used(st, power.id);
-    st.pwNetUntil = this.time + 6; // every power lasts at most 5 s, fire patches burn a little longer
+    st.pwNetUntil = this.time + 8; // every power lasts at most 5 s, its marks on the road (fire, cracks, neon) up to 3 s more
     this.powers.use(st, null, true);
     this._emit('special', st.car, power);
   }
@@ -1678,7 +1683,7 @@ export class RaceCore {
     let best = null, bd = maxFrac;
     for (let i = 0; i < this.states.length; i++) {
       const o = this.states[i];
-      if (o === st || o.eliminated) continue;
+      if (o === st || o.eliminated || o.mirageTime > 0) continue;
       let d = (o.progress - st.progress) % 1;
       if (d < 0) d += 1;
       if (d < bd) { bd = d; best = o; }
