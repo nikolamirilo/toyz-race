@@ -38,9 +38,7 @@ const WRONG_WAY_TIME = 1.0;
 const MP_OVER_TIMEOUT = 20; // multiplayer: the race ends for everybody this long after the first human finished
 const ALT_COLORS = ['#ff5a3c', '#3c8dff', '#ffd23f', '#41d67a', '#c05cff', '#ff8ad1', '#3fe0d0', '#f2f2f2'];
 // the nine items of the original game: the only ones a network race hands out (their indices are a wire format)
-const ORIGINAL_ITEMS = ['rocket', 'turbo', 'glue', 'pulse', 'marble', 'shield', 'zaptow', 'shockcloud', 'pogo'].filter((id) => ITEM_BY_ID[id]);
 const AIR_ITEMS = ITEMS.map((it) => it.id).filter((id) => id !== 'pogo');
-const ORIGINAL_AIR_ITEMS = ORIGINAL_ITEMS.filter((id) => id !== 'pogo');
 
 // --- earned boosts (CONTRACT-FEEL 3.2)
 const DRAFT_MIN = 3, DRAFT_MAX = 15, DRAFT_SIDE = 1.6; // the wake of the car ahead, in the follower's own frame
@@ -160,8 +158,8 @@ export class RaceCore {
     this.meterOn = this.mode !== 'timetrial';                               // style meter + signature powers (multiplayer too)
     this._levels = !this.netRole;                                            // a second crate upgrades the held item
     this._hazardsOn = !this.netRole && this.mode !== 'timetrial';
-    this._pool = this.netRole ? ORIGINAL_ITEMS : null;                       // item roulette limits (null = everything)
-    this._poolAir = this.netRole ? ORIGINAL_AIR_ITEMS : AIR_ITEMS;
+    this._pool = null;                                                       // item roulette limits (null = everything; online too)
+    this._poolAir = AIR_ITEMS;
     this._poolOpt = { pool: null };
     this.stunts = new Stunts(this, this.meterOn);
     this._lastUser = new Map();   // item / power id -> { st, at }: who used it last (credit for hits landed)

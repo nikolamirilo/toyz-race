@@ -188,12 +188,18 @@ export class Weapons {
     for (let i = 0; i < race.states.length; i++) this._initState(race.states[i]);
   }
 
+  /** this machine runs this car's physics (its own car on a client; everything but remote humans on the host) */
+  _local(st) {
+    const r = this.race;
+    return this.replica ? st === r._pst : !st.pup;
+  }
+
   /** the per-car fields of the newer items (the race's _addCar does not know them) */
   _initState(st) {
     st.jamTime = 0; st.jamAcc = 0; st.jamMesh = null;
     st.squashTime = 0; st.squashVis = 0; st.squashVel = 0;
     st.jumboTime = 0; st.growVis = 1; st.jumboAcc = 0;
-    st.glideWings = false; st.glide = 0; st.glideT = 0; st.glideLeft = 0; st.wingVis = 0; st.wingMesh = null; st.wingAcc = 0;
+    st.glideWings = false; st.glide = 0; st.glideT = 0; st.glideLeft = 0; st.wingVis = 0; st.wingMesh = null; st.wingAcc = 0; st.glideCopy = false;
     st.sclX = 1; st.sclY = 1; st.massOut = 1; st.sizeOut = 1;
     if (st.powMass === undefined) st.powMass = 1;
     st.towLevel = 1; st.towAcc = 0; st.pogoHops = 0;
@@ -1191,9 +1197,8 @@ export class Weapons {
   _jumboStep(st, dt) {
     const race = this.race, car = st.car, J = T.jumbo, S = race.states, p = car.pos;
     if (!(st.hitImmune >= st.jumboTime)) st.hitImmune = st.jumboTime;
-    if (this.replica || st.pup) return;
-    // a touch faster: nudged up to `speed` x its top speed while on the power
-    if (car.onGround !== false && !(car.spinTime > 0) && (car.controls.throttle || 0) > 0.2) {
+    // a touch faster: nudged up to `speed` x its top speed while on the power (where this car's physics runs)
+    if (this._local(st) && car.onGround !== false && !(car.spinTime > 0) && (car.controls.throttle || 0) > 0.2) {
       const top = ((car.def && car.def.topSpeed) || 35) * J.speed;
       if (car.speed > top * 0.5 && car.speed < top) {
         const add = Math.min(J.assist * dt, top - car.speed);
@@ -1201,9 +1206,9 @@ export class Weapons {
         car.speed += add;
       }
     }
-    // cars it touches are flicked aside
+    // cars it touches are flicked aside (the host decides, a remote human's giant included)
     const ra = car.radius || 1;
-    for (let i = 0; i < S.length; i++) {
+    for (let i = 0; !this.replica && i < S.length; i++) {
       const o = S[i];
       if (o === st || o.hitImmune > 0 || o.car.noCollide === true) continue;
       const cp = o.car.pos, dx = cp.x - p.x, dz = cp.z - p.z;
@@ -1247,6 +1252,13 @@ export class Weapons {
     const race = this.race, G = T.glider, car = st.car, p = car.pos;
     if (st.jumboTime === undefined) this._initState(st);
     let time = level >= 2 ? G.time2 : G.time;
+    if (!this._local(st)) { // somebody else's car: wings only, its owner flies it (the snapshots show the flight)
+      st.glide = 1; st.glideLeft = time + G.airBonus; st.glideT = 0; st.glideWings = true; st.glideCopy = true;
+      if (!st.wingMesh) { st.wingMesh = this._wingMesh(); race.root.add(st.wingMesh); }
+      race._emit('glide', car);
+      return;
+    }
+    st.glideCopy = false;
     if (car.onGround === false) { // already flying (off a ramp): a much longer glide from up there
       time += G.airBonus;
       car.launch(G.airLift);
@@ -1268,7 +1280,7 @@ export class Weapons {
       st.glideT += dt;
       if (st.glide === 1) {
         if (car.onGround === false) st.glide = 2;
-        else if (st.glideT > 0.25) this._glideEnd(st, false); // never left the ground
+        else if (st.glideT > (st.glideCopy ? 0.9 : 0.25)) this._glideEnd(st, false); // never left the ground (a copy waits for the owner's flight)
       } else {
         st.glideLeft -= dt;
         if (car.spinTime > 0) this._glideEnd(st, false); // shot down
@@ -1308,7 +1320,7 @@ export class Weapons {
     const car = st.car, race = this.race, p = car.pos;
     st.glide = 0; st.glideWings = false; st.glideLeft = 0;
     car.glideTime = 0;
-    if (!landed) return;
+    if (!landed || st.glideCopy) return; // (a copy: the owner's machine does the landing boost)
     race.smoke.burst(p.x, p.y + 0.2, p.z, 8, 4, 0.6, 0.6, 1.8, 0.95, 0.95, 0.9, 0.35, 0, 2, 0.15, race.random);
     this.shockRing(p.x, p.y + 0.2, p.z, 3.5, 0xffffff, 0.3);
     this._turbo(st, T.glider.landBoost); // a clean touchdown slings the car forward
@@ -1338,6 +1350,12 @@ export class Weapons {
         (rnd() - 0.5) * 2, rnd() * 2, (rnd() - 0.5) * 2, 0.3 + u * 0.2, 0.4, 0.05, 1.0, 0.3, 1.0, 1, 0, 0);
     }
     if (race._hit(tg, 'jammer', 0, 0, 0, 0, 0, from) !== 1) return; // popped a shield / recently hit
+    this._jamOn(tg);
+  }
+
+  /** a jammed car: steering flipped (on the machine that drives it) and static over its antenna */
+  _jamOn(tg) {
+    const race = this.race, J = T.jammer;
     if (tg.jumboTime === undefined) this._initState(tg);
     tg.jamTime = J.time;
     tg.car.steerFlip = J.time;

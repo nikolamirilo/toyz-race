@@ -3,7 +3,7 @@
 // connected by an in-memory fake network with latency, jitter and packet loss, stepped with different variable dts.
 import * as THREE from 'three';
 import { Race } from './index.js';
-import { ITEM_TUNING } from './items.js';
+import { ITEMS, ITEM_TUNING } from './items.js';
 import { AIDriver } from '../cars/index.js';
 import { buildTrack } from '../tracks/index.js';
 
@@ -47,6 +47,7 @@ class Session {
     this.trackId = trackId; this.laps = laps;
     this.ev = {};
     this.err = { bots: mk(), hostCar: mk(), otherClient: mk(), all: mk(), hostPuppet: mk(), truth: mk() };
+    this.blinkAt = new Map();   // car index -> T of its last Spark Blink (on any machine)
     this.jitter = { frames: 0, bad: 0, worst: 0, snaps: 0 };
     this.lapTimer = { frames: 0, bad: 0 };
     this.pick = { checks: 0, bad: 0, taken: 0 };
@@ -88,11 +89,15 @@ class Session {
     race.on('lap', (car) => { if (car === race.player) sim.lapEvt = true; });
     race.on('net', (msg, toId) => this.send(id, toId, msg));
     if (id !== 'H' && !race.spectating) sim.ai = new AIDriver(race.player, { skill: 0.8 });
+    // a Spark Blink moves a car ~30 units at once and the other machines show the jump a packet later: that is not drift
+    const pw = race.powers;
+    if (pw && pw._blink) { const b0 = pw._blink.bind(pw); pw._blink = (s) => { this.blinkAt.set(s.st.index, this.T); return b0(s); }; }
     this.sims.push(sim);
     return sim;
   }
 
   sim(id) { return this.sims.find((s) => s.id === id); }
+  blinked(i) { const t = this.blinkAt.get(i); return t !== undefined && this.T - t < 0.6; }
 
   send(from, toId, msg) {
     const text = JSON.stringify(msg);
@@ -201,7 +206,7 @@ class Session {
     // host's puppet of a client car vs that client's real car
     if (race.state !== 'countdown' && this.measure) {
       for (const st of race.states) {
-        if (!st.pup) continue;
+        if (!st.pup || this.blinked(st.index)) continue;
         const cs = this.sim(st.netId);
         if (!cs || !cs.alive || !cs.selfT) continue;
         const e = this.T - cs.selfT;
@@ -224,7 +229,7 @@ class Session {
     if (race.state !== 'countdown' && host.hist && this.measure) {
       const e = this.T - host.histT;
       race.states.forEach((st, i) => {
-        if (!st.pup) return;
+        if (!st.pup || this.blinked(i)) return;
         const h = host.hist[i];
         const d = Math.hypot(st.car.pos.x - (h.x + h.vx * e), st.car.pos.z - (h.z + h.vz * e));
         add(this.err.all, d);
@@ -399,15 +404,15 @@ section(`A. full 2-lap race on ${TRACK_A}: 3 humans + 4 bots, latency ${LAT_MIN 
     }
     ok(e.raceOver.length === 1, id + ": 'raceOver' exactly once");
   }
-  // --- a network race keeps the ORIGINAL items (CONTRACT-FEEL section 0) plus the style meter and signature powers;
+  // --- a network race hands out every item (at level 1) plus the style meter and signature powers;
   //     car-local mechanics stay local
-  const ORIGINAL = ['rocket', 'turbo', 'glue', 'pulse', 'marble', 'shield', 'zaptow', 'shockcloud', 'pogo'];
+  const ALL = ITEMS.map((it) => it.id);
   for (const [n, R] of [['H', H], ['A', A], ['B', B]]) {
     const e = S.ev[n];
     ok(R.mode === 'race' && R.meterOn === true && R.info(R.player).special !== null && R.states.every((s) => s.itemLevel === 1 && !s.eliminated),
       n + ': plain race with the style meter, every item at level 1');
-    ok((e.pickup || []).length > 0 && (e.pickup || []).every((a) => ORIGINAL.includes(a[1].id) && a[2] === 1) && (e.fire || []).every((a) => ORIGINAL.includes(a[1].id) && a[2] === 1),
-      n + ': only the nine original items, at level 1 (' + [...new Set((e.pickup || []).map((a) => a[1].id))].join(' ') + ')');
+    ok((e.pickup || []).length > 0 && (e.pickup || []).every((a) => ALL.includes(a[1].id) && a[2] === 1) && (e.fire || []).every((a) => ALL.includes(a[1].id) && a[2] === 1),
+      n + ': items at level 1 (' + [...new Set((e.pickup || []).map((a) => a[1].id))].join(' ') + ')');
     ok(!(e.hazard || []).length && !(e.eliminated || []).length && !(e.elimWarn || []).length && R._hazards === null,
       n + ': no hazard / elimination events, hazards off');
     const local = (car) => { const st = R.states[R.cars.indexOf(car)]; return !!st && !st.pup; };
@@ -423,9 +428,9 @@ section(`A. full 2-lap race on ${TRACK_A}: 3 humans + 4 bots, latency ${LAT_MIN 
 }
 
 // ============================================================================== B. directed scenario
-section('B. items, effects, shield, respawn, dropRemote (kitchen, 4 laps, 3 humans + 2 bots)');
+section('B. items, effects, shield, respawn, dropRemote (kitchen, 5 laps, 3 humans + 2 bots)');
 {
-  const S = new Session({ trackId: 'kitchen', laps: 4, bots: 2, seed: 5 });
+  const S = new Session({ trackId: 'kitchen', laps: 5, bots: 2, seed: 5 }); // (5 laps: the item checks take most of 4)
   const H = S.host.race;
   S.run((s) => s.sims.length === 3 && s.sims.every((x) => x.race.state === 'racing'), 30);
   const sa = S.sim('A'), sb = S.sim('B');
@@ -489,7 +494,7 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 4 laps, 3 huma
     return visible;
   };
   fireTest('rocket', 'rockets', 'rocket');
-  wait(3);
+  wait(4.5); // a rocket that hits nobody flies its whole life (4 s)
   ok(B.weapons.rockets.length === 0 && A.weapons.rockets.length === 0 && H.weapons.rockets.length === 0, 'rocket: gone everywhere after it exploded');
   fireTest('marble', 'marbles', 'marble');
   wait(1);
@@ -734,6 +739,92 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 4 laps, 3 huma
     wait(2);
   }
 
+  // --- 4e. the five newer items online: jumbo, glider, blocks, jammer, big paw
+  {
+    wait(2.5);
+    // jumbo fired by A: A's own car really grows (size + mass), the host and B see the giant
+    {
+      const J = ITEM_TUNING.jumbo;
+      fireTest('jumbo', null, 'jumbo');
+      let own = false, mass = false, onB = false, onH = false;
+      S.run(() => {
+        own = own || A.player.sizeMul > 1.5; mass = mass || A.player.massMul > 2;
+        onB = onB || B.cars[iA].mesh.scale.x > 1.5; onH = onH || hA.car.mesh.scale.x > 1.5;
+        return own && mass && onB && onH;
+      }, 2);
+      ok(own && mass, `jumbo: the firing client's own car grows (size ${A.player.sizeMul.toFixed(2)}, mass ${A.player.massMul.toFixed(2)})`);
+      ok(onB && onH, 'jumbo: the giant is visible on the host and the other client');
+      wait(J.time + 0.6);
+      ok(A.player.sizeMul === 1 && B.cars[iA].mesh.scale.x === 1 && hA.car.mesh.scale.x === 1, 'jumbo: back to normal size everywhere afterwards');
+    }
+    // glider fired by A: A's own car hops and glides, the wings show everywhere
+    {
+      wait(1);
+      fireTest('glider', null, 'glider');
+      let glide = false, air = false, wingsB = false, wingsH = false;
+      S.run(() => {
+        glide = glide || A.player.glideTime > 0; air = air || A.player.onGround === false;
+        const wb = B.states[iA].wingMesh, wh = hA.wingMesh;
+        wingsB = wingsB || !!(wb && wb.visible); wingsH = wingsH || !!(wh && wh.visible);
+        return glide && air && wingsB && wingsH;
+      }, 2.5);
+      ok(glide && air, "glider: the firing client's own car takes off and glides");
+      ok(wingsB && wingsH, 'glider: wings visible on the host and the other client');
+      const landed = until(() => A.player.onGround !== false && !A._pst.glide, 8);
+      ok(landed, 'glider: the owner lands');
+      ok(until(() => !(B.states[iA].wingMesh && B.states[iA].wingMesh.visible) && !(hA.wingMesh && hA.wingMesh.visible), 2), 'glider: wings folded away everywhere after the landing');
+    }
+    // blocks dropped by A: every machine gets its own row of props
+    {
+      wait(1);
+      const n0 = { A: A.kickables.temps.length, B: B.kickables.temps.length, H: H.kickables.temps.length };
+      fireTest('blocks', null, 'blocks');
+      ok(until(() => A.kickables.temps.length > n0.A && B.kickables.temps.length > n0.B && H.kickables.temps.length > n0.H, 1.5),
+        `blocks: a row of blocks on the host and both clients (${H.kickables.temps.length}/${A.kickables.temps.length}/${B.kickables.temps.length})`);
+    }
+    // jammer from the host's car on a client: the victim's own steering flips, the other client sees the static
+    {
+      wait(1);
+      clearImmune();
+      const [vs, hV, ss] = [sb, hB, sa];
+      const VR = vs.race, SR = ss.race;
+      hV.shieldTime = 0;
+      H.weapons._jamHit(H._pst, hV);
+      let flip = false, seen = false;
+      S.run(() => {
+        flip = flip || VR.player.steerFlip > 0;
+        const v = SR.states[hV.index];
+        seen = seen || (v.jamTime > 0 && !!v.jamMesh);
+        return flip && seen;
+      }, 1.5);
+      ok(flip, "jammer: the victim client's own steering is flipped");
+      ok(seen, 'jammer: the other client sees the static on the victim');
+      wait(ITEM_TUNING.jammer.time + 0.4);
+      ok(!(VR.player.steerFlip > 0), 'jammer: steering back to normal');
+    }
+    // big paw from the host on A: both clients draw the strike; a squash reaches A's own car
+    {
+      wait(1);
+      clearImmune();
+      hA.shieldTime = 0;
+      H.weapons.paw.strike(H._pst, hA, 1);
+      let pawA = false, pawB = false, sqH = false, sqA = false, capA = false, sqB = false;
+      const P = ITEM_TUNING.bigpaw, end = S.T + P.follow + P.lock + 1;
+      S.run((s) => {
+        pawA = pawA || A.weapons.paw.active > 0; pawB = pawB || B.weapons.paw.active > 0;
+        sqH = sqH || hA.squashTime > 0;
+        sqA = sqA || A._pst.squashTime > 0; capA = capA || A._pst.slowTime > 0;
+        sqB = sqB || B.states[iA].squashTime > 0;
+        return s.T > end;
+      }, 4);
+      ok(pawA && pawB, 'big paw: the strike is drawn on both clients');
+      if (sqH) ok(sqA && capA && sqB, "big paw: the squash reaches A's own car (flat + capped) and the other client sees it");
+      else console.log('   (big paw: A dodged the paw, squash check skipped)');
+      wait(1.5);
+      ok(A.weapons.paw.active === 0 && B.weapons.paw.active === 0, 'big paw: gone on the clients afterwards');
+    }
+  }
+
   // --- 5. crash event is local
   {
     const n = evCount('A', 'crash', (c) => c === A.player);
@@ -798,7 +889,8 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 4 laps, 3 huma
     ok(Math.hypot(hB.car.pos.x - p1.x, hB.car.pos.z - p1.z) < 6, 'takeover is seamless (no jump)');
     const overOk = S.run(() => S.host.over && sa.over, 400);
     ok(overOk, 'race over on host and the remaining client (T=' + S.T.toFixed(1) + ')');
-    ok(hB.lapsDone > laps0 && hB.progress > prog0 + 1, `bot kept lapping (${laps0} -> ${hB.lapsDone} laps)`);
+    // (a full lap more, or over the line on its own if it was dropped on its last lap)
+    ok(hB.lapsDone > laps0 && (hB.progress > prog0 + 1 || (hB.finished && !hB.estimated)), `bot kept lapping (${laps0} -> ${hB.lapsDone} laps)`);
     compareStandings(H, A, 'final standings identical: host vs A');
     ok(A.standings().find((e) => e.index === iB).isHuman === false && A.standings().filter((e) => e.isHuman).length === 2, 'client knows the dropped player is a bot now');
     ok(S.ev.A.raceOver.length === 1 && S.ev.H.raceOver.length === 1, "'raceOver' once on host and client");

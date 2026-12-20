@@ -131,6 +131,13 @@ hops, blink move the real car) and tells the host (`{ t:'k', k }`, counter also 
 broadcasts a `'k'` event and every other machine runs a *visual* copy on the puppet (aura, rings, fire) that moves no
 car and hits nobody. Hits of a client's power are reported to the host (`{ t:'H', i, k, a }`), which accepts them for
 ~6 s after that car's `'k'` and applies them through the normal hit path (shield, immunity, `'x'` to remote owners).
+Items (all 14 since v1.6): the host decides every hit. The five newer items travel like this: Jumbo Juice, Paper
+Glider and Block Party are replayed from the `'u'` event on every client — the owner's machine grows / launches /
+glides its real car, everybody else shows the giant or the wings on the puppet, and each machine drops its own copy
+of the blocks (cosmetic props, kickables.js). The giant's flicks are decided on the host for every car. The Remote
+Jammer travels as a `'h'` hit: the victim's machine flips its own steering, the others draw the static. The Big Paw
+sends `'P'` [owner, target, level] when it starts (clients draw a copy that decides nothing) and `'Q'` [car] for each
+car it squashes; the speed cap reaches a remote victim through `'x'`.
 
 ## 3. Lobby UI — owner: ui agent. Files: `src/ui/*`.
 

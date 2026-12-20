@@ -1415,7 +1415,7 @@ section('feel: elimination mode');
 }
 
 // ------------------------------------------------------------------ F12. multiplayer keeps the original feature set
-section('feel: a network race: original items, no hazards, with the style meter and powers');
+section('feel: a network race: every item, no hazards, with the style meter and powers');
 {
   const calls = [];
   const f = feel({ mode: 'elimination', opponents: 2, net: { role: 'host', localId: 'H', remotes: [] } }, (track) => {
@@ -1430,7 +1430,7 @@ section('feel: a network race: original items, no hazards, with the style meter 
   runCountdown(f.race);
   const ids = new Set();
   for (let i = 0; i < 600; i++) { f.st.item = null; f.race._givePickup(f.st, i % 3 ? null : f.race.pickups.spots[f.race.pickups.spots.length - 1]); ids.add(f.st.item.id); ok(f.st.itemLevel === 1, 'level 1'); }
-  ok([...ids].every((id) => ORIGINAL.includes(id)) && ids.size === 9, 'crates only hand out the nine original items (' + [...ids].join(' ') + ')');
+  ok([...ids].every((id) => ITEMS.some((it) => it.id === id)) && [...ids].some((id) => !ORIGINAL.includes(id)), 'crates hand out the newer items too (' + [...ids].join(' ') + ')');
   ok(f.race._canPickup(f.st) === false, 'a car holding an item takes no second crate');
   f.race.giveItem(f.car, 'turbo', 2);
   const uses = []; f.race.weapons.use = (st, id, level) => uses.push(level);
