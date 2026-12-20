@@ -2,6 +2,16 @@
 // frame at `t`: side (right of the road, metres), ahead (along the road, metres). Camera `cam` / `look` are
 // [side, up, ahead] in the same frame. See shot.js for every option.
 export const SCENES = {
+  // Single Race: the leader drifting out of a corner, the pack right behind
+  race: {
+    track: 'kitchen', t: 0.2, w: 1200, h: 900, fov: 34, cam: [2.4, 1.9, 6.4], look: [-0.4, -0.6, -2.0], dutch: -0.05, focus: 6.4, blur: 0.5, bloom: 0.12,
+    cars: [
+      { car: 'scarletfang', side: -0.2, ahead: 0.4, slide: -0.4, steer: 0.55, roll: -0.08, smoke: 0.45 },
+      { car: 'needlenine', side: 1.7, ahead: -3.2, slide: -0.15, steer: 0.3 },
+      { car: 'pipsqueak', side: -1.9, ahead: -5.2, slide: -0.12, steer: 0.25 },
+      { car: 'hornetedge', side: 0.4, ahead: -7.6, slide: -0.08 },
+    ],
+  },
   // three cars on a 1-2-3 podium, confetti in the air
   champ: {
     track: 'galaxy', t: 0.02, fov: 30, cam: [0, 2.4, 8.4], look: [0, 1.05, 0], dutch: 0, focus: 8.4, blur: 0.5,
