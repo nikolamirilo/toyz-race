@@ -18,6 +18,7 @@
     "serve:mp": "VITE_MULTIPLAYER=1 node server/standalone.js",
     "test:api": "node server/_api_test.mjs",
     "icons": "node scripts/generate-icons.mjs",
+    "mode-art": "node scripts/generate-mode-art.mjs",
     "models": "node scripts/models.mjs",
     "models:check": "node scripts/models.mjs --check",
     "relay:dev": "npm --prefix cloud run dev",

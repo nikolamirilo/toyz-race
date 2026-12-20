@@ -174,6 +174,16 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tile-wide.span{grid-column:span 2}
 .tr-hub-small{display:grid; grid-template-columns:1fr 1fr; gap:inherit; min-height:0}
 .tr-hub-low.solo .tr-hub-small{grid-column:1 / -1}
+.tr-tile-pic{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 45%; pointer-events:none; transition:transform .45s cubic-bezier(.2,.9,.3,1)}
+.tr-tile-shade{position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg,rgba(14,18,32,.35) 0%,rgba(14,18,32,0) 26%,rgba(14,18,32,0) 42%,rgba(14,18,32,.82) 72%,rgba(14,18,32,.97) 100%)}
+.tr-has-pic > .tr-tile-ic, .tr-has-pic > .tr-tile-t{position:relative; z-index:1}
+.tr-has-pic .tr-tile-t b{text-shadow:0 .08em .5em rgba(0,0,0,.45)}
+.tr-has-pic .tr-tile-s{color:#cfd3de}
+.tr-tile-mode.tr-has-pic .tr-tile-ic{width:2.7em; height:2.7em; padding:.5em; border-radius:.8em; background:rgba(14,18,32,.82); border:.07em solid rgba(255,255,255,.16)}
+.tr-tile.tr-focus .tr-tile-pic{transform:scale(1.06)}
+.tr-tile.tr-off .tr-tile-pic, .tr-tile-wide.tr-off .tr-tile-pic{filter:grayscale(1) brightness(.6)}
+.tr-tile-wide .tr-tile-pic{left:auto; width:52%; object-position:50% 50%; filter:brightness(.85); -webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 60%); mask-image:linear-gradient(90deg,transparent 0%,#000 60%)}
+.tr-tile-wide .tr-tile-shade{background:linear-gradient(90deg,rgba(22,27,46,.9) 0%,rgba(22,27,46,.55) 55%,rgba(22,27,46,0) 85%)}
 .tr-tile-small{align-items:center; justify-content:center; gap:.45em; padding:.8em .5em; text-align:center}
 .tr-tile-small .tr-tile-s{display:none}
 .tr-tile-small .tr-tile-t b{font-size:1em}
@@ -971,6 +981,7 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-tile-play{right:.75em; bottom:.65em; font-size:.9em; padding:.4em .9em .4em .7em}
   .tr-tile-wide{padding:.45em .85em; gap:.6em}
   .tr-tile-small{padding:.35em; gap:.25em}
+  .tr-tile-mode.tr-has-pic .tr-tile-ic{width:2em; height:2em; padding:.35em; border-radius:.6em}
   .tr-tile-small .tr-tile-t b{font-size:.85em}
   .tr-tile-small .tr-tile-ic{width:1.35em; height:1.35em}
   .tr-topbar{top:calc(.7em + var(--sat)); right:calc(1em + var(--sar)); font-size:1em; gap:.45em}

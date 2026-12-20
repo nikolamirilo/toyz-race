@@ -158,12 +158,17 @@ function Main({ m, kit }) {
   );
 }
 
-/** One hub tile: icon, label and line of detail, or custom children (the hero). */
+/** Tiles with a picture: staged photos from the game itself, made by `npm run mode-art` (scripts/mode-art/). */
+const TILE_ART = new Set(['champ', 'elim', 'tt', 'mp', 'garage', 'boards']);
+
+/** One hub tile: picture, icon, label and line of detail, or custom children (the hero). */
 function HubTile({ it, i, nav, cls, style = undefined, children = null }) {
   const b = nav.bind(it, i);
+  const art = !children && TILE_ART.has(it.id) ? 'modes/' + it.id + '.webp' : null;
   return (
-    <div className={cx('tr-tile', cls, it.off && 'tr-off', b.focused && 'tr-focus')} data-nav={i} style={style}
+    <div className={cx('tr-tile', cls, art && 'tr-has-pic', it.off && 'tr-off', b.focused && 'tr-focus')} data-nav={i} style={style}
       role="button" aria-label={it.label} onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
+      {art ? <><img className="tr-tile-pic" src={art} alt="" draggable={false} decoding="async" /><span className="tr-tile-shade" /></> : null}
       {children || (
         <>
           <span className="tr-tile-ic"><MenuIcon name={it.icon} /></span>
