@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // Floating name labels above the other cars. Human players get a highlighted tag.
-function makeTexture(name, human) {
+function makeTexture(name, human, frame = null) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const font = '900 44px system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -18,8 +18,8 @@ function makeTexture(name, human) {
   ctx.roundRect(3, 3, canvas.width - 6, canvas.height - 6, r);
   ctx.fillStyle = human ? 'rgba(20, 24, 52, 0.88)' : 'rgba(20, 24, 52, 0.55)';
   ctx.fill();
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = human ? '#e8b730' : 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = frame != null ? 7 : 5;
+  ctx.strokeStyle = frame != null ? '#' + (frame >>> 0).toString(16).padStart(6, '0') : human ? '#e8b730' : 'rgba(255,255,255,0.35)';
   ctx.stroke();
   ctx.fillStyle = human ? '#f2c94c' : '#d8d8d8';
   ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
@@ -87,11 +87,12 @@ export function createNameTags(scene) {
   }
 
   return {
-    /** entries: [{ car, name, human }] — cars to label (do not include the local player). */
+    /** entries: [{ car, name, human, frame? }] — cars to label (do not include the local player). `frame`: the
+     * player's nameplate frame colour (a cosmetic), or nothing for the usual one. */
     set(entries) {
       clear();
       for (const e of entries) {
-        const { tex, aspect } = makeTexture(e.name, e.human);
+        const { tex, aspect } = makeTexture(e.name, e.human, e.frame ?? null);
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false });
         const sprite = new THREE.Sprite(mat);
         sprite.renderOrder = 10;

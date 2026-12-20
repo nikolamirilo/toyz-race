@@ -69,7 +69,7 @@ export type ServerFrame =
   | { t: 'msg'; type: string; data?: unknown; from: string }
   | { t: 'pong'; n: number }
   /** the race was saved to the match history: what it paid this player */
-  | { t: 'reward'; matchId: number; drops: number; balance: number }
+  | { t: 'reward'; matchId: number; drops: number; balance: number; career?: CareerNews | null; rank?: RankChange | null }
   /** room closed / kicked; the socket is closed right after */
   | { t: 'closed'; reason: string }
   /** the answer to 'invite': ok when the friend is online and got it */
@@ -95,4 +95,16 @@ export interface ResultEntry {
   finishMs: number | null;
   bestLapMs: number | null;
   lapsDone: number;
+}
+
+/** What a race changed in a player's career (server/api.js careerNews, src/online/career.js). */
+export interface CareerNews {
+  xp: number; total: number; level: number; levelBefore: number; into: number; need: number;
+  unlocks: { id: string; kind: string; name: string }[];
+  challenges: { id: string; text: string; xp: number; drops: number }[];
+  streak: { days: number; bonus: boolean } | null;
+}
+/** A Ranked race's rating change for one player. */
+export interface RankChange {
+  rating: number; delta: number; games: number; tier: string | null; tierBefore: string | null; placementsLeft: number;
 }

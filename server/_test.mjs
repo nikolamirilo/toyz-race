@@ -495,7 +495,13 @@ await C.stop();
 // ============================================================================================
 console.log('quick race (public rooms)');
 await test('quick: players fill the oldest open room; a full one starts soon; a 7th player opens another', async () => {
-  const s = await startServer({ quickWaitMs: 20000, quickFullMs: 1000 });
+  // Ranked needs a profile; its rating picks the room (A and C are close, B is far above them)
+  const ratings = { 'id-a': 1000, 'id-b': 1600, 'id-c': 1100 };
+  const s = await startServer({
+    quickWaitMs: 20000, quickFullMs: 1000,
+    authenticate: async (tok) => (tok && tok.startsWith('tok-') ? { id: 'id-' + tok.slice(4), name: tok } : null),
+    ratingOf: async (id) => ratings[id] ?? 1000,
+  });
   const info = await (await fetch(`http://127.0.0.1:${s.port}/mp/info`)).json();
   assert.deepEqual(info.features, ['quick', 'presence', 'party']);
   const u = `http://127.0.0.1:${s.port}`;
@@ -516,10 +522,17 @@ await test('quick: players fill the oldest open room; a full one starts soon; a 
   const other = await nets[6].quick({ name: 'Q6' });
   assert.notEqual(other.code, first.code);
   assert.equal(nets[6].isHost, true);
+  const nobody = createNet({ url: u, WebSocketImpl: WebSocket });
+  await assert.rejects(nobody.quick({ name: 'R', mode: 'ranked' }), /driver name/i);
   const ranked = createNet({ url: u, WebSocketImpl: WebSocket });
-  const rr = await ranked.quick({ name: 'R', mode: 'ranked' });
+  const rr = await ranked.quick({ name: 'R', mode: 'ranked', auth: 'tok-a' });
   assert.notEqual(rr.code, other.code, 'ranked players get rooms of their own');
   assert.equal(ranked.room.quick.mode, 'ranked');
+  const far = createNet({ url: u, WebSocketImpl: WebSocket });
+  assert.notEqual((await far.quick({ name: 'B', mode: 'ranked', auth: 'tok-b' })).code, rr.code, 'a rating far away: another room');
+  const near = createNet({ url: u, WebSocketImpl: WebSocket });
+  assert.equal((await near.quick({ name: 'C', mode: 'ranked', auth: 'tok-c' })).code, rr.code, 'a close rating: the same room');
+  assert.equal(s.relay.rooms.get(rr.code).pub.rating, 1050);
   // a locked (racing) room takes no quick players; the host cannot write the server's part
   nets[6].setRoomState({ locked: true, quick: { mode: 'x' } });
   await sleep(50);
@@ -527,7 +540,7 @@ await test('quick: players fill the oldest open room; a full one starts soon; a 
   const late = createNet({ url: u, WebSocketImpl: WebSocket });
   const lr = await late.quick({ name: 'L' });
   assert.notEqual(lr.code, other.code);
-  for (const n of [...nets, ranked, late]) n.leave();
+  for (const n of [...nets, ranked, far, near, late]) n.leave();
   await s.stop();
 });
 

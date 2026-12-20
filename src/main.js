@@ -28,6 +28,7 @@ import { createSpeedLines } from './core/speedfx.js';
 import { createHaptics } from './core/haptics.js';
 import { createGhosts } from './core/ghost.js';
 import { createProgress } from './core/progress.js';
+import { lookParts, eventOf } from './online/career.js';
 
 const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 const MAX_STEP = 1 / 60;
@@ -319,9 +320,14 @@ function startRace(config) {
     playerBuild: myBuild(config.carId, timetrial),
     autopilot: !!config.autopilot, // debug/testing only
     net: config.net || undefined,
+    // the weekly event's twist: only in its own race, on its track (src/online/career.js)
+    twist: !networked && config.event && config.trackId === eventOf().trackId ? config.twist : undefined,
   });
   game.race = race;
   game.mode = mode;
+  // what the player did this race, for the day's challenges (sent with the race's claim)
+  game.stats = { tricks: 0, hits: 0, ults: 0, items: 0, drifts: 0 };
+  applyLooks(race);
   game.paint = paint;
   if (track.setHazardsEnabled) track.setHazardsEnabled(!timetrial && !networked);
   if (track.setHazardTime) track.setHazardTime(race.clock || 0);
@@ -357,10 +363,59 @@ function startRace(config) {
   race.update(0.0001, controls);
 }
 
+// ---------------------------------------------------------------- cosmetics (src/online/career.js)
+/** the look the player picked (online builds with a profile), or null */
+function myLook() { return ONLINE && online.profile ? online.look : null; }
+/** what a multiplayer seat tells the others: the car, its build and the look */
+function mpMeta(carId) {
+  const look = myLook();
+  return { carId, build: myBuild(carId, false), ...(look ? { look } : {}) };
+}
+/** the trail and flame colours, the nameplate frame and the horn of every car with a look (the player, the other people) */
+function applyLooks(race) {
+  for (const st of race.states || []) {
+    const car = st.car;
+    let look = null;
+    if (car === race.player) look = myLook();
+    else if (MULTIPLAYER && mp.active && st.netId != null) {
+      const p = net.peers.find((x) => x.id === st.netId);
+      look = p && p.meta ? p.meta.look : null;
+    }
+    const parts = lookParts(look);
+    car.lookTrail = look ? parts.trail : null;
+    car.lookFlame = look ? parts.flame : null;
+    car.lookFrame = look ? parts.frame : null;
+    car.lookHorn = parts.horn;
+  }
+}
+/** H: the player's horn (heard by the others in a multiplayer race) */
+let lastHonk = 0;
+function honk() {
+  const race = game.race;
+  if (!race || !race.player || race.spectating) return;
+  const now = performance.now();
+  if (now - lastHonk < 700) return;
+  lastHonk = now;
+  play('horn', { kind: race.player.lookHorn || 'horn-beep' });
+  if (MULTIPLAYER && mp.active) net.send('horn', {});
+}
+const hornAt = new Map();
+function hornFrom(fromId) {
+  const race = game.race;
+  if (!race || game.state !== 'racing') return;
+  const now = performance.now();
+  if (now - (hornAt.get(fromId) || 0) < 500) return;
+  hornAt.set(fromId, now);
+  const st = (race.states || []).find((x) => x.netId === fromId);
+  if (!st) return;
+  const v = distVolume(st.car);
+  if (v > 0.05) play('horn', { kind: st.car.lookHorn || 'horn-beep', volume: v });
+}
+
 /** name tags over every car but the one the camera follows (the local car, or the watched one when spectating) */
 function setNameTags(race) {
   nameTags.set((race.states || race.cars.map((car) => ({ car }))).filter((st) => st.car !== race.player)
-    .map((st) => ({ car: st.car, name: st.car.name, human: !!game.config.net && !!st.human })));
+    .map((st) => ({ car: st.car, name: st.car.name, human: !!game.config.net && !!st.human, frame: st.car.lookFrame ?? null })));
 }
 
 /** spectator (joined mid-race): follow the next / previous car on the grid */
@@ -468,6 +523,7 @@ function wireRace(race) {
   });
   race.on('pickup', (car, item, level) => {
     if (car !== race.player) return;
+    game.stats.items++;
     audio.play('pickup');
     if (level === 2) {
       const it = ITEMS.find((x) => x.id === item);
@@ -535,6 +591,7 @@ function wireFeel(race, me) {
   race.on('driftBoost', (car, tier) => {
     car._trailColor = tierColor(tier);
     if (!me(car)) { const v = near(car); if (v > 0.1) play('drift-boost', { volume: v * 0.6 }); return; }
+    if (car === race.player) game.stats.drifts++;
     play('drift-boost', { tier });
     gameCam.punch(0.35 + 0.2 * tier);
     haptics.pulse(0.3 + 0.15 * tier, 70);
@@ -557,6 +614,8 @@ function wireFeel(race, me) {
   });
   race.on('stunt', (car, a) => {
     if (!me(car) || !a) return;
+    if (car === race.player && a.kind === 'trick') game.stats.tricks++;
+    else if (car === race.player && a.kind === 'hit') game.stats.hits++;
     const combo = a.combo > 1 ? `  x${a.combo}` : '';
     popup(`${a.name} +${Math.round(a.points)}${combo}`, { kind: 'trick', points: a.points });
   });
@@ -571,8 +630,9 @@ function wireFeel(race, me) {
     if (v > 0.05) play('special', { volume: v });
     const id = power && power.id, col = colorOf(id), name = power && power.name ? power.name : 'Power';
     if (me(car)) {
-      // the wind-up: the camera pushes in, the name in its colour across the screen
-      if (ui.ultiBanner) ui.ultiBanner(name, col, powerIconSvg(id));
+      if (car === race.player) game.stats.ults++;
+      // the wind-up: the camera pushes in, the name in its colour across the screen (gold with the Gold ultimate)
+      if (ui.ultiBanner) ui.ultiBanner(name, col, powerIconSvg(id), car === race.player && lookParts(myLook()).gold);
       else popup(name.toUpperCase() + '!', { kind: 'boost' });
       gameCam.punch(1.3);
       gameCam.addShake(0.3);
@@ -743,7 +803,11 @@ function onRaceOver(standings) {
     if (!mp.active && !cfg.net) {
       const newMedal = prog && prog.rewards.some((r) => r.kind === 'medal') ? prog.medal : null;
       online.claim({ mode: cfg.mode === 'championship' ? 'championship' : game.mode, position: me.position, total: standings.length,
-        finished: !!me.finished || game.mode === 'elimination', medal: newMedal });
+        finished: !!me.finished || game.mode === 'elimination', medal: newMedal,
+        carId: cfg.carId, trackId: game.track.id, event: !!cfg.event && game.mode === 'race', stats: game.stats });
+    } else if (mp.active && !race.spectating) {
+      // the relay pays a multiplayer race; this only adds what the player did to the day's challenges
+      online.claim({ mode: 'mp', position: me.position, total: standings.length, finished: !!me.finished, medal: null, carId: cfg.carId, stats: game.stats });
     }
   }
   if (MULTIPLAYER && mp.active && net.isHost) {
@@ -1082,6 +1146,8 @@ if (MULTIPLAYER) {
       }
     } else if (type === 'react' && data) {
       showReaction(fromId, data.k);
+    } else if (type === 'horn') {
+      hornFrom(fromId);
     }
   });
   // the relay saved the race to the match history: what it paid
@@ -1227,17 +1293,17 @@ const ui = createUI(document.getElementById('ui-root'), {
     },
     onQuit() { mpLeave(); toMenu('main'); },
     onLeaderboard() { if (ONLINE && !mp.active) toMenu('boards', { trackId: game.track ? game.track.id : undefined }); },
-    onMpHost({ playerName, carId }) { mpEnter(net.host({ name: playerName || 'Host', meta: { carId, build: myBuild(carId, false) }, auth: mpAuth() })); },
+    onMpHost({ playerName, carId }) { mpEnter(net.host({ name: playerName || 'Host', meta: mpMeta(carId), auth: mpAuth() })); },
     onMpQuick({ playerName, carId, mode }) {
-      mpEnter(net.quick({ name: playerName || 'Player', meta: { carId, build: myBuild(carId, false) }, auth: mpAuth(), mode }));
+      mpEnter(net.quick({ name: playerName || 'Player', meta: mpMeta(carId), auth: mpAuth(), mode }));
     },
     onMpVote(trackId) { vote(trackId); },
     onInviteFriend(playerId) { if (MULTIPLAYER && mp.active) net.invite(playerId); },
     onInviteAccept(inv) { acceptInvite(inv); },
     onReact(k) { sendReaction(k); },
-    onMpJoin({ code, playerName, carId }) { mpEnter(net.join(code, { name: playerName || 'Player', meta: { carId, build: myBuild(carId, false) }, auth: mpAuth() })); },
+    onMpJoin({ code, playerName, carId }) { mpEnter(net.join(code, { name: playerName || 'Player', meta: mpMeta(carId), auth: mpAuth() })); },
     onMpLeave() { mpLeave(); },
-    onMpCar({ carId }) { if (MULTIPLAYER && mp.active) net.setMeta({ carId, build: myBuild(carId, false) }); },
+    onMpCar({ carId }) { if (MULTIPLAYER && mp.active) net.setMeta(mpMeta(carId)); },
     onMpSettings(settings) {
       if (!MULTIPLAYER || !mp.active || !net.isHost) return;
       mp.settings = { ...mp.settings, ...settings };
@@ -1263,7 +1329,7 @@ const ui = createUI(document.getElementById('ui-root'), {
     onPauseRequest() { if (game.state === 'racing' && !game.overlay) pause(); },
     onCameraRequest() { if (game.state === 'racing') cycleCamera(); },
     onResetRequest() { if (game.state === 'racing') resetPlayer(); },
-    onUiSound(name) { audio.unlock(); audio.play(name); },
+    onUiSound(name, opts) { audio.unlock(); audio.play(name, opts); },
   },
 });
 
@@ -1360,6 +1426,7 @@ input.onPress((code) => {
     if (code === 'Escape' || code === 'KeyP') pause();
     else if (code === 'KeyC') cycleCamera();
     else if (code === 'KeyR') resetPlayer();
+    else if (code === 'KeyH') honk();
     else if (game.race && game.race.spectating) {
       if (code === 'ArrowLeft' || code === 'KeyA') spectate(-1);
       else if (code === 'ArrowRight' || code === 'KeyD') spectate(1);
@@ -1409,7 +1476,7 @@ function updateCarFx(race, dt) {
       else if (c.surface && c.surface.kind === 'sand') mark = 0.35; // ruts even without sliding
     }
     skids.track(c, mark, skidColorFor(c.surface));
-    let str = 0, col = TRAIL_COLORS.boost;
+    let str = 0, col = c.lookTrail || TRAIL_COLORS.boost;
     if (c.boostTime > 0) {
       str = Math.min(1, 0.55 + c.boostTime * 0.6) * Math.min(1, Math.abs(c.speed) / (top * 0.5));
       if (c._trailColor) col = c._trailColor;

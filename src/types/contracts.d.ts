@@ -57,6 +57,8 @@ export interface RaceOptions {
   random?: () => number;
   /** the AI drives the player's car from the start (attract mode) */
   autopilot?: boolean;
+  /** the weekly event's twist, single player only: 'overcharge' (meter x2), 'double' (level-2 items), 'rockets' (attack items only) */
+  twist?: 'overcharge' | 'double' | 'rockets' | string;
   /** default: the last occupied slot; 0 in time trial */
   playerGridSlot?: number;
   /** multiplayer, see NetHostConfig / NetClientConfig */

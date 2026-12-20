@@ -11,6 +11,8 @@ import { tunedDef, partEffect, SLOTS } from '../../cars/tuning.js';
 import { fmtLap, fmtTime } from '../util.js';
 import { Item, Hints, BackBtn } from './items.jsx';
 import { BOARD_CLASSES } from './onlineModel.js';
+import { MenuIcon } from './icons.jsx';
+import { COSMETIC_BY_ID, TWIST_BY_ID, RANK_TIERS, SEASON_TIER_XP, EVENT_BEST, STREAK_DAYS, unlocksBetween, seasonReward } from '../../online/career.js';
 
 const cx = (...a) => a.filter(Boolean).join(' ');
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
@@ -492,6 +494,183 @@ export function Friends({ m, kit }) {
         <div className="tr-mp-foot"><Item it={back} i={at('back')} nav={m.nav} /></div>
       </div>
       <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Action'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
+    </div>
+  );
+}
+
+// ================================================================ career
+const hexCss = (n) => (n == null ? null : '#' + (n >>> 0).toString(16).padStart(6, '0'));
+/** "3d 4h" / "5h 12m" / "12m" until `iso` */
+function timeLeft(iso, now = Date.now()) {
+  const ms = Math.max(0, new Date(iso).getTime() - now);
+  const d = Math.floor(ms / 86400000), h = Math.floor((ms % 86400000) / 3600000), mi = Math.floor((ms % 3600000) / 60000);
+  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${mi}m` : `${Math.max(1, mi)}m`;
+}
+const nextDay = () => { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.toISOString(); };
+const LOOK_ROWS = [['trail', 'Boost trail'], ['flame', 'Boost flame'], ['horn', 'Horn (H)'], ['frame', 'Nameplate'], ['gold', 'Ultimate']];
+
+function Bar({ value, max, cls = '' }) {
+  const p = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 100;
+  return <span className={cx('tr-cr-bar', cls)}><i style={{ width: p + '%' }} /></span>;
+}
+
+/** The career: level, today's challenges and the streak, the weekly event, the season, ranked and the look. */
+export function Career({ m, kit }) {
+  const { cr } = m;
+  const d = cr.data;
+  const trackName = (id) => (m.tracks.find((t) => t.id === id) || { name: id }).name;
+  const ev = d ? d.event : null;
+  const twist = ev ? TWIST_BY_ID[ev.twist] : null;
+  const play = kit.button('evplay', 'Race the event', null, () => m.playEvent(), 'tr-small tr-go', { hidden: !ev, icon: 'play' });
+  const looks = LOOK_ROWS.map(([kind, label]) => kit.selector('look:' + kind, label, {
+    options: () => { const o = m.lookOptions(kind).options; return o.length ? o : [{ value: '-', label: 'Locked' }]; },
+    get: () => (d && d.look ? d.look[kind] : null),
+    set: (v) => { if (v !== '-') m.setLook(kind, v); },
+    hidden: !d,
+  }));
+  const back = kit.button('back', 'Back', null, () => m.backs.career(), 'tr-small');
+  const items = [play, ...looks, back];
+  useItems(m, items);
+  const at = (id) => items.findIndex((x) => x.id === id);
+
+  const lv = d ? d.level : null;
+  const upcoming = lv ? unlocksBetween(lv.level, 50).slice(0, 3) : [];
+  const nextUnlock = upcoming[0] || null;
+  const KIND_NAME = { trail: 'boost trail', flame: 'boost flame', horn: 'horn', frame: 'nameplate', gold: '' };
+  const tier = d && d.ranked.tier ? RANK_TIERS.find((t) => t.id === d.ranked.tier) : null;
+  const seasonNext = d && d.season.next;
+  const evMine = cr.ev && cr.ev.entries ? cr.ev.entries.find((x) => x.you) || cr.ev.me : null;
+  return (
+    <div className="tr-screen on tr-career">
+      <div className="tr-head tr-cr-head">
+        <BackBtn onBack={m.back} /><h2>Career</h2>
+        {lv ? <span className="tr-chip o">Level {lv.level}</span> : null}
+      </div>
+      {!d ? (
+        <div className="tr-card tr-cr-wait">{cr.err || (cr.loading ? 'Loading your career…' : '')}</div>
+      ) : (
+        <div className="tr-cr-grid">
+          <section className="tr-cr-card tr-cr-level">
+            <h3><MenuIcon name="career" /><span>Driver level</span></h3>
+            <div className="tr-cr-lv">
+              <b className="tr-cr-num">{lv.level}</b>
+              <span>
+                <small>{lv.max ? 'Top level' : `${lv.into.toLocaleString()} / ${lv.need.toLocaleString()} XP`}</small>
+                <Bar value={lv.into} max={lv.need} />
+                <small className="tr-cr-dim">{nextUnlock ? `Next: ${nextUnlock.name} ${KIND_NAME[nextUnlock.kind]} at level ${nextUnlock.level}` : 'Everything unlocked'}</small>
+              </span>
+            </div>
+            {upcoming.length ? (
+              <ul className="tr-cr-list tr-cr-extra">
+                {upcoming.map((c) => (
+                  <li key={c.id} style={c.color != null ? /** @type {any} */ ({ '--lc': hexCss(c.color) }) : undefined}>
+                    <i>{c.level}</i><span>{c.name}</span><small>{c.kind === 'gold' ? 'Ultimate banner' : KIND_NAME[c.kind]}</small>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <p className="tr-cr-note">XP from every race: more for a better place. Multiplayer races pay the most.</p>
+          </section>
+
+          <section className="tr-cr-card tr-cr-today">
+            <h3><MenuIcon name="today" /><span>Today</span><em>New in {timeLeft(nextDay())}</em></h3>
+            <ul className="tr-cr-ch">
+              {d.today.challenges.map((c) => (
+                <li key={c.id} className={c.done ? 'done' : ''}>
+                  <span><b>{c.text}</b><small>{c.done ? 'Done' : `${c.progress} / ${c.goal}`} · +{c.xp} XP · +{c.drops} drops</small></span>
+                  <Bar value={c.progress} max={c.goal} cls={c.done ? 'done' : ''} />
+                </li>
+              ))}
+            </ul>
+            <div className="tr-cr-streak" title={`A challenge every day: day ${STREAK_DAYS} pays a bonus`}>
+              <small>Streak</small>
+              <span className="tr-cr-dots">
+                {Array.from({ length: STREAK_DAYS }, (_, i) => {
+                  const n = d.today.streak % STREAK_DAYS || (d.today.streak > 0 && d.today.streakDone ? STREAK_DAYS : 0);
+                  return <i key={i} className={cx(i < n && 'on', i === STREAK_DAYS - 1 && 'gift')} />;
+                })}
+              </span>
+              <b>{d.today.streak} {d.today.streak === 1 ? 'day' : 'days'}</b>
+            </div>
+          </section>
+
+          <section className="tr-cr-card tr-cr-event">
+            <h3><MenuIcon name="event" /><span>Weekly event</span><em>Ends in {timeLeft(ev.end)}</em></h3>
+            <div className="tr-cr-evtitle"><b>{trackName(ev.trackId)}</b>{twist ? <span className="tr-cr-twist"><small>{twist.name}</small>{twist.text}</span> : null}</div>
+            <div className="tr-cr-evme">
+              <span><small>Your points</small><b>{ev.points}</b></span>
+              <span><small>Races counted</small><b>{Math.min(ev.races, EVENT_BEST)} / {EVENT_BEST}</b></span>
+              <span><small>Your place</small><b>{evMine ? '#' + evMine.rank : '–'}</b></span>
+            </div>
+            <ol className="tr-cr-board">
+              {(cr.ev && cr.ev.entries ? cr.ev.entries.slice(0, 3) : []).map((x) => <li key={x.rank + x.name} className={x.you ? 'you' : ''}><i>{x.rank}</i><span>{x.name}</span><b>{x.points}</b></li>)}
+              {cr.ev && cr.ev.entries && !cr.ev.entries.length ? <li className="empty">Nobody has raced it yet. Be first.</li> : null}
+            </ol>
+            <Item it={play} i={at('evplay')} nav={m.nav} />
+          </section>
+
+          <section className="tr-cr-card tr-cr-season">
+            <h3><MenuIcon name="season" /><span>Season {d.season.n}</span><em>Ends in {timeLeft(d.season.end)}</em></h3>
+            <div className="tr-cr-lv">
+              <b className="tr-cr-num sm">{d.season.tier}</b>
+              <span>
+                <small>{d.season.tier >= d.season.tiers ? 'Every tier reached' : `Tier ${d.season.tier + 1}: ${d.season.xp % SEASON_TIER_XP} / ${SEASON_TIER_XP} XP`}</small>
+                <Bar value={d.season.tier >= d.season.tiers ? 1 : d.season.xp % SEASON_TIER_XP} max={d.season.tier >= d.season.tiers ? 1 : SEASON_TIER_XP} cls="season" />
+                <small className="tr-cr-dim">{seasonNext ? 'Next: ' + seasonNext.name : ''}</small>
+              </span>
+            </div>
+            <ul className="tr-cr-list tr-cr-extra">
+              {[10, 20, 30].map((t) => {
+                const r = seasonReward(t);
+                return <li key={t} className={d.season.tier >= t ? 'got' : ''}><i>{t}</i><span>{r.name}</span><small>{d.season.tier >= t ? 'Yours' : 'Tier ' + t}</small></li>;
+              })}
+            </ul>
+            <div className="tr-cr-tiers" aria-hidden="true">
+              {Array.from({ length: d.season.tiers }, (_, i) => <i key={i} className={cx(i < d.season.tier && 'on', (i + 1) % 10 === 0 && 'big')} />)}
+            </div>
+          </section>
+
+          <section className="tr-cr-card tr-cr-ranked" style={tier ? /** @type {any} */ ({ '--rc': hexCss(tier.color) }) : undefined}>
+            <h3><MenuIcon name="ranked" /><span>Ranked</span><em>Season {d.ranked.season}</em></h3>
+            <div className="tr-cr-rank">
+              <span className={cx('tr-cr-shield', !tier && 'none')}><MenuIcon name="ranked" /></span>
+              <span>
+                <b>{tier ? tier.name : 'Unranked'}</b>
+                <small>{d.ranked.placementsLeft > 0 ? `${d.ranked.placementsLeft} placement ${d.ranked.placementsLeft === 1 ? 'race' : 'races'} left` : `${d.ranked.rating} rating · best ${d.ranked.peak}`}</small>
+              </span>
+            </div>
+            <div className="tr-cr-ladder tr-cr-extra" aria-hidden="true">
+              {RANK_TIERS.map((t) => <span key={t.id} className={tier && tier.id === t.id ? 'on' : ''} style={/** @type {any} */ ({ '--tc': hexCss(t.color) })}><b>{t.name}</b><small>{t.min || ''}</small></span>)}
+            </div>
+            <ol className="tr-cr-board">
+              {(cr.top || []).slice(0, 3).map((x) => <li key={x.rank + x.name} className={x.you ? 'you' : ''}><i>{x.rank}</i><span>{x.name}</span><b>{x.rating}</b></li>)}
+              {cr.top && !cr.top.length ? <li className="empty">No one has finished placements yet.</li> : null}
+            </ol>
+            <p className="tr-cr-note">Play Ranked from Multiplayer. Ratings move only in races with other people.</p>
+          </section>
+
+          <section className="tr-cr-card tr-cr-look">
+            <h3><MenuIcon name="look" /><span>Your look</span></h3>
+            <div className="tr-rows">
+              {looks.map((it) => {
+                const kind = it.id.slice(5);
+                const nx = m.lookOptions(kind).next;
+                const col = d.look && COSMETIC_BY_ID[d.look[kind]] ? hexCss(COSMETIC_BY_ID[d.look[kind]].color) : null;
+                return (
+                  <div className="tr-cr-lookrow" key={it.id} style={col ? /** @type {any} */ ({ '--lc': col }) : undefined} title={nx ? `${nx.name}: level ${nx.level}` : undefined}>
+                    <Item it={it} i={at(it.id)} nav={m.nav} />
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+      <div className="tr-cr-foot">
+        <div className={cx('tr-mp-msg', cr.msg && cr.msgErr && 'err')} role="status">{cr.msg}</div>
+        <Item it={back} i={at('back')} nav={m.nav} />
+      </div>
+      <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Change'], [['ENTER'], 'Race'], [['ESC'], 'Back']]} />
     </div>
   );
 }

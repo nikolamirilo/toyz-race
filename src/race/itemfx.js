@@ -1,7 +1,8 @@
 // Extra looks for the items: visual only, never touches the race's random stream (Math.random here) or any rule.
 //
 //   Fizz Rocket   a spiralling fizz trail, a red lock-on marker under its target, confetti when it pops
-//   Turbo / boost blue-white exhaust flames while a car boosts (a power's colour while a power runs)
+//   Turbo / boost blue-white exhaust flames while a car boosts (a power's colour while a power runs, else the
+//                 car's flame cosmetic: car.lookFlame)
 //   Goo Blob      bubbles on the puddle; a car that drove through drips goo for a second
 //   Zap Ring      a lightning arc from the user to every car it hits
 //   Mega Marble   a sparkle of glass on every bounce
@@ -173,7 +174,7 @@ export class ItemFx {
         // boost flames out of the back, in the running power's colour if there is one
         if (car.boostTime > 0) {
           const pw = P && P.active ? P.active(st) : null;
-          const col = pw && P.colorOf ? P.colorOf(pw.id) : null;
+          const col = pw && P.colorOf ? P.colorOf(pw.id) : car.lookFlame || null; // a power's colour, or the player's flame
           const r_ = col ? ((col >> 16) & 255) / 255 : 0.25, g_ = col ? ((col >> 8) & 255) / 255 : 0.55, b_ = col ? (col & 255) / 255 : 1;
           for (let k = 0; k < 2; k++) {
             const side = (k ? 1 : -1) * 0.32;

@@ -214,7 +214,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     /** full-screen overlay for `ms`: 'mud' (splats that slide off) | 'jam' (glitch) | 'flash' | 'squash' | 'dark' (Blackout) */
     screenFx(name, ms) { hud.screenFx(name, ms); },
     /** the player fired their ultimate: its name in its colour (0xRRGGBB), icon = svg markup */
-    ultiBanner(name, color, iconSvg) { hud.ultiBanner(name, color, iconSvg); },
+    ultiBanner(name, color, iconSvg, gold) { hud.ultiBanner(name, color, iconSvg, gold); },
     /** a rival's ultimate reaches the player: who fired it and what, at the screen edge */
     ultiWarn(who, name, color, ms) { hud.ultiWarn(who, name, color, ms); },
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */

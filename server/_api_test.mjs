@@ -31,6 +31,10 @@ import { BOOST_TOP as CAR_BOOST_TOP } from '../src/cars/car.js';
 import { RaceCore } from '../src/race/race-core.js';
 import { createGhosts } from '../src/core/ghost.js';
 import { createOnline, ONLINE_KEYS } from '../src/online/index.js';
+import * as CAREER from '../src/online/career.js';
+
+/** today's UTC day plus `n` days, as YYYY-MM-DD */
+const C_day = (n) => CAREER.dayKey(new Date(Date.now() + n * 86400000));
 
 let passed = 0;
 let skipped = 0;
@@ -320,9 +324,10 @@ if (!DB_URL) {
 
   await test('migrations create the tables once', async () => {
     const tables = (await sql`select table_name from information_schema.tables where table_schema = ${schema} order by 1`).map((r) => r.table_name);
-    assert.deepEqual(tables, ['drop_events', 'friend_links', 'garage', 'lap_records', 'match_entries', 'matches', 'player_saves', 'players', 'schema_migrations']);
+    assert.deepEqual(tables, ['car_mastery', 'challenge_days', 'drop_events', 'event_results', 'friend_links', 'garage', 'lap_records', 'match_entries', 'matches',
+      'player_saves', 'players', 'ranked', 'schema_migrations', 'season_progress', 'xp_events']);
     assert.deepEqual(await migrate(sql), []);
-    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 6);
+    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 7);
   });
 
   let ana, bo;
@@ -626,7 +631,11 @@ if (!DB_URL) {
       r = await D.call('POST', '/api/me/claims', { token: gus.token, body: { claims: many } });
       assert.equal(r.body.earned, DROPS.cap.single - singleDrops(cleanClaim(first)));
       assert.equal(r.body.settled.length, 20); // past the cap a claim is settled and pays nothing
-      assert.equal(r.body.drops, DROPS.welcome + DROPS.cap.single);
+      // the balance also holds what the day's challenges and the season paid: the races themselves paid the cap
+      const paid = Object.fromEntries((await sql`select reason, sum(amount)::int as n from drop_events where player_id = ${gus.id} group by reason`).map((x) => [x.reason, x.n]));
+      assert.equal(paid.single, DROPS.cap.single);
+      assert.equal(r.body.drops, await ledger(gus));
+      assert.equal((await sql`select sum(amount)::int as n from xp_events where player_id = ${gus.id} and reason = 'single'`)[0].n, CAREER.XP.cap.single);
       assert.equal((await D.call('POST', '/api/me/claims', { body: { claims: [first] } })).status, 401);
     });
     await test('cloud save: one progress object per player, replaced by each save', async () => {
@@ -862,6 +871,122 @@ if (!DB_URL) {
         relay.close();
         await new Promise((res) => server.close(() => res(undefined)));
       }
+    });
+    await test('career: XP and levels, the day\'s challenges, mastery, the event, the season, the look and ranked', async () => {
+      const C = CAREER;
+      const xan = await mk('Xander');
+      const yur = await mk('Yurii');
+      const day = C.dayKey();
+      const ids = C.dailyChallenges(day, xan.id);
+      const ev = C.eventOf();
+      const G = async (pl) => { const r = await D.call('GET', '/api/me/career', { token: pl.token }); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+      let c = await G(xan);
+      assert.deepEqual([c.level.level, c.level.total, c.today.streak, c.today.streakDone], [1, 0, 0, false]);
+      assert.deepEqual(c.today.challenges.map((x) => [x.id, x.progress, x.done]), ids.map((id) => [id, 0, false]));
+      assert.deepEqual(c.look, C.DEFAULT_LOOK);
+      assert.deepEqual([c.ranked.rating, c.ranked.tier, c.ranked.placementsLeft], [C.RANK.start, null, C.RANK.placements]);
+      assert.deepEqual([c.event.trackId, c.event.twist, c.event.points, c.event.races], [ev.trackId, ev.twist, 0, 0]);
+      assert.deepEqual([c.season.n, c.season.tier, c.season.xp], [C.seasonOf().n, 0, 0]);
+      assert.equal((await D.call('GET', '/api/me/career')).status, 401);
+
+      // three event wins with every counter full, and one race on another track that is not the event's
+      const big = { tricks: 99, hits: 99, ults: 99, items: 99, drifts: 99 };
+      const other = C.EVENT_TRACKS.find((t) => t !== ev.trackId);
+      const claim = (id, trackId) => ({ id, mode: 'race', position: 1, total: 8, finished: true, medal: null, carId: 'needlenine', trackId, event: true, stats: big });
+      let r = await D.call('POST', '/api/me/claims', { token: xan.token, body: { claims: [claim('evt-000001', ev.trackId), claim('evt-000002', ev.trackId), claim('evt-000003', ev.trackId), claim('evt-000004', other)] } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const byClaims = ids.filter((id) => id !== 'mp2'); // a multiplayer race is counted from the relay's result
+      assert.deepEqual(r.body.career.challenges.map((x) => x.id).sort(), byClaims.slice().sort());
+      assert.deepEqual(r.body.career.streak, { days: 1, bonus: false });
+      const chXp = byClaims.reduce((n, id) => n + C.CHALLENGE_BY_ID[id].xp, 0);
+      assert.equal(r.body.career.xp, 4 * C.XP.single[0] + chXp);
+      assert.equal(r.body.career.levelBefore, 1);
+      assert.equal(r.body.career.level, C.levelOf(r.body.career.total).level);
+      c = await G(xan);
+      assert.deepEqual([c.event.points, c.event.races], [3 * C.EVENT_POINTS[0], 3]);
+      assert.deepEqual(c.mastery.needlenine, C.masteryOf(4 * C.XP.single[0])); // the challenges pay no car
+      assert.deepEqual([c.today.streak, c.today.streakDone], [1, true]);
+      for (const x of c.today.challenges) assert.equal(x.done, x.id !== 'mp2', x.id);
+      // the same claims again pay nothing more
+      const before = c.level.total;
+      r = await D.call('POST', '/api/me/claims', { token: xan.token, body: { claims: [claim('evt-000001', ev.trackId)] } });
+      assert.deepEqual([r.body.career.xp, r.body.career.challenges, (await G(xan)).event.races], [0, [], 3]);
+      const ef = await D.call('GET', '/api/events/current', { token: xan.token });
+      assert.equal(ef.status, 200);
+      assert.deepEqual([ef.body.week, ef.body.trackId], [ev.week, ev.trackId]);
+      assert.deepEqual(ef.body.entries.find((x) => x.you), { rank: 1, name: 'Xander', points: 30, races: 3, you: true });
+
+      // ranked: five races between two people (and a bot) move both ratings; then the tiers show
+      let rx = { rating: C.RANK.start, games: 0 }, ry = { rating: C.RANK.start, games: 0 };
+      for (let i = 0; i < C.RANK.placements; i++) {
+        const entries = [
+          { playerId: xan.id, name: 'Xander', isBot: false, carId: 'needlenine', finished: true },
+          { playerId: null, name: 'Bot', isBot: true, carId: 'pipsqueak', finished: true },
+          { playerId: yur.id, name: 'Yurii', isBot: false, carId: 'pipsqueak', finished: true },
+        ];
+        const want = C.rankDeltas([{ id: xan.id, ...rx, finished: true }, { id: null, finished: true }, { id: yur.id, ...ry, finished: true }]);
+        const m = await D.api.recordMatch({ roomCode: 'RANK', startedAt: new Date(Date.now() - 60000), trackId: 'garden', laps: 1, difficulty: 2, ranked: true, entries });
+        const ax = m.rewards.find((x) => x.playerId === xan.id), ay = m.rewards.find((x) => x.playerId === yur.id);
+        assert.deepEqual([ax.rank.delta, ay.rank.delta], [want.get(xan.id), want.get(yur.id)]);
+        assert.ok(ax.rank.delta > 0 && ay.rank.delta < 0);
+        assert.equal(ax.career.xp >= C.matchXp({ position: 1, finished: true }), true);
+        rx = { rating: ax.rank.rating, games: ax.rank.games };
+        ry = { rating: ay.rank.rating, games: ay.rank.games };
+        assert.equal(ax.rank.placementsLeft, C.RANK.placements - i - 1);
+        assert.equal(ax.rank.tier, i + 1 < C.RANK.placements ? null : C.tierOf(rx.rating, rx.games).id);
+        if (i === 1 && ids.includes('mp2')) assert.deepEqual(ax.career.challenges.map((x) => x.id), ['mp2']);
+      }
+      assert.equal(await D.api.ratingOf(xan.id), rx.rating);
+      assert.equal(await D.api.ratingOf('not-a-uuid'), C.RANK.start);
+      // one person and a bot: a ranked race that moves nothing
+      const lone = await D.api.recordMatch({ roomCode: 'LONE', startedAt: new Date(Date.now() - 60000), trackId: 'garden', laps: 1, difficulty: 2, ranked: true,
+        entries: [{ playerId: xan.id, name: 'Xander', isBot: false, carId: 'needlenine', finished: true }, { playerId: null, name: 'Bot', isBot: true, carId: 'pipsqueak', finished: true }] });
+      assert.equal(lone.rewards[0].rank, null);
+      const top = (await D.call('GET', '/api/ranked/top', { token: yur.token })).body;
+      const mine = top.entries.filter((x) => x.name === 'Xander' || x.name === 'Yurii');
+      assert.deepEqual(mine.map((x) => [x.name, x.rating, x.tier, x.you]), [
+        ['Xander', rx.rating, C.tierOf(rx.rating, 5).id, false], ['Yurii', ry.rating, C.tierOf(ry.rating, 5).id, true]]);
+      c = await G(xan);
+      assert.deepEqual([c.ranked.rating, c.ranked.games, c.ranked.placementsLeft, c.ranked.tier], [rx.rating, 5, 0, C.tierOf(rx.rating, 5).id]);
+      assert.ok(c.level.total > before);
+
+      // the season: every XP counts, and the tiers it crossed paid their drops
+      assert.equal(c.season.xp, c.level.total);
+      assert.equal(c.season.tier, C.seasonTier(c.level.total));
+      const seasonDrops = Array.from({ length: c.season.tier }, (_, i) => C.seasonReward(i + 1)).reduce((n, x) => n + (x.drops || 0), 0);
+      assert.equal((await sql`select coalesce(sum(amount), 0)::int as n from drop_events where player_id = ${xan.id} and reason = 'season'`)[0].n, seasonDrops);
+      assert.equal(c.owned.includes('trail-season'), c.season.tier >= 10);
+
+      // the look: only what the level has unlocked
+      assert.ok(c.level.level >= 4 && c.level.level < 10, 'level ' + c.level.level);
+      const L = (pl, look) => D.call('PUT', '/api/me/look', { token: pl.token, body: { look } });
+      r = await L(xan, { horn: 'horn-duck' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.look.horn, 'horn-duck');
+      r = await L(xan, { horn: 'horn-truck' });
+      assert.deepEqual([r.status, r.body.error], [409, 'locked']);
+      assert.equal((await L(xan, { horn: 'trail-mint' })).status, 400);
+      assert.equal((await L(xan, { horn: 'nope' })).status, 400);
+      assert.equal((await D.call('PUT', '/api/me/look', { body: { look: {} } })).status, 401);
+      c = await G(xan);
+      assert.deepEqual(c.look, { ...C.DEFAULT_LOOK, horn: 'horn-duck' });
+    });
+    await test('career: the 7th day of a streak pays its bonus', async () => {
+      const zed = await mk('Zedd');
+      const yesterday = C_day(-1);
+      await sql`update players set streak = 6, streak_day = ${yesterday}::date where id = ${zed.id}`;
+      const big = { tricks: 99, hits: 99, ults: 99, items: 99, drifts: 99 };
+      const claims = [1, 2, 3].map((i) => ({ id: 'strk-00000' + i, mode: 'race', position: 1, total: 8, finished: true, medal: null, carId: 'pipsqueak', trackId: 'garden', event: false, stats: big }));
+      const r = await D.call('POST', '/api/me/claims', { token: zed.token, body: { claims } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual(r.body.career.streak, { days: 7, bonus: true });
+      assert.equal((await sql`select amount from drop_events where player_id = ${zed.id} and reason = 'streak'`)[0].amount, CAREER.STREAK_DROPS);
+      assert.equal((await sql`select amount from xp_events where player_id = ${zed.id} and reason = 'streak'`)[0].amount, CAREER.XP.streak);
+      // a missed day starts the streak again
+      await sql`delete from challenge_days where player_id = ${zed.id}`;
+      await sql`update players set streak_day = ${C_day(-3)}::date where id = ${zed.id}`;
+      const again = await D.call('POST', '/api/me/claims', { token: zed.token, body: { claims: claims.map((x) => ({ ...x, id: x.id.replace('strk', 'stra') })) } });
+      assert.deepEqual(again.body.career.streak, { days: 1, bonus: false });
     });
     await D.stop();
   }

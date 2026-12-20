@@ -15,6 +15,7 @@ function ok(cond, msg) {
   if (!cond) { failures++; console.error('  FAIL: ' + msg); }
   return !!cond;
 }
+const ATTACK = ['rocket', 'marble', 'pulse', 'zaptow', 'bigpaw', 'jammer', 'shockcloud'];
 function section(name) { console.log('\n# ' + name); }
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 const fin = (n) => typeof n === 'number' && Number.isFinite(n);
@@ -1017,6 +1018,37 @@ section('real cars: every power and every item');
     race.dispose();
     ok(S.every((st) => !st.car.steerFlip && !st.car.glideTime && (st.car.massMul ?? 1) === 1 && (st.car.sizeMul ?? 1) === 1 && (st.car.boostMul ?? 1) === 1 && (st.car.gripMul ?? 1) === 1), 'after race.dispose(): car inputs at their defaults');
   }
+}
+
+// ============================================================================================
+section('weekly event twists (single player only)');
+{
+  const roll = (twist, n = 60) => {
+    const a = arena([[30, 0]], { race: { twist, random: seeded(7) } });
+    const ids = new Set(), levels = new Set();
+    for (let i = 0; i < n; i++) { a.me.item = null; a.me.pickCd = 0; a.race._givePickup(a.me, null); ids.add(a.me.item.id); levels.add(a.me.itemLevel); }
+    const out = { a, ids, levels };
+    a.race.dispose();
+    return out;
+  };
+  const rockets = roll('rockets');
+  ok(rockets.a.race.twist === 'rockets' && [...rockets.ids].every((id) => ATTACK.includes(id)) && rockets.ids.size >= 4, 'rockets: only attack items (' + [...rockets.ids].join(', ') + ')');
+  const dbl = roll('double');
+  ok(dbl.levels.size === 1 && dbl.levels.has(2), 'double: every crate hands out a level 2 item');
+  const plain = roll(undefined);
+  ok(plain.a.race.twist === null && plain.levels.has(1) && !plain.levels.has(2) && plain.ids.size > rockets.ids.size, 'no twist: the usual items, level 1');
+  ok(roll('made-up', 1).a.race.twist === null, 'an unknown twist is ignored');
+  // overcharge: the same stunt fills the meter twice as far
+  const fill = (twist) => {
+    const a = arena([], { race: { twist } });
+    a.me.meter = 0; a.me.meterReady = false; a.me.comboTime = 0;
+    a.race.stunts.award(a.me, 'TEST', 100, 'trick');
+    const m = a.me.meter;
+    a.race.dispose();
+    return m;
+  };
+  const m1 = fill(undefined), m2 = fill('overcharge');
+  ok(m1 > 0 && near(m2, Math.min(m1 * 2, m2), 1e-9) && m2 > m1 * 1.5, 'overcharge: the meter fills faster (' + m1.toFixed(3) + ' -> ' + m2.toFixed(3) + ')');
 }
 
 console.log('\n' + (failures ? 'FAILED — ' : 'ALL PASSED — ') + (checks - failures) + '/' + checks + ' checks');

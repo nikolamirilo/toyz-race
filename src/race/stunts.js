@@ -83,7 +83,7 @@ export class Stunts {
     const points = Math.round(base * st.combo);
     st.score += points;
     if (this.meter && !st.meterReady) {
-      const g = (points / METER_POINTS) * catchUp(st, race);
+      const g = (points / METER_POINTS) * catchUp(st, race) * (race.meterRate || 1);
       st.meter += g > METER_MAX_GAIN ? METER_MAX_GAIN : g;
       if (st.meter >= 1) {
         st.meter = 1;

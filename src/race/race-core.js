@@ -11,6 +11,9 @@ import { HostNet, ClientNet } from './net.js';
 import { Powers, powerFor, POWER_TUNING as powerTuning } from './powers.js';
 import { ItemFx } from './itemfx.js';
 import { Stunts, COMBO_WINDOW } from './stunts.js';
+import { TWISTS, ATTACK_ITEMS } from '../online/career.js';
+
+const TWIST_IDS = TWISTS.map((t) => t.id);
 
 export const DRIVER_NAMES = [
   'Zippy Zoe', 'Sprocket Sam', 'Captain Cog', 'Nitro Nell', 'Dizzy Dax', 'Pip Piston',
@@ -159,6 +162,11 @@ export class RaceCore {
     this._levels = !this.netRole;                                            // a second crate upgrades the held item
     this._hazardsOn = !this.netRole && this.mode !== 'timetrial';
     this._pool = null;                                                       // item roulette limits (null = everything; online too)
+    // the weekly event's twist (single player only): 'overcharge' fills the meter twice as fast, 'double' hands out
+    // level-2 items, 'rockets' rolls only attack items
+    this.twist = !this.netRole && TWIST_IDS.includes(opts.twist) ? opts.twist : null;
+    this.meterRate = this.twist === 'overcharge' ? 2 : 1;
+    if (this.twist === 'rockets') this._pool = ATTACK_ITEMS.filter((id) => ITEM_BY_ID[id]);
     this._poolAir = AIR_ITEMS;
     this._poolOpt = { pool: null };
     this.stunts = new Stunts(this, this.meterOn);
@@ -1444,10 +1452,10 @@ export class RaceCore {
     for (let k = 0; pool && k < 12 && pool.indexOf(item.id) < 0; k++) item = pickItemFor(st.position, total, rnd, this._poolOpt);
     if (pool && pool.indexOf(item.id) < 0) item = ITEM_BY_ID[pool[(rnd() * pool.length) | 0]] || item;
     st.item = item;
-    st.itemLevel = 1;
+    st.itemLevel = this.twist === 'double' && this._levels ? 2 : 1;
     st.itemHeld = 0;
     st.aiFireAt = 1 + rnd() * 3;
-    this._emit('pickup', st.car, item, 1);
+    this._emit('pickup', st.car, item, st.itemLevel);
   }
 
   _fire(st) {

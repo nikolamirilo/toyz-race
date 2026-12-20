@@ -107,6 +107,21 @@ export function createOnline(opts = {}) {
   /** The server told the balance: keep it (it is shown offline too). */
   const setDrops = (n) => { if (me && Number.isFinite(n) && n !== me.drops) { me.drops = n; saveMe(); return true; } return false; };
   const noteEarned = (n, why) => { if (n > 0) earned = { drops: n, why, at: Date.now() }; };
+  // the career: what the last race changed (XP, level, challenges, streak, rank) and the last career read
+  /** @type {any} */
+  let careerNews = null;
+  /** @type {any} */
+  let career = null;
+  const noteCareer = (c, rank) => {
+    if (!c || typeof c !== 'object') return;
+    careerNews = { ...c, rank: rank || null, at: Date.now() };
+    if (career) {
+      career.level = { ...career.level, level: c.level, into: c.into, need: c.need, total: c.total };
+      if (Array.isArray(c.challenges)) for (const x of c.challenges) { const t = career.today.challenges.find((y) => y.id === x.id); if (t) { t.done = true; t.progress = t.goal; } }
+      if (c.streak) { career.today.streak = c.streak.days; career.today.streakDone = true; }
+      if (rank) career.ranked = { ...career.ranked, rating: rank.rating, games: rank.games, tier: rank.tier, placementsLeft: rank.placementsLeft };
+    }
+  };
   const keyOf = (trackId, carId) => trackId + ':' + carId;
 
   function forget() {
@@ -115,6 +130,8 @@ export function createOnline(opts = {}) {
     garage = {};
     saveGarage();
     boards.clear();
+    career = null;
+    careerNews = null;
     emit();
   }
 
@@ -224,6 +241,7 @@ export function createOnline(opts = {}) {
         saveClaims();
         setDrops(r.body.drops);
         noteEarned(r.body.earned | 0, 'race');
+        noteCareer(r.body.career);
         emit();
       } else if (r.status === 401) {
         forget();
@@ -276,7 +294,7 @@ export function createOnline(opts = {}) {
         return;
       }
       if (r.status === 200 || r.status === 0) flush();
-      if (r.status === 200) { flushClaims(); online.loadGarage(); }
+      if (r.status === 200) { flushClaims(); online.loadGarage(); online.career(); }
     },
 
     /** @returns {Promise<OnlineResult>} `{ ok: true, profile }` */
@@ -347,12 +365,16 @@ export function createOnline(opts = {}) {
     // ---------------------------------------------------------------- oil drops
     /**
      * A single-player race or session ended: report it for its few drops (src/online/rewards.js). Kept until the
-     * server has it. `r`: { mode, position, total, finished, medal }.
+     * server has it. `r`: { mode, position, total, finished, medal, carId?, trackId?, event?, stats? }. Mode 'mp' (a
+     * multiplayer race the relay already paid) carries only the counters for the day's challenges (`stats`).
      */
     claim(r) {
       if (state === 'disabled') return false;
       const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
-      claims.push({ id, mode: r.mode, position: r.position | 0, total: r.total | 0, finished: !!r.finished, medal: r.medal || null });
+      claims.push({
+        id, mode: r.mode, position: r.position | 0, total: r.total | 0, finished: !!r.finished, medal: r.medal || null,
+        carId: r.carId || null, trackId: r.trackId || null, event: !!r.event, stats: r.stats || null,
+      });
       if (claims.length > CLAIMS_MAX) claims = claims.slice(-CLAIMS_MAX);
       saveClaims();
       flushClaims();
@@ -363,7 +385,44 @@ export function createOnline(opts = {}) {
       if (!r || !me) return;
       setDrops(r.balance);
       noteEarned(r.drops | 0, 'match');
+      noteCareer(r.career, r.rank);
       emit();
+    },
+
+    // ---------------------------------------------------------------- the career (src/online/career.js)
+    /** What the last reported race changed: { xp, total, level, levelBefore, into, need, unlocks, challenges, streak, rank, at }, or null. */
+    get lastCareer() { return careerNews; },
+    /** The career as last read with career() (kept up to date by the races since), or null. */
+    get careerInfo() { return career; },
+    /** The cosmetics the player picked ({ trail, flame, horn, frame, gold }), or null before the career was read. */
+    get look() { return career ? career.look : null; },
+    /** Read the career: level, look, mastery, today's challenges, the streak, the season, ranked and the event. @returns {Promise<OnlineResult>} */
+    async career() {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('GET', '/me/career', { auth: true });
+      if (r.status !== 200) return failure(r);
+      career = r.body;
+      emit();
+      return { ok: true, career };
+    },
+    /** Pick cosmetics (only unlocked ones): `{ ok: true, look }`. @param {Record<string, string | null>} look @returns {Promise<OnlineResult>} */
+    async setLook(look) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('PUT', '/me/look', { auth: true, body: { look } });
+      if (r.status !== 200) return failure(r);
+      if (career) career = { ...career, look: r.body.look };
+      emit();
+      return { ok: true, look: r.body.look };
+    },
+    /** This week's event and its board: `{ ok: true, event: { week, trackId, twist, start, end, entries, me } }`. @returns {Promise<OnlineResult>} */
+    async eventBoard() {
+      const r = await call('GET', '/events/current', { auth: !!me });
+      return r.status === 200 ? { ok: true, event: r.body } : failure(r);
+    },
+    /** The season's ranked top 10: `{ ok: true, season, entries: [{ rank, name, rating, tier, you }] }`. @returns {Promise<OnlineResult>} */
+    async rankedTop() {
+      const r = await call('GET', '/ranked/top', { auth: !!me });
+      return r.status === 200 ? { ok: true, season: r.body.season, entries: r.body.entries || [] } : failure(r);
     },
 
     // ---------------------------------------------------------------- the garage
@@ -504,6 +563,8 @@ export function createOnline(opts = {}) {
       garage = {};
       saveGarage();
       boards.clear();
+      career = null;
+      careerNews = null;
       emit();
       await online.start();
       return { ok: true, profile: online.profile };

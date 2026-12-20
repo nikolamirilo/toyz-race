@@ -214,6 +214,7 @@ Both relays speak the same protocol, so one client build works with either.
 | Match history and drops | Yes, with `DATABASE_URL` | No |
 | Quick race, Ranked, track vote timer, host handover | Yes | No (the menu hides them) |
 | Friends, invites and parties | Yes, with `DATABASE_URL` | No |
+| XP and levels, daily challenges, seasons, the weekly event, Ranked ratings | Yes, with `DATABASE_URL` | No |
 
 The client connects to `VITE_RELAY_URL` if it is set, otherwise to the page's own origin. Production leaves it unset.
 Phones need the page on https for the screen wake lock.
@@ -248,6 +249,10 @@ DATABASE_URL=postgres://user:password@127.0.0.1:5432/toyz npm run serve:mp
   and effects are in `src/cars/tuning.js`. Parts count in every mode except Time Trial, multiplayer included.
 - **Match history:** the relay saves every multiplayer race, and each player with a name finds theirs on the
   Multiplayer screen.
+- **Career:** XP from every race and driver levels that unlock boost trail and flame colours, horns (H), nameplate
+  frames and a gold ultimate banner; car mastery; three daily challenges with a 7-day streak; 8-week seasons with 30
+  tiers; a weekly event (one track, one twist, its own board); and Ranked ratings with tiers. The Career tile on the
+  main menu shows it all. Rules and numbers are in `src/online/career.js`.
 - **Cloud save:** progress is merged with the server's copy at start and sent after every change.
 
 Setup on Coolify, the schema, the API and how to moderate are in [docs/DATABASE.md](docs/DATABASE.md).

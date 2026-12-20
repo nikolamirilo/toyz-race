@@ -569,9 +569,10 @@ export function createHUD(node, fx) {
   const SFX_MS = { mud: 2400, jam: 1500, flash: 260, squash: 1200, dark: 4000 };
   const hex = (c) => '#' + (c >>> 0 & 0xffffff).toString(16).padStart(6, '0');
   /** the caster's banner: the power's name in its colour, with its icon (svg markup) */
-  function ultiBanner(name, color, iconSvg) {
+  function ultiBanner(name, color, iconSvg, gold = false) {
     if (!ultiEl) return;
-    ultiEl.style.setProperty('--uc', hex(color));
+    ultiEl.classList.toggle('gold', !!gold);
+    ultiEl.style.setProperty('--uc', hex(gold ? 0xffcf3a : color));
     ultiEl.querySelector('b').textContent = String(name || '').toUpperCase();
     ultiEl.querySelector('.tr-ulti-ic').innerHTML = iconSvg || '';
     retrigger(ultiEl, 'run');

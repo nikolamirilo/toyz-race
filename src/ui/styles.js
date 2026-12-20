@@ -469,6 +469,9 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-ulti-tx{display:flex; flex-direction:column; justify-content:center; margin-left:.55em; padding:.15em 1.8em .2em .9em; background:linear-gradient(90deg,rgba(9,11,20,.88),rgba(9,11,20,.6) 75%,transparent); border-left:.22em solid var(--uc); transform:skewX(-10deg); animation-delay:.05s}
 .tr-ulti-tx small{font-family:var(--ui); font-weight:700; font-size:.78em; letter-spacing:.24em; text-transform:uppercase; color:var(--uc); opacity:.9}
 .tr-ulti-tx b{font-family:var(--display); font-weight:900; font-style:italic; font-size:2.6em; line-height:1; letter-spacing:.02em; color:#fff; text-shadow:0 0 .35em var(--uc),0 .06em 0 rgba(0,0,0,.6)}
+.tr-ulti.gold .tr-ulti-ic{background:linear-gradient(135deg,#fff3b0,#ffcf3a 40%,#c98a12 75%,#ffe680); box-shadow:0 0 2em #ffcf3a,0 0 .5em #fff7d0 inset,0 .2em 0 rgba(0,0,0,.45)}
+.tr-ulti.gold .tr-ulti-tx{background:linear-gradient(90deg,rgba(40,28,4,.92),rgba(40,28,4,.62) 75%,transparent)}
+.tr-ulti.gold .tr-ulti-tx b{background:linear-gradient(180deg,#fff9d6,#ffcf3a 55%,#e09a18); -webkit-background-clip:text; background-clip:text; color:transparent; text-shadow:none; filter:drop-shadow(0 0 .25em rgba(255,207,58,.7))}
 @keyframes tr-ulti{0%{opacity:0; transform:translateX(-2.5em) skewX(-10deg)}12%{opacity:1; transform:translateX(0) skewX(-10deg)}80%{opacity:1; transform:translateX(.6em) skewX(-10deg)}100%{opacity:0; transform:translateX(3em) skewX(-10deg)}}
 /* a rival's ultimate reaches the player: the screen edge glows in its colour, who and what at the top */
 .tr-uwarn{position:absolute; inset:0; display:none; pointer-events:none; --uc:#ff3d77}
@@ -712,6 +715,92 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-drops b{font-family:var(--display); font-weight:900; font-style:italic; color:#f0c6ff; letter-spacing:.03em}
 .tr-chip.tr-drops{background:#241034; border-color:#c04dff; color:#f0c6ff}
 /* the wallet: always on screen in the menus, top right, so the player knows what they can spend */
+/* ---- career (Online.jsx Career): six dark cards in a 3x2 grid */
+.tr-career{font-family:var(--ui)}
+.tr-cr-head{position:absolute; left:calc(2.6em + var(--sal)); top:calc(1em + var(--sat)); pointer-events:auto}
+.tr-cr-wait{position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); padding:1.2em 2em; font-weight:600; color:var(--muted)}
+.tr-cr-grid{position:absolute; left:calc(2.6em + var(--sal)); right:calc(2.6em + var(--sar)); top:calc(4.6em + var(--sat)); bottom:calc(5.4em + var(--sab)); max-width:84em; margin:0 auto; display:grid; grid-template-columns:1fr 1.15fr 1fr; grid-template-rows:1fr 1fr; gap:.9em; pointer-events:auto; animation:tr-hub-in .36s cubic-bezier(.2,.9,.3,1) both}
+.tr-cr-card{position:relative; display:flex; flex-direction:column; gap:.55em; min-height:0; overflow:hidden; padding:.9em 1.1em; border-radius:1em; background:rgba(22,27,46,.97); border:.08em solid rgba(255,255,255,.16); box-shadow:0 .5em 1.4em rgba(0,0,0,.35)}
+.tr-cr-card h3{display:flex; align-items:center; gap:.5em; margin:0; font-size:.78em; font-weight:700; letter-spacing:.18em; text-transform:uppercase; color:#c3cae0}
+.tr-cr-card h3 .tr-btn-icsvg{width:1.45em; height:1.45em; color:var(--orange)}
+.tr-cr-card h3 em{margin-left:auto; font-style:normal; letter-spacing:.06em; text-transform:none; font-weight:600; color:#8f98b3}
+.tr-cr-lv{display:flex; align-items:center; gap:.9em}
+.tr-cr-lv > span{flex:1; display:flex; flex-direction:column; gap:.3em; min-width:0}
+.tr-cr-lv small{font-size:.82em; font-weight:600; color:#dfe4f2}
+.tr-cr-num{display:grid; place-items:center; flex:none; width:2.3em; height:2.3em; border-radius:.55em; background:linear-gradient(160deg,#ff8a3d,var(--orange) 55%,#d94e05); color:#121522; font-family:var(--ui); font-weight:800; font-size:1.9em; box-shadow:0 .2em .7em rgba(255,107,26,.35); transform:skewX(-8deg)}
+.tr-cr-num.sm{font-size:1.45em; background:linear-gradient(160deg,#5cf0e3,var(--teal) 55%,#0a978c); box-shadow:0 .2em .7em rgba(25,211,197,.3)}
+.tr-cr-dim{color:#8f98b3 !important; font-weight:500 !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.tr-cr-bar{display:block; height:.5em; border-radius:.3em; background:rgba(255,255,255,.08); overflow:hidden}
+.tr-cr-bar > i{display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,#ff9a4d,var(--orange)); transition:width .5s cubic-bezier(.2,.9,.3,1)}
+.tr-cr-bar.done > i{background:linear-gradient(90deg,#8ff0a0,var(--green))}
+.tr-cr-bar.season > i{background:linear-gradient(90deg,#6ff3e8,var(--teal))}
+.tr-cr-note{margin:auto 0 0; font-size:.74em; line-height:1.35; color:#8f98b3}
+.tr-cr-ch{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.55em}
+.tr-cr-ch li{display:flex; flex-direction:column; gap:.28em}
+.tr-cr-ch li > span{display:flex; align-items:baseline; justify-content:space-between; gap:.6em}
+.tr-cr-ch b{font-weight:600; font-size:.92em; color:#fff}
+.tr-cr-ch small{font-size:.72em; color:#8f98b3; white-space:nowrap}
+.tr-cr-ch li.done b{color:#a8f0b0}
+.tr-cr-streak{display:flex; align-items:center; gap:.7em; margin-top:auto; padding-top:.5em; border-top:.06em solid rgba(255,255,255,.08)}
+.tr-cr-streak small{font-size:.7em; font-weight:700; letter-spacing:.16em; text-transform:uppercase; color:#8f98b3}
+.tr-cr-streak b{margin-left:auto; font-weight:700; font-size:.9em}
+.tr-cr-dots{display:flex; gap:.32em}
+.tr-cr-dots i{width:.85em; height:.85em; border-radius:50%; background:rgba(255,255,255,.1); border:.08em solid rgba(255,255,255,.12)}
+.tr-cr-dots i.on{background:var(--orange); border-color:#ffb27a; box-shadow:0 0 .5em rgba(255,107,26,.5)}
+.tr-cr-dots i.gift{border-radius:.2em; transform:rotate(45deg) scale(.9)}
+.tr-cr-dots i.gift.on{background:var(--yellow); border-color:#fff2b0}
+.tr-cr-event{background:linear-gradient(160deg,rgba(54,30,12,.97),rgba(22,27,46,.97) 55%); border-color:rgba(255,107,26,.45)}
+.tr-cr-evtitle{display:flex; flex-direction:column; gap:.3em}
+.tr-cr-evtitle > b{font-size:1.5em; font-weight:800; color:#fff; line-height:1.05}
+.tr-cr-twist{font-size:.8em; color:#dfe4f2}
+.tr-cr-twist small{display:inline-block; margin-right:.5em; padding:.12em .5em; border-radius:.35em; background:rgba(255,107,26,.2); color:#ffb27a; font-weight:700; letter-spacing:.04em}
+.tr-cr-evme{display:flex; gap:.6em}
+.tr-cr-evme > span{flex:1; padding:.35em .55em; border-radius:.55em; background:rgba(0,0,0,.25)}
+.tr-cr-evme small{display:block; font-size:.62em; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:#8f98b3}
+.tr-cr-evme b{font-size:1.15em; font-weight:800}
+.tr-cr-board{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.18em; font-size:.82em}
+.tr-cr-board li{display:flex; align-items:center; gap:.6em; padding:.18em .5em; border-radius:.4em}
+.tr-cr-board li i{width:1.4em; font-style:normal; font-weight:700; color:#8f98b3}
+.tr-cr-board li span{flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tr-cr-board li b{font-weight:700}
+.tr-cr-board li.you{background:rgba(255,107,26,.16); color:#fff}
+.tr-cr-board li.empty{color:#8f98b3}
+.tr-cr-event .tr-btn{margin-top:auto; justify-content:center}
+.tr-cr-tiers{display:grid; grid-template-columns:repeat(30,1fr); gap:.14em; margin-top:auto}
+.tr-cr-tiers i{height:.55em; border-radius:.15em; background:rgba(255,255,255,.08)}
+.tr-cr-tiers i.on{background:var(--teal)}
+.tr-cr-tiers i.big{height:.9em; margin-top:-.35em; background:rgba(255,255,255,.18)}
+.tr-cr-tiers i.big.on{background:var(--yellow)}
+.tr-cr-ranked{--rc:#7c86a6}
+.tr-cr-rank{display:flex; align-items:center; gap:.8em}
+.tr-cr-rank b{display:block; font-size:1.35em; font-weight:800; color:var(--rc)}
+.tr-cr-rank small{font-size:.8em; color:#dfe4f2}
+.tr-cr-shield{display:grid; place-items:center; width:2.6em; height:2.6em; border-radius:.7em; background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.25),transparent 60%),var(--rc); color:#121522; box-shadow:0 0 1em color-mix(in srgb,var(--rc) 45%,transparent)}
+.tr-cr-shield .tr-btn-icsvg{width:62%; height:62%}
+.tr-cr-shield.none{background:rgba(255,255,255,.08); color:#8f98b3; box-shadow:none}
+.tr-cr-look .tr-rows{display:flex; flex-direction:column; gap:.3em}
+.tr-cr-look .tr-row{padding:.32em .6em; font-size:.86em}
+.tr-cr-lookrow{position:relative}
+.tr-cr-lookrow::before{content:""; position:absolute; left:-.5em; top:50%; width:.32em; height:60%; transform:translateY(-50%); border-radius:.2em; background:var(--lc,transparent)}
+.tr-cr-foot{position:absolute; left:calc(2.6em + var(--sal)); right:calc(2.6em + var(--sar)); bottom:calc(2.4em + var(--sab)); max-width:84em; margin:0 auto; display:flex; align-items:center; justify-content:space-between; gap:1em; pointer-events:auto}
+.tr-cr-foot .tr-btn{min-width:9em; justify-content:center}
+.tr-cr-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.3em}
+.tr-cr-list li{display:flex; align-items:center; gap:.6em; padding:.3em .5em; border-radius:.5em; background:rgba(255,255,255,.04); font-size:.84em}
+.tr-cr-list li i{display:grid; place-items:center; flex:none; min-width:1.8em; height:1.5em; border-radius:.4em; background:rgba(255,255,255,.08); font-style:normal; font-weight:700; font-size:.85em; color:#c3cae0; box-shadow:inset .22em 0 0 var(--lc,transparent)}
+.tr-cr-list li span{flex:1; font-weight:600; color:#fff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tr-cr-list li small{font-size:.78em; color:#8f98b3; white-space:nowrap}
+.tr-cr-list li.got{background:rgba(25,211,197,.1)}
+.tr-cr-list li.got i{background:var(--teal); color:#121522}
+.tr-cr-ladder{display:grid; grid-template-columns:repeat(6,1fr); gap:.25em}
+.tr-cr-ladder span{display:flex; flex-direction:column; align-items:center; padding:.3em .1em; border-radius:.45em; background:rgba(255,255,255,.04); border-bottom:.18em solid var(--tc)}
+.tr-cr-ladder b{font-size:.62em; font-weight:700; color:#dfe4f2}
+.tr-cr-ladder small{font-size:.56em; color:#8f98b3; min-height:1.2em}
+.tr-cr-ladder span.on{background:color-mix(in srgb,var(--tc) 22%,transparent)}
+.tr-hub-small.three{grid-template-columns:1fr 1fr 1fr}
+.tr-pill-driver.tap{cursor:pointer}
+.tr-pill-driver.tap:hover{border-color:rgba(255,107,26,.7)}
+.tr-pill-xp{display:block; height:.22em; margin-top:.25em; border-radius:.2em; background:rgba(255,255,255,.12); overflow:hidden}
+.tr-pill-xp > i{display:block; height:100%; background:var(--orange)}
 .tr-topbar{position:absolute; top:calc(1em + var(--sat)); right:calc(1.4em + var(--sar)); z-index:5; display:flex; align-items:center; gap:.6em; font-size:1.25em; pointer-events:none}
 .tr-menu:not(.on) .tr-topbar{display:none}
 .tr-pill{display:flex; align-items:center; gap:.55em; padding:.36em 1em .36em .42em; border-radius:2em; background:rgba(22,27,46,.94); border:.06em solid rgba(255,255,255,.14); box-shadow:0 .3em .9em rgba(0,0,0,.25); font-family:var(--ui); pointer-events:auto; white-space:nowrap}
@@ -814,6 +903,11 @@ html.tr-touch .tr-react-row button{min-height:40px}
 /* car select: locked tiles, lock hint, signature power, paint row */
 .tr-cartile.locked .tr-carsvg, .tr-cartile.locked .tr-carimg{filter:grayscale(1) brightness(.5); opacity:.75}
 .tr-cartile.locked span{opacity:.6}
+.tr-mastery{position:absolute; right:.3em; top:.25em; display:grid; place-items:center; width:1.45em; height:1.45em; border-radius:.35em; background:#1c2340; border:.08em solid var(--orange); color:#ffb27a; font-style:normal; font-weight:800; font-size:.72em; font-family:var(--ui)}
+.tr-mastery.max{background:var(--orange); color:#121522}
+.tr-cd-mastery{display:flex; flex-direction:column; gap:.2em; margin-left:auto; margin-right:.6em; width:6.5em}
+.tr-cd-mastery small{font-family:var(--ui); font-size:.62em; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:#ffb27a; white-space:nowrap}
+.tr-cd-mastery .tr-cr-bar{height:.32em}
 .tr-tilelock{position:absolute; right:.3em; top:.25em; display:grid; place-items:center; width:1.5em; height:1.5em; border-radius:50%; background:var(--ink); color:var(--yellow); font-size:.8em; box-shadow:0 0 0 .1em rgba(255,255,255,.25)}
 .tr-cartile.sel .tr-tilelock{background:var(--ink)}
 .tr-cd-lock{display:flex; align-items:center; gap:.5em; min-height:1.25em; font-size:.95em; font-weight:700; color:var(--cream); animation:tr-nudge .4s ease-out}
@@ -1034,6 +1128,21 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
 
 /* ================================================================== compact: phone landscape (stage up to 520px high) */
 @container stage (max-height:520px){
+  .tr-cr-head{left:calc(1.6em + var(--sal)); top:calc(.6em + var(--sat)); font-size:.85em}
+  .tr-cr-grid{left:calc(1.6em + var(--sal)); right:calc(1.6em + var(--sar)); top:calc(3.6em + var(--sat)); bottom:calc(3.6em + var(--sab)); gap:.5em; font-size:.82em; grid-template-rows:max-content max-content; align-content:start; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain}
+  html.tr-touch .tr-cr-grid{bottom:calc(.6em + var(--sab))}
+  html.tr-touch .tr-cr-foot .tr-btn{display:none}
+  html.tr-touch .tr-cr-foot{pointer-events:none; bottom:calc(.2em + var(--sab))}
+  .tr-cr-card{min-height:11.5em}
+  .tr-cr-extra{display:none}
+  .tr-cr-card{padding:.55em .75em; gap:.35em}
+  .tr-cr-note, .tr-cr-board{display:none}
+  .tr-cr-num{font-size:1.45em}
+  .tr-cr-num.sm{font-size:1.15em}
+  .tr-cr-foot{left:calc(1.6em + var(--sal)); right:calc(1.6em + var(--sar)); bottom:calc(.6em + var(--sab))}
+  .tr-cr-look .tr-row{padding:.12em .5em}
+  .tr-hub-small.three .tr-tile-t b{font-size:.78em}
+
   .tr-root{font-size:clamp(10px,3.1cqh,14px)}
   .tr-hints,.tr-foot,.tr-note{display:none}
   .tr-backbtn{display:grid}

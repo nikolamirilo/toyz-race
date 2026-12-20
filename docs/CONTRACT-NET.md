@@ -77,7 +77,7 @@ net.room                             // last room state
 net.send(type, data, toId)           // relay JSON to everyone else, or to one peer when toId is given
 net.on(event, cb) / net.off          // 'peers' (peers), 'room' (roomState), 'message' (type, data, fromId),
                                      // 'close' ({ reason }) — socket lost / room closed / kicked, 'ping' (ms),
-                                     // 'reward' ({ matchId, drops, balance }) — section 5
+                                     // 'reward' ({ matchId, drops, balance, career, rank }) — section 5
 net.sendResult(result)               // host only, once per race: final standings for the match history (section 5)
 net.joinUrls()                       // Promise<string[]>  e.g. ["http://192.168.1.20:5173/?join=ABCD"] from /mp/info (+ location.origin)
 ```
@@ -215,7 +215,7 @@ Frames, typed in `src/types/relay-protocol.d.ts`:
 | --- | --- | --- | --- |
 | `host` / `join` with `auth` | client → relay | entering a room | the player's online token. The relay checks it in the background and never passes it on |
 | `result` | host → relay | once per race, after `'raceOver'` | `{ trackId, laps, difficulty, entries }`, entries in finishing order: `{ netId, name, carId, kind, finished, estimated, finishMs, bestLapMs, lapsDone }`, times in ms |
-| `reward` | relay → one client | after the race is saved | `{ matchId, drops, balance }`: what the race paid this player, and their new balance |
+| `reward` | relay → one client | after the race is saved | `{ matchId, drops, balance, career, rank }`: what the race paid this player, their new balance, the XP, level, challenges and streak it moved (`career`), and after a Ranked race the rating change (`rank`, else null) |
 
 Rules on the relay (`server/relay.js`):
 - **Names:** once a token checks out, the name everyone sees is the profile's name, whatever the client sent.

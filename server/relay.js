@@ -39,7 +39,10 @@
 //     { t:'room', room }
 //     { t:'msg', type, data, from }
 //     { t:'pong', n }
-//     { t:'reward', matchId, drops, balance }  the race was saved: what it paid this player (players with a token)
+//     { t:'reward', matchId, drops, balance, career, rank }  the race was saved: what it paid this player (players
+//                                              with a token). career: { xp, total, level, levelBefore, into, need,
+//                                              unlocks, challenges, streak }; rank (Ranked): { rating, delta, games,
+//                                              tier, tierBefore, placementsLeft }
 //     { t:'closed', reason }                   room closed / kicked; socket is closed right after
 //     { t:'presence', friends: { id: status }, off? }   status: 'offline' | 'online' | 'lobby' | 'racing'
 //                                              off: no profile behind the token, or no database: nothing to show
@@ -58,6 +61,10 @@ export const MAX_MEMBERS = 8;
 export const QUICK_SEATS = 6;
 export const QUICK_WAIT_MS = 20000;
 export const QUICK_FULL_MS = 4000;
+/** Ranked: a room takes players within this many rating points of its average, plus RANKED_WIDEN for every second it waited */
+export const RANKED_SPREAD = 250;
+export const RANKED_WIDEN = 15;
+const RANKED_START = 1000;
 /** players in a party, the leader included */
 export const PARTY_MAX = 4;
 /** what this relay does beyond rooms (GET /mp/info): the hosted relay (cloud/) has none of it */
@@ -126,7 +133,8 @@ function cleanObj(o) {
  * @param {{ path?: string, heartbeatMs?: number, maxMembers?: number,
  *   authenticate?: (token: string) => Promise<{ id: string, name: string } | null>,
  *   onResult?: (result: any) => Promise<{ matchId: number, rewards: { playerId: string, drops: number, balance: number }[] } | null>,
- *   friendsOf?: (playerId: string) => Promise<string[]>, quickWaitMs?: number, quickFullMs?: number }} [opts]
+ *   friendsOf?: (playerId: string) => Promise<string[]>, ratingOf?: (playerId: string) => Promise<number>,
+ *   quickWaitMs?: number, quickFullMs?: number }} [opts]
  * @returns {{ wss: WebSocketServer, rooms: Map<string, any>, close(): void, path: string, parties: Map<string, any>, online: Map<string, any> }}
  */
 export function attachRelay(httpServer, opts = {}) {
@@ -398,6 +406,7 @@ export function attachRelay(httpServer, opts = {}) {
       saved = await opts.onResult({
         roomCode: room.code, startedAt: race.startedAt, trackId: String(msg.trackId || '').slice(0, 32),
         laps: num(msg.laps), difficulty: num(msg.difficulty), hostId: hostWho ? hostWho.id : null, entries,
+        ranked: !!(room.pub && room.pub.mode === 'ranked'),
       });
     } catch (err) {
       console.warn('[relay] could not save a match:', err && err.message ? err.message : err);
@@ -406,7 +415,7 @@ export function attachRelay(httpServer, opts = {}) {
     for (const r of saved.rewards || []) {
       for (const x of room.members) {
         const who = x.who ? await x.who : null;
-        if (who && who.id === r.playerId) send(x.ws, { t: 'reward', matchId: saved.matchId, drops: r.drops, balance: r.balance });
+        if (who && who.id === r.playerId) send(x.ws, { t: 'reward', matchId: saved.matchId, drops: r.drops, balance: r.balance, career: r.career || null, rank: r.rank || null });
       }
     }
   }
@@ -434,6 +443,15 @@ export function attachRelay(httpServer, opts = {}) {
     m.quicking = false;
     if (m.room || m.gone || m.ws.readyState !== OPEN) return;
     const mode = msg.mode === 'ranked' ? 'ranked' : 'casual';
+    if (mode === 'ranked' && !who) {
+      send(m.ws, { t: 'error', code: 'bad', message: 'Ranked needs a driver name.' });
+      m.ws.close(4000, 'no profile');
+      return;
+    }
+    // Ranked: rooms of players near one's own rating; the window widens the longer a room has waited
+    const rating = mode === 'ranked' && opts.ratingOf ? await opts.ratingOf(who.id).catch(() => RANKED_START) : RANKED_START;
+    if (m.room || m.gone || m.ws.readyState !== OPEN) return;
+    const near = (r) => mode !== 'ranked' || Math.abs((r.pub.rating ?? RANKED_START) - rating) <= RANKED_SPREAD + ((Date.now() - r.pub.createdAt) / 1000) * RANKED_WIDEN;
     // a party leader brings the party (the members with a presence socket); anyone else in a party goes alone
     const party = who && parties.get(who.id);
     const crew = party ? party.members.filter((id) => id !== who.id && [...presenceSockets(id)].length) : [];
@@ -443,15 +461,21 @@ export function attachRelay(httpServer, opts = {}) {
     for (const r of rooms.values()) {
       if (!r.pub || r.pub.mode !== mode || r.state.locked) continue;
       if (r.members.length + heldSeats(r) + seats > QUICK_SEATS) continue;
+      if (!near(r)) continue;
       if (!room || r.pub.createdAt < room.pub.createdAt) room = r;
     }
     if (!room) {
       const now = Date.now();
-      room = { code: newCode(), members: [], state: {}, race: null, pub: { mode, createdAt: now, startsAt: now + quickWait }, held: new Map() };
+      room = { code: newCode(), members: [], state: {}, race: null, pub: { mode, createdAt: now, startsAt: now + quickWait, rating, ratings: [] }, held: new Map() };
       rooms.set(room.code, room);
     }
     const until = Date.now() + HOLD_MS;
     for (const id of crew) room.held.set(id, until);
+    if (mode === 'ranked') {
+      // the room's rating is the average of the players matched into it
+      room.pub.ratings.push(rating);
+      room.pub.rating = Math.round(room.pub.ratings.reduce((a, b) => a + b, 0) / room.pub.ratings.length);
+    }
     enter(m, room, msg, true);
     for (const id of crew) for (const x of presenceSockets(id)) send(x.ws, { t: 'party-go', code: room.code, mode });
   }

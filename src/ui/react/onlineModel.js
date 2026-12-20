@@ -8,6 +8,7 @@
 
 import { cleanName, DEFAULT_SETTINGS } from '../storage.js';
 import { PARTS, SLOTS, PAINT_COLORS, PAINT_PRICE, POWER_PRICE, FINISH_IDS, buyCheck, ownsPart, buildFor, stockBuild } from '../../cars/tuning.js';
+import { COSMETICS, COSMETIC_BY_ID, EVENT_LAPS } from '../../online/career.js';
 
 /** navigator.onLine is false only with no network at all (same test as the multiplayer screens). */
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -195,7 +196,7 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
    * A player without a name chooses one before the main menu (first start), the leaderboards or multiplayer.
    * Returns true when the name screen was opened in place of `dest`; the player goes on to `dest` once the name is
    * saved. Not asked while offline or on a server without leaderboards, where no name can be given out.
-   * @param {'main' | 'boards' | 'mp' | 'garage' | 'matches' | 'friends'} dest
+   * @param {'main' | 'boards' | 'mp' | 'garage' | 'matches' | 'friends' | 'career'} dest
    * @param {{ index?: number }} [opts] passed to go(dest)
    */
   m.askName = (dest, opts) => {
@@ -215,6 +216,7 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     else if (dest === 'garage') m.openGarage();
     else if (dest === 'matches') m.openMatches(destOpts && destOpts.from);
     else if (dest === 'friends') m.openFriends(destOpts && destOpts.from);
+    else if (dest === 'career') m.openCareer(destOpts && destOpts.from);
     else m.go(dest, destOpts || {});
   };
   /** Only on the first start, and only when the server cannot give a name right now: play, choose a name later. */
@@ -616,6 +618,86 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     pf.link = null;
     pf.shown = '';
     if (pf.returnTo === 'boards') m.openBoards(); else m.go(pf.returnTo);
+  };
+
+  // ---------------------------------------------------------------- the career (src/online/career.js)
+  /** career screen: the level, today's challenges, the event, the season, ranked and the look */
+  const cr = m.cr = {
+    returnTo: 'main',
+    loading: false,
+    err: '',
+    /** @type {any} GET /me/career */
+    data: null,
+    /** @type {any} GET /events/current */
+    ev: null,
+    /** @type {any[] | null} the ranked top 10 */
+    top: null,
+    msg: '',
+    msgErr: false,
+    req: 0,
+  };
+  const crSay = (text, err) => { cr.msg = text || ''; cr.msgErr = !!err; bump(); };
+  const loadCareer = async () => {
+    const req = ++cr.req;
+    if (isOffline()) { cr.loading = false; cr.err = "You're offline. The career needs a network connection."; bump(); return; }
+    cr.loading = true;
+    cr.err = '';
+    bump();
+    const [c, e, t] = await Promise.all([online.career(), online.eventBoard(), online.rankedTop()]);
+    if (req !== cr.req) return;
+    cr.loading = false;
+    if (c.ok) cr.data = c.career;
+    else cr.err = c.error === 'offline' ? "Can't reach the server. Try again." : c.message;
+    if (e.ok) cr.ev = e.event;
+    if (t.ok) cr.top = t.entries;
+    bump();
+  };
+  m.loadCareer = loadCareer;
+  m.openCareer = (from) => {
+    if (m.askName('career', { from })) return;
+    cr.returnTo = from || 'main';
+    cr.msg = '';
+    cr.data = online.careerInfo || cr.data;
+    m.go('career', { index: 0 });
+    loadCareer();
+  };
+  m.backs.career = () => m.go(cr.returnTo);
+  /** The cosmetics of one kind the player can wear (unlocked first, by level), and the next locked one. */
+  m.lookOptions = (kind) => {
+    const owned = new Set((cr.data && cr.data.owned) || []);
+    const all = COSMETICS.filter((c) => c.kind === kind && (!c.season || owned.has(c.id)));
+    const have = all.filter((c) => owned.has(c.id));
+    const next = all.filter((c) => !owned.has(c.id)).sort((a, b) => a.level - b.level)[0] || null;
+    const options = have.map((c) => ({ value: c.id, label: kind === 'gold' ? 'Gold' : c.name }));
+    if (kind === 'gold') options.unshift({ value: null, label: have.length ? 'Standard' : 'Gold at level ' + (next ? next.level : '') });
+    return { options, next };
+  };
+  // looks are sent a moment after the last change, so stepping through them sends one request
+  /** @type {Record<string, string | null>} */
+  let lookDraft = {};
+  let lookTimer = 0;
+  m.setLook = (kind, id) => {
+    const d = cr.data;
+    if (!d || (id != null && !COSMETIC_BY_ID[id])) return;
+    d.look = { ...d.look, [kind]: id };
+    lookDraft[kind] = id;
+    if (kind === 'horn' && h.onUiSound) h.onUiSound('horn', { kind: id });
+    bump();
+    clearTimeout(lookTimer);
+    lookTimer = /** @type {any} */ (setTimeout(async () => {
+      const send = lookDraft;
+      lookDraft = {};
+      const r = await online.setLook(send);
+      if (!r.ok) { crSay(r.error === 'offline' ? "Can't reach the server. Your look was not saved." : r.message, true); loadCareer(); return; }
+      if (cr.data) cr.data.look = r.look;
+      crSay('Saved. Others see it in multiplayer races.', false);
+    }, 600));
+  };
+  /** Race this week's event: its track, 3 laps, a full grid and the week's twist, in the car picked on the menu. */
+  m.playEvent = () => {
+    const ev = (cr.data && cr.data.event) || cr.ev;
+    if (!ev || !h.onStart) return;
+    h.onStart({ ...m.buildConfig('race'), trackId: ev.trackId, laps: EVENT_LAPS, opponents: 7, event: true, twist: ev.twist });
   };
 
   online.onChange(() => {

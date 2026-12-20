@@ -39,7 +39,7 @@ export const MAX_LINKS = 3;
 /** cars in a public room's race (Quick race / Ranked): its players, then bots (QUICK_SEATS_TOTAL in src/main.js) */
 export const QUICK_CARS = 8;
 const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp', leaderboards: 'boards', leaderboard: 'boards', history: 'matches' };
-const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : [], ONLINE ? ['boards', 'profile', 'garage', 'matches'] : [], ONLINE && MULTIPLAYER ? ['friends'] : []);
+const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : [], ONLINE ? ['boards', 'profile', 'garage', 'matches', 'career'] : [], ONLINE && MULTIPLAYER ? ['friends'] : []);
 
 /** Everything but multiplayer runs from the service-worker cache; multiplayer needs the relay server. */
 export const MP_OFFLINE_MSG = "You're offline. Multiplayer needs a network connection; Single Race, Championship and Time Trial work offline.";
