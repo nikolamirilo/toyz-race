@@ -23,11 +23,13 @@ try {
   process.exit(1);
 }
 
-const MODES = ['champ', 'elim', 'tt', 'mp', 'garage', 'boards'];
+const MODES = ['race', 'champ', 'elim', 'tt', 'mp', 'garage', 'boards'];
+// most pictures fill a mode tile; the Single Race tile is the big one, so its picture is larger
+const SIZE = { race: [1200, 900] };
 const args = process.argv.slice(2);
 const only = args.filter((a) => !a.includes('='));
 const extra = args.filter((a) => a.includes('=')).join('&');
-const W = 960, H = 640; // rendered at twice the largest tile, saved at that size
+const W0 = 960, H0 = 640; // twice the size of a mode tile on a large screen, saved at that size
 
 const server = await createServer({ root, configFile: false, logLevel: 'error', optimizeDeps: { entries: ['scripts/mode-art/*.html'] }, server: { port: 5201, strictPort: false, host: '127.0.0.1' } });
 await server.listen();
@@ -35,9 +37,11 @@ const base = `http://127.0.0.1:${server.config.server.port}`;
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 
 try {
-  const page = await browser.newPage({ viewport: { width: W, height: H } });
+  const page = await browser.newPage({ viewport: { width: W0, height: H0 } });
   page.on('pageerror', (e) => { throw e; });
   for (const mode of only.length ? only : MODES) {
+    const [W, H] = SIZE[mode] || [W0, H0];
+    await page.setViewportSize({ width: W, height: H });
     await page.goto(`${base}/scripts/mode-art/shot.html?mode=${mode}&w=${W}&h=${H}${extra ? '&' + extra : ''}`);
     await page.waitForFunction('window.__ready === true', null, { timeout: 240000 });
     const png = Buffer.from((await page.evaluate(() => document.querySelector('canvas').toDataURL('image/png'))).split(',')[1], 'base64');

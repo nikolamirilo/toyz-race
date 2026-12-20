@@ -160,11 +160,11 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tile-t{display:flex; flex-direction:column; gap:.3em; min-width:0}
 .tr-tile-t b{font-size:1.6em; font-weight:700; line-height:1.1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .tr-tile-s{font-size:.95em; font-weight:500; line-height:1.3; color:#b6bccb}
-.tr-tile.tr-tile-hero{padding:0; gap:0; justify-content:flex-end; background:radial-gradient(70% 60% at 50% 42%,rgba(255,107,26,.3),transparent 72%),linear-gradient(180deg,#262d4b 0%,#151a2c 100%)}
-.tr-tile-art{position:relative; flex:1; min-height:0}
-.tr-tile-art .tr-carimg, .tr-tile-art .tr-carsvg{position:absolute; inset:0; margin:auto; width:86%; max-width:none; height:100%; object-fit:contain; transition:transform .3s cubic-bezier(.2,.9,.3,1)}
-.tr-tile-hero.tr-focus .tr-tile-art .tr-carimg, .tr-tile-hero.tr-focus .tr-tile-art .tr-carsvg{transform:scale(1.05)}
-.tr-tile-bar{position:relative; flex:none; display:flex; flex-direction:column; gap:.2em; padding:1em 8.2em 1.15em 1.4em; background:rgba(14,18,32,.97); border-top:.07em solid rgba(255,255,255,.1)}
+.tr-tile.tr-tile-hero{padding:0; gap:0; justify-content:flex-end; background:#141828}
+.tr-tile-hero .tr-tile-pic{object-position:50% 30%}
+.tr-tile-hero .tr-tile-shade{background:linear-gradient(180deg,rgba(14,18,32,.25) 0%,rgba(14,18,32,0) 22%,rgba(14,18,32,0) 50%,rgba(14,18,32,.8) 74%,rgba(14,18,32,.97) 100%)}
+.tr-tile-hero > .tr-tile-bar{z-index:1}
+.tr-tile-bar{position:relative; flex:none; display:flex; flex-direction:column; gap:.2em; padding:1em 8.2em 1.15em 1.4em; background:none}
 .tr-tile-bar small{font-size:.8em; font-weight:700; letter-spacing:.2em; text-transform:uppercase; color:var(--orange)}
 .tr-tile-bar b{font-size:2.5em; font-weight:800; line-height:1.05; white-space:nowrap}
 .tr-tile-play{position:absolute; right:1.3em; bottom:1.2em; display:flex; align-items:center; gap:.35em; padding:.5em 1.15em .5em .85em; border-radius:2em; background:var(--orange); color:#111522; font-weight:800; font-size:1.05em}

@@ -61,7 +61,7 @@ function boxIn(el, root) {
 /** Gap between the ranges [a1,a2] and [b1,b2]; 0 when they overlap. */
 const rangeGap = (a1, a2, b1, b2) => Math.max(0, b1 - a2, a1 - b2);
 
-/** The main menu: a hub of tiles. Single Race is the big tile with the player's car; the arrow keys move around the grid. */
+/** The main menu: a hub of tiles, Single Race the big one; the arrow keys move around the grid. */
 function Main({ m, kit }) {
   const offline = isOffline();
   const hub = useRef(null);
@@ -117,16 +117,6 @@ function Main({ m, kit }) {
   for (const it of items) Object.assign(it, { up: step('up'), down: step('down'), left: step('left'), right: step('right') });
   useItems(m, items);
 
-  const car = m.cars[m.carIndex()];
-  let art = null;
-  if (car) {
-    const list = m.paintsOf(car);
-    const id = m.paintId(car.id);
-    const wp = list.find((x) => x.id === id && x.color) || { color: car.color, accent: car.accent };
-    let url = null;
-    try { url = typeof car.thumb === 'function' ? car.thumb(wp.color, wp.accent) : null; } catch (e) { url = null; }
-    art = url ? <img className="tr-carimg" src={url} alt="" draggable={false} /> : <CarSvg color={wp.color} />;
-  }
   const at = (it) => items.indexOf(it);
   const modeStyle = (k) => {
     const last = k === modes.length - 1 && modes.length % 2 === 1;
@@ -137,11 +127,12 @@ function Main({ m, kit }) {
       <div className="tr-wordmark" role="img" aria-label="Toyz Race">TOYZ <span>RACE</span></div>
       <div className="tr-hub" ref={hub}>
         <HubTile it={hero} i={at(hero)} nav={m.nav} cls="tr-tile-hero" style={{ gridRow: '1 / 3', gridColumn: 1 }}>
-          <div className="tr-tile-art">{art}</div>
+          <img className="tr-tile-pic" src="modes/race.webp" alt="" draggable={false} decoding="async" />
+          <span className="tr-tile-shade" />
           <div className="tr-tile-bar">
             <small>Quick play</small>
             <b>{hero.label}</b>
-            <span className="tr-tile-s">{hero.sub}{car ? ' · ' + car.name : ''}</span>
+            <span className="tr-tile-s">{hero.sub}</span>
             <span className="tr-tile-play"><MenuIcon name="play" />Play</span>
           </div>
         </HubTile>
