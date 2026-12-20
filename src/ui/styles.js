@@ -299,9 +299,11 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-h-lvl{display:none; position:absolute; right:-.6em; bottom:-.45em; font-size:.44em; font-style:italic; line-height:1.1; padding:.12em .4em .06em; border-radius:.45em; background:var(--pink); color:#fff; border:.16em solid var(--ink)}
 .tr-h-item.lvl2 .tr-h-lvl{display:block}
 .tr-h-itemic{position:relative; flex:none; display:grid; place-items:center; width:2.05em; height:2.05em; border-radius:.32em; font-size:1.55em; font-style:normal; background:rgba(255,255,255,.08); border:.09em dashed rgba(255,255,255,.3)}
-.tr-h-item.has .tr-h-itemic{background:var(--yellow); border:.09em solid var(--ink); box-shadow:0 .1em 0 var(--ink); animation:tr-wiggle 1.2s ease-in-out infinite}
+.tr-h-item.has .tr-h-itemic{background:var(--ic,var(--yellow)); color:#141828; border:.09em solid var(--ink); box-shadow:0 .1em 0 var(--ink); animation:tr-wiggle 1.2s ease-in-out infinite}
 .tr-h-item.pop .tr-h-itemic{animation:tr-pop .4s cubic-bezier(.2,1.6,.4,1)}
 @keyframes tr-wiggle{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}
+.tr-h-itemic svg,.tr-h-pwic svg,.tr-item-ic svg,.tr-cd-pwic svg{width:66%; height:66%; display:block}
+.tr-h-power.ready .tr-h-pwic{color:#fff}
 .tr-h-itemt{display:flex; flex-direction:column; gap:.2em; line-height:1}
 .tr-h-itemt b{font-size:1em; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap}
 .tr-h-itemt small{font-family:var(--body); font-style:normal; font-weight:700; font-size:.7em; color:var(--muted); display:flex; align-items:center; gap:.4em; letter-spacing:.04em}

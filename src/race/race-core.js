@@ -9,6 +9,7 @@ import { PuppetTrack } from './puppet.js';
 import { Kickables } from './kickables.js';
 import { HostNet, ClientNet } from './net.js';
 import { Powers, powerFor } from './powers.js';
+import { ItemFx } from './itemfx.js';
 import { Stunts, COMBO_WINDOW } from './stunts.js';
 
 export const DRIVER_NAMES = [
@@ -288,6 +289,7 @@ export class RaceCore {
     // --- pickups + weapons + powers + the light props on the road
     this.weapons = new Weapons(this);
     this.powers = new Powers(this);
+    this.itemFx = new ItemFx(this);
     this.kickables = new Kickables(this);
     this.pickups =
       !solo && opts.items !== false && track.pickupSpots && track.pickupSpots.length
@@ -510,6 +512,7 @@ export class RaceCore {
     const add = (make) => { try { const o = make(); if (o && o.isObject3D) g.add(o); } catch (e) { /* a module without warm-up */ } };
     add(() => (typeof this.weapons.warmGroup === 'function' ? this.weapons.warmGroup() : null));
     add(() => (typeof this.powers.warmGroup === 'function' ? this.powers.warmGroup() : null));
+    add(() => { const w = new THREE.Group(); this.itemFx.warm(w); w.scale.setScalar(0.01); return w; });
     add(() => (this.pickups && typeof this.pickups.warmGroup === 'function' ? this.pickups.warmGroup() : null));
     // the two particle materials (boost flames, sparks, wind streaks / smoke, dust, puffs): one instanced sprite each,
     // the same object type the particle systems draw with, so the warmed pipeline is the one used in the race
@@ -852,6 +855,7 @@ export class RaceCore {
     if (this.pickups) this.pickups.update(dt, this._clock);
     this.weapons.update(dt, this._clock);
     this.powers.update(dt, this._clock);
+    this.itemFx.update(dt, this._clock);
     this.fx.update(dt);
     this.smoke.update(dt);
   }
@@ -1787,6 +1791,7 @@ export class RaceCore {
     if (this.pickups) this.pickups.dispose();
     this.weapons.dispose();
     this.powers.dispose();
+    this.itemFx.dispose();
     if (this._warm) {
       if (this._warm.parent) this._warm.parent.remove(this._warm);
       this._warm.clear(); // the warm-up sprites share the particle materials and the global sprite quad: nothing to free

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { ITEM_TUNING as T } from './items.js';
 import { canvasTexture } from './particles.js';
 import { BigPaw } from './bigpaw.js';
+import { ShieldFx } from './shieldfx.js';
 
 const TAU = Math.PI * 2;
 const _v = new THREE.Vector3();
@@ -139,17 +140,8 @@ export class Weapons {
     ring.rotateX(-Math.PI / 2);
     this.ringGeo = keep(ring);
 
-    // --- shield bubble ---
-    this.shieldGeo = keep(new THREE.SphereGeometry(1.55, 18, 12));
-    this.shieldMat = keep(
-      new THREE.MeshBasicMaterial({
-        color: 0x7fe9ff,
-        transparent: true,
-        opacity: 0.28,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
+    // --- shield: the Emerald Guard (shieldfx.js)
+    this.shieldFx = new ShieldFx(this);
 
     // --- tow beam (unit length along +Z, from the origin)
     const beam = new THREE.CylinderGeometry(0.09, 0.09, 1, 6, 1, true);
@@ -274,15 +266,10 @@ export class Weapons {
 
   _shield(st, time = T.shield.time, quiet = false) {
     st.shieldTime = time;
-    if (!st.shieldMesh) {
-      st.shieldMesh = new THREE.Mesh(this.shieldGeo, this.shieldMat);
-      st.shieldMesh.renderOrder = 8;
-      this.race.root.add(st.shieldMesh);
-    }
-    st.shieldMesh.visible = true;
+    this.shieldFx.attach(st);
     if (quiet) return;
     const p = st.car.pos;
-    this.race.fx.burst(p.x, p.y + 0.6, p.z, 16, 5, 0.45, 0.5, 0.1, 0.5, 0.9, 1.0, 0.9, 0, 2, 0.5, this.race.random);
+    this.race.fx.burst(p.x, p.y + 0.6, p.z, 16, 5, 0.45, 0.5, 0.1, 0.2, 1.0, 0.6, 0.9, 0, 2, 0.5, this.race.random);
   }
 
   _fireRocket(st, level = 1) {
@@ -1102,18 +1089,7 @@ export class Weapons {
     for (let j = 0; j < S.length; j++) {
       const st = S[j];
       if (st.shieldTime > 0) st.shieldTime -= dt;
-      const m = st.shieldMesh;
-      if (!m) continue;
-      if (st.shieldTime > 0) {
-        m.visible = st.shieldTime > 1.2 || Math.sin(time * 28) > -0.2; // flicker before expiring
-        const p = st.car.pos;
-        m.position.set(p.x, p.y + 0.55, p.z);
-        const s = 1 + 0.05 * Math.sin(time * 7 + j);
-        m.scale.set(s, 0.82 * (2 - s), s);
-        m.rotation.y = time * 1.5;
-      } else {
-        m.visible = false;
-      }
+      this.shieldFx.update(st, dt, time, j);
     }
   }
 
@@ -1463,7 +1439,7 @@ export class Weapons {
     let ringMat = ring && ring.mat;
     if (!ringMat) { const r = this._ringGet(0xffffff, 1); this._ringPut(r); ringMat = r.mat; }
     add(new THREE.Mesh(this.ringGeo, ringMat));
-    add(new THREE.Mesh(this.shieldGeo, this.shieldMat));
+    this.shieldFx.warm(g);
     add(new THREE.Mesh(this.beamGeo, this.beamMat));
     add(new THREE.Mesh(this.cloudGeo, this.cloudMat));
     add(new THREE.Mesh(this.wingGeo, this.wingMat), true);
@@ -1482,7 +1458,7 @@ export class Weapons {
     for (const p of this.puddles) root.remove(p.mesh);
     for (const st of this.race.states) {
       const car = st.car;
-      if (st.shieldMesh) { root.remove(st.shieldMesh); st.shieldMesh = null; }
+      this.shieldFx.remove(st);
       if (st.towMesh) { root.remove(st.towMesh); st.towMesh = null; }
       if (st.cloudMesh) { root.remove(st.cloudMesh); st.cloudMesh = null; }
       if (st.wingMesh) { root.remove(st.wingMesh); st.wingMesh = null; }
@@ -1500,6 +1476,7 @@ export class Weapons {
       st.sclX = 1; st.sclY = 1;
     }
     this.paw.dispose();
+    this.shieldFx.dispose();
     for (const r of this._ringAll) { root.remove(r.mesh); r.mat.dispose(); }
     this._ringAll.length = this._ringFree.length = 0;
     this.rockets.length = this.marbles.length = this.puddles.length = this.pulses.length = this.rings.length = 0;

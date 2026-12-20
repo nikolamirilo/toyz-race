@@ -2,6 +2,7 @@
 // and the minimap canvas is redrawn at most ~20 times per second.
 
 import { clamp, fmtTime, ordinalSuffix, retrigger } from './util.js';
+import { itemIconSvg, powerIconSvg, ITEM_COLOR } from './gameIcons.js';
 
 const MAP_INTERVAL_MS = 50;
 const SPEED_SCALE = 3.6; // units/s -> "km/h" style number
@@ -29,6 +30,14 @@ export function createHUD(node, fx) {
     n.appendChild(tn);
     text[n.getAttribute('data-r')] = tn;
   });
+  // the item and power slots draw an SVG icon (gameIcons.js) in place of their text node
+  const itemIcEl = text.itemic ? text.itemic.parentNode : null;
+  const pwIcEl = text.pwic ? text.pwic.parentNode : null;
+  function setIcon(el, svg, fallback) {
+    if (!el) return;
+    if (svg) el.innerHTML = svg;
+    else el.textContent = fallback || '';
+  }
   const last = {};
   function setText(key, str) {
     if (last[key] !== str) {
@@ -365,14 +374,15 @@ export function createHUD(node, fx) {
       if (last.item !== id) {
         last.item = id;
         if (d.item) {
-          text.itemic.data = d.item.icon || '?';
+          setIcon(itemIcEl, itemIconSvg(d.item.id), d.item.icon || '?');
+          itemEl.style.setProperty('--ic', ITEM_COLOR[d.item.id] || '#ffd23f');
           text.itemn.data = d.item.name || 'ITEM';
           itemEl.classList.add('has');
           retrigger(itemEl, 'pop');
           clearTimeout(itemEl._t);
           itemEl._t = setTimeout(() => itemEl.classList.remove('pop'), 420);
         } else {
-          text.itemic.data = '';
+          setIcon(itemIcEl, '', '');
           text.itemn.data = 'NO ITEM';
           itemEl.classList.remove('has', 'pop');
         }
@@ -394,11 +404,11 @@ export function createHUD(node, fx) {
       fill('pwf', pwFill, d.meter);
       flag('pwr', powerEl, 'ready', !!d.meterReady);
       const sp = d.special;
-      const spKey = sp ? (sp.name || '') + '|' + (sp.icon || '') : '';
+      const spKey = sp ? (sp.name || '') + '|' + (sp.id || sp.icon || '') : '';
       if (last.sp !== spKey) {
         last.sp = spKey;
         text.pwn.data = (sp && sp.name) || 'POWER';
-        text.pwic.data = (sp && sp.icon) || '★';
+        setIcon(pwIcEl, powerIconSvg(sp && sp.id), '★');
       }
     }
 

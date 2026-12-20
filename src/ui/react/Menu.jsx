@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { fmtTime, isTouch } from '../util.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
+import { itemIconSvg, powerIconSvg } from '../gameIcons.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
 import { Boards, Profile, Garage, Matches, DropIcon } from './Online.jsx';
@@ -295,7 +296,7 @@ function CarSelect({ m, kit }) {
             </div>
             {car.power && car.power.name ? (
               <div className="tr-cd-power">
-                <span className="tr-cd-pwic">{car.power.icon || '★'}</span>
+                <span className="tr-cd-pwic" dangerouslySetInnerHTML={{ __html: powerIconSvg(car.power.id) }} />
                 <span className="tr-cd-pwt">
                   <small>Signature power<span className="tr-if-keys"> · <i className="tr-key">E</i></span></small>
                   <b>{car.power.name}</b>
@@ -602,7 +603,7 @@ function Controls({ m, kit }) {
           <div className="tr-card"><h3>Pickups<span>grab two of a kind for a level 2</span></h3><div className={cx('tr-items', (m.items || []).length > 9 && 'many')}>
             {(m.items || []).length ? m.items.map((it) => (
               <div className="tr-item" key={it.id || it.name}>
-                <span className="tr-item-ic">{it.icon || '?'}</span>
+                {itemIconSvg(it.id) ? <span className="tr-item-ic" dangerouslySetInnerHTML={{ __html: itemIconSvg(it.id) }} /> : <span className="tr-item-ic">{it.icon || '?'}</span>}
                 <span><b>{it.name}</b><small>{it.description || ''}</small></span>
               </div>
             )) : <small>Smash a crate to grab a random item.</small>}
