@@ -273,6 +273,9 @@ instance of every material / texture / sprite the weapons can show (not attached
 New per-car status must be reflected on the car state for the HUD: `st.jamTime`, `st.squashTime`, `st.jumboTime`,
 `st.glideWings` (bool). Events: `'paw' (targetCar, 'warn' | 'slam', x, z)`, `'squash' (car)`, `'jam' (car, time)`,
 `'grow' (car)`, `'glide' (car)`, `'blocks' (car)`, plus the existing `'hit'` / `'block'`.
+`'hitBy' (victimCar, itemOrPowerId, attackerCar | null)` follows every `'hit'` (the event ticker and the highlight
+replay; on a network client the attacker is always null). `race.secondsToLine(car)` -> seconds the car still needs to
+reach the finish line at its current speed (visual only: the photo-finish check).
 Kickables: `kickables.spawn({ kind, x, y, z, radius, life })` -> temporary props (mesh created by the caller or a
 shared pooled block mesh), removed when their life ends.
 

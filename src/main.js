@@ -18,8 +18,9 @@ import { createNameTags } from './core/nametags.js';
 import { REACTIONS, reactionKey } from './ui/reactions.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
-import { powerFor, colorOf } from './race/powers.js';
-import { powerIconSvg } from './ui/gameIcons.js';
+import { powerFor, colorOf, powerById } from './race/powers.js';
+import { powerIconSvg, itemIconSvg, ITEM_COLOR } from './ui/gameIcons.js';
+import { createReplay } from './core/replay.js';
 import { createPerf } from './core/perf.js';
 import { createFrameCap } from './core/framecap.js';
 import { createSkidMarks } from './core/skidmarks.js';
@@ -280,6 +281,8 @@ function isCarScreen() {
 
 // ---------------------------------------------------------------- race flow
 function endRace() {
+  if (game.replay) endReplay(true);
+  game.recorder = null;
   nameTags.clear();
   ui.setSpectating(null);
   ghosts.end();
@@ -327,6 +330,11 @@ function startRace(config) {
   game.mode = mode;
   // what the player did this race, for the day's challenges (sent with the race's claim)
   game.stats = { tricks: 0, hits: 0, ults: 0, items: 0, drifts: 0 };
+  game.topSpeed = 0;
+  // the highlight replay: every car's transform, and the moments worth seeing again (src/core/replay.js)
+  game.recorder = mode === 'timetrial' ? null : createReplay(race.cars.length);
+  game.moments = { ults: [], myHits: [] };
+  game.photoAt = 0;
   applyLooks(race);
   game.paint = paint;
   if (track.setHazardsEnabled) track.setHazardsEnabled(!timetrial && !networked);
@@ -516,7 +524,7 @@ function wireRace(race) {
     // photo finish: someone right on the player's bumper (or just ahead) when the line is crossed
     const close = race.cars.some((c) => c !== car && c.mesh.visible !== false && c.pos.distanceTo(car.pos) < 9);
     if (game.mode !== 'elimination') slowMo(close ? 1.7 : 0.9, close ? 0.25 : 0.4);
-    if (close && game.mode !== 'timetrial') popup('PHOTO FINISH!', { kind: 'bonus' });
+    if (close && game.mode !== 'timetrial' && performance.now() - game.photoAt > 2000) popup('PHOTO FINISH!', { kind: 'bonus' });
     haptics.pulse(0.6, 120);
     audio.play(position === 1 ? 'win' : 'finish');
     ui.flashMessage(position === 1 ? 'YOU WIN!' : 'FINISHED!', 2500);
@@ -570,6 +578,7 @@ function wireRace(race) {
     haptics.pulse(0.25 + s * 0.75, 60 + s * 80);
   });
   wireFeel(race, me);
+  wireMoments(race);
   race.on('raceOver', (standings) => onRaceOver(standings));
   if (MULTIPLAYER && game.config && game.config.net) race.on('net', (msg, toId) => {
     // Client packets without a target are meant for the host only.
@@ -577,6 +586,129 @@ function wireRace(race) {
     net.send('r', msg, toId || undefined);
   });
   game.newRecord = false;
+}
+
+// ---------------------------------------------------------------- race moments
+// The event ticker (who hit whom with what, ultimates, the winner, knockouts), the photo finish, and the moments the
+// highlight replay picks from (src/core/replay.js).
+const hexCss = (c) => '#' + (c >>> 0 & 0xffffff).toString(16).padStart(6, '0');
+const PHOTO_FINISH = 0.3; // seconds between the winner and second place
+function wireMoments(race) {
+  const rec = game.recorder;
+  const you = (car) => car === race.player && !race.spectating;
+  const nameOf = (car) => (you(car) ? 'You' : String((car && car.name) || ''));
+  const who = (car) => ({ t: nameOf(car), cls: you(car) ? 'me' : 'n' });
+  const what = (id) => {
+    const it = ITEMS.find((x) => x.id === id);
+    if (it) return { t: it.name, cls: 'x', color: ITEM_COLOR[id], icon: itemIconSvg(id) };
+    const p = powerById(id);
+    return { t: p ? p.name : 'Power', cls: 'x', color: hexCss(colorOf(id)), icon: powerIconSvg(id) };
+  };
+  const tick = (parts) => { if (ui.ticker) ui.ticker(parts); };
+  let last = { key: '', at: 0 };
+  race.on('hitBy', (victim, id, by) => {
+    // the same hit reported twice in a blink (a client's own copy and the host's) shows once
+    const key = String(victim && victim.name) + ':' + id, now = performance.now();
+    if (key !== last.key || now - last.at > 600) {
+      last = { key, at: now };
+      tick(by ? [who(by), what(id), who(victim)] : [what(id), { t: 'hit' }, who(victim)]);
+    }
+    if (!rec) return;
+    const t = race.time;
+    for (const u of game.moments.ults) if (u.id === id && (!by || u.car === by) && t - u.t < 4) u.victims.add(victim);
+    // the player's items hitting several cars in a row
+    if (by && you(by) && ITEMS.some((x) => x.id === id)) {
+      const h = game.moments.myHits;
+      h.push(t);
+      while (h.length && t - h[0] > 1.5) h.shift();
+      if (h.length >= 2) rec.note(10 + 6 * h.length, h[0] + 0.3, victim, h.length === 2 ? 'Double hit' : h.length + ' cars in one go', 'hits');
+    }
+  });
+  race.on('special', (car, power) => {
+    if (!power) return;
+    tick([who(car), what(power.id)]);
+    if (rec) game.moments.ults.push({ id: power.id, name: power.name, car, t: race.time, victims: new Set() });
+  });
+  race.on('stunt', (car, a) => {
+    if (!rec || !a || !you(car) || a.kind !== 'trick' || !(a.combo >= 4)) return;
+    rec.note(6 + 2 * a.combo, race.time, car, a.combo + '-trick combo', 'combo');
+  });
+  race.on('finish', (car, position) => {
+    if (position !== 1) return;
+    if (game.mode !== 'elimination') tick([who(car), { t: you(car) ? 'win the race' : 'wins the race' }]);
+    if (game.mode === 'timetrial' || game.mode === 'elimination') return;
+    // photo finish: second place a blink behind the winner
+    const second = race.cars.find((c) => c !== car && c.mesh.visible !== false && race.secondsToLine(c) < PHOTO_FINISH);
+    if (!second) return;
+    if (rec) rec.note(60, race.time, car, 'Photo finish', 'photo');
+    if (performance.now() - game.photoAt < 2000) return;
+    game.photoAt = performance.now();
+    slowMo(1.8, 0.22);
+    if (!you(car)) popup('PHOTO FINISH!', { kind: 'bonus' });
+  });
+  race.on('eliminated', (car) => tick([who(car), { t: you(car) ? 'are knocked out' : 'is knocked out' }]));
+}
+
+/** the ultimates that hit several cars, scored at the end of the race (their hits land over a few seconds) */
+function settleMoments(race) {
+  const rec = game.recorder;
+  if (!rec) return;
+  const alive = race.cars.filter((c) => c.mesh.visible !== false).length;
+  for (const u of game.moments.ults) {
+    // Blackout reaches every rival; the others count the cars they hit
+    const n = u.id === 'blackout' ? alive - 1 : u.victims.size;
+    if (n < 2) continue;
+    const mine = u.car === race.player && !race.spectating;
+    rec.note(8 * n + (mine ? 6 : 0), u.t + 0.5, u.car, (mine ? 'Your ' : String(u.car.name) + "'s ") + u.name + ' hits ' + n + ' cars', 'ult');
+  }
+}
+
+/**
+ * Play the race's best moment, then `done()`. Returns false (and plays nothing) when there is none.
+ * The single-player world holds still meanwhile; a network race keeps running underneath (the replay only moves meshes).
+ */
+function startReplay(done) {
+  const race = game.race, rec = game.recorder;
+  if (!race || !rec || game.config.autopilot) return false;
+  settleMoments(race);
+  const plan = rec.plan();
+  if (!plan) return false;
+  const saved = race.cars.map((c) => ({ v: c.mesh.visible, p: c.mesh.position.clone(), q: c.mesh.quaternion.clone() }));
+  const onPointer = () => endReplay();
+  window.addEventListener('pointerdown', onPointer, true);
+  game.replay = { plan, real: 0, done, saved, onPointer, padHeld: true };
+  ui.replayLabel(plan.moment.caption);
+  play('whoosh');
+  return true;
+}
+const _rp = new THREE.Vector3();
+function stepReplay(dt, padFire) {
+  const r = game.replay, race = game.race;
+  // a pad button skips it (once it has been let go since the race ended)
+  if (!padFire) r.padHeld = false;
+  else if (!r.padHeld) { endReplay(); return; }
+  r.real += dt;
+  const slow = r.plan.slowAt(r.real);
+  const t = r.plan.at(r.real);
+  game.recorder.pose(t, race.cars);
+  const c = game.recorder.carPos(t, race.cars, r.plan.moment.car, _rp) || race.player.pos;
+  focusSun(c);
+  camera.clearViewOffset();
+  gameCam.orbit(c, dt * (slow ? 0.45 : 1), { radius: 7.2, height: 2.3, speed: 0.32, lookY: 0.6 });
+  setTimeScale(slow ? 0.5 : 1);
+  if (r.real >= r.plan.length) endReplay();
+}
+/** stop the replay: the cars go back where the race has them; `quiet` = the race is being thrown away */
+function endReplay(quiet = false) {
+  const r = game.replay;
+  if (!r) return;
+  game.replay = null;
+  window.removeEventListener('pointerdown', r.onPointer, true);
+  ui.replayLabel(null);
+  setTimeScale(1);
+  const race = game.race;
+  if (race) race.cars.forEach((c, i) => { const s = r.saved[i]; if (s && c.mesh) { c.mesh.visible = s.v; c.mesh.position.copy(s.p); c.mesh.quaternion.copy(s.q); } });
+  if (!quiet && r.done) r.done();
 }
 
 // New events (docs/CONTRACT-FEEL.md): earned boosts, stunts, powers, items, hazards, modes.
@@ -825,19 +957,38 @@ function onRaceOver(standings) {
     net.setRoomState({ locked: false });
     newVote(game.track.id);
   }
-  if (prog && prog.rewards.length) {
-    const tier = { gold: 3, silver: 2, bronze: 1 }[prog.medal] || 3;
-    setTimeout(() => play(prog.rewards.some((r) => r.kind !== 'medal') ? 'unlock' : 'medal', { tier }), 700);
-  }
-
   closeOverlay();
-  ui.showResults({
+  // the top three on the podium (a race: their times; elimination: their cars)
+  const podium = standings.slice(0, 3).map((s) => {
+    const def = s.car && s.car.def ? CARS.find((c) => c.id === s.car.def.id) : null;
+    let thumb = null;
+    try { thumb = def && def.thumb ? def.thumb(s.car.color, s.car.accent) : null; } catch (e) { thumb = null; }
+    const timed = game.mode !== 'elimination' && s.finished && s.finishTime != null;
+    return { name: s.name, carName: s.carName, thumb, color: s.car ? s.car.color : undefined, isPlayer: !!s.isPlayer,
+      finishTime: timed ? s.finishTime : null, estimated: !!s.estimated };
+  });
+  const data = {
     standings, mode: cfg.mode, trackName: game.track.name, trackId: game.track.id, newRecord, championship,
     multiplayer: MULTIPLAYER && mp.active ? { isHost: net.isHost, public: isPublic(), vote: voteUi(), quick: quickUi() } : undefined,
     medal: prog ? prog.medal : null, rewards: prog ? prog.rewards : [], score,
     stuntBest: null,
     endedAt: game.raceEndedAt, // the results show the oil drops the server pays after this
-  });
+    podium,
+    // what the player did, for the stats strip (not when only watching)
+    stats: me && !race.spectating ? { ...game.stats, topKmh: (game.topSpeed || 0) * 3.6 } : null,
+  };
+  const show = () => {
+    if (game.state !== 'results' || game.race !== race) return;
+    // the vote may have moved on while the replay played
+    if (data.multiplayer) data.multiplayer = { ...data.multiplayer, vote: voteUi(), quick: quickUi() };
+    ui.showResults(data);
+    if (prog && prog.rewards.length) {
+      const tier = { gold: 3, silver: 2, bronze: 1 }[prog.medal] || 3;
+      setTimeout(() => play(prog.rewards.some((r) => r.kind !== 'medal') ? 'unlock' : 'medal', { tier }), 700);
+    }
+  };
+  // the race's best moment first, when it had one
+  if (!startReplay(show)) show();
 }
 
 function startChampionshipRound() {
@@ -1412,6 +1563,7 @@ if (presence) {
 
 input.onPress((code) => {
   audio.unlock();
+  if (game.replay && (code === 'Enter' || code === 'NumpadEnter' || code === 'Space' || code === 'Escape')) { endReplay(); return; }
   if (code === 'KeyM') {
     game.muted = !game.muted;
     audio.setMuted(game.muted);
@@ -1579,9 +1731,12 @@ function frame(now) {
       if (touch.fire) controls.fire = true;
       if (touch.special) controls.special = true;
     }
+    const padFire = !!(controls.fire || controls.special);
     if (game.state === 'results' || game.overlay) {
       controls.throttle = 0; controls.steer = 0; controls.handbrake = false; controls.fire = false; controls.special = false;
     }
+    // the replay: a single-player world holds still underneath it
+    const frozen = !!game.replay && !mp.active && !(game.config && game.config.net);
     // time effects: hit-stop (a few frames almost frozen) and slow motion (eases back to full speed)
     let scale = 1;
     if (timeFx.hitStop > 0) { timeFx.hitStop -= dt; scale = 0.05; }
@@ -1597,18 +1752,30 @@ function frame(now) {
     // Simulate exactly up to "now" every frame (sub-stepping long frames) so there is no 60 Hz judder on 120 Hz screens.
     const steps = Math.max(1, Math.ceil(simDt / MAX_STEP - 0.01));
     const h = simDt / steps;
-    for (let i = 0; i < steps; i++) {
-      race.update(h, controls);
-      if (game.state === 'racing') pollPlayerStep(race.player);
+    if (!frozen) {
+      for (let i = 0; i < steps; i++) {
+        race.update(h, controls);
+        if (game.state === 'racing') pollPlayerStep(race.player);
+      }
+    }
+    if (game.state === 'racing') {
+      if (game.recorder) game.recorder.record(race.time, race.cars);
+      if (race.state === 'racing') game.topSpeed = Math.max(game.topSpeed || 0, Math.abs(race.player.speed));
     }
     input.consumeFire();
     if (track.setHazardTime) track.setHazardTime(race.clock != null ? race.clock : race.time);
     track.update(simDt, time);
     const car = race.player;
-    focusSun(car.pos);
-    camera.clearViewOffset();
-    updateCarFx(race, dt);
-    if (game.state === 'racing') {
+    if (!game.replay) {
+      focusSun(car.pos);
+      camera.clearViewOffset();
+      updateCarFx(race, dt);
+    }
+    if (game.replay) {
+      stepReplay(dt, padFire);
+      speedLines.update(0, 0, dt);
+      gfx.setSpeed(0);
+    } else if (game.state === 'racing') {
       if (game.mode === 'timetrial' && race.state === 'racing') {
         const st = race._pst;
         const inf = race.info(car);
@@ -1669,7 +1836,7 @@ function frame(now) {
     }
   }
 
-  nameTags.update(camera, !!game.race && game.state !== 'menu');
+  nameTags.update(camera, !!game.race && game.state !== 'menu' && !game.replay);
   wheelBatch.update();
   gfx.render(dt);
 }

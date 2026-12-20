@@ -33,6 +33,9 @@ and the cars and tracks are built in code, so the game needs nothing from the ne
 - **4 modes**: Single Race, Championship, Time Trial (with ghost replays) and Elimination.
 - **14 items**, such as Fizz Rocket, Goo Blob, Bubble Shield and Paper Glider. There is also a style meter you fill
   with drifts and stunts.
+- **Race moments**: a ticker of who hit whom, slow motion on a photo finish, a short replay of the race's best moment
+  (an ultimate that hits several cars, a photo finish, a multi-hit, a long trick combo), and results with a podium,
+  the player's race stats and, online, the XP, challenges, oil drops and rank the race earned.
 - **AI opponents** at several difficulty levels, up to 12 cars per race.
 - **Input**: keyboard, gamepad, and on-screen touch controls on phones and tablets.
 - **Installable PWA** with offline play and background updates that never interrupt a race.
@@ -336,7 +339,7 @@ A connected gamepad also works for driving.
 │   ├── main.js              ties everything together: game state, main loop, race wiring, lobby
 │   ├── flags.js             build-time flags (MULTIPLAYER, ONLINE, app version)
 │   ├── core/                renderer and post-processing, camera, input, adaptive resolution, frame-rate limit,
-│   │                        skid marks, trails, ghosts, saved progress, glTF model loading
+│   │                        skid marks, trails, ghosts, the highlight replay, saved progress, glTF model loading
 │   ├── tracks/              the ten tracks and the track builder (road, branches, ramps, surfaces)
 │   ├── cars/                car definitions, arcade physics, AI drivers, collisions, car meshes,
 │   │                        tuning.js (garage parts, prices and their effect)

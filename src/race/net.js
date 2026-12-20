@@ -594,6 +594,7 @@ export class ClientNet {
         else if (id === 'jammer') r.weapons._jamOn(st);                               // steering flipped (own car) + static
         r._hitFx(st, id);
         r._emit('hit', car, id);
+        r._emit('hitBy', car, id, null); // the ticker: the host does not say who threw it
         break;
       }
       case 'b': {

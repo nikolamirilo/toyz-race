@@ -479,6 +479,30 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-uwarn span{position:absolute; top:9%; left:50%; transform:translateX(-50%); display:flex; gap:.5em; align-items:baseline; padding:.3em .9em; border-radius:.5em; background:rgba(9,11,20,.82); border:1px solid var(--uc); white-space:nowrap}
 .tr-uwarn b{font-family:var(--ui); font-weight:700; font-size:.95em; color:#fff}
 .tr-uwarn em{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.2em; color:var(--uc); letter-spacing:.03em}
+/* event ticker (top right, under the times): hits, ultimates, the winner, knockouts */
+.tr-h-ticker{position:absolute; right:calc(1.4em + var(--sar)); bottom:calc(13.2em + var(--sab)); display:flex; flex-direction:column; justify-content:flex-end; align-items:flex-end; gap:.25em; pointer-events:none; max-width:min(28em, 45%)}
+.tr-tick{display:flex; align-items:center; gap:.42em; padding:.24em .65em .22em; border-radius:.45em; background:rgba(9,11,20,.74); border-right:.2em solid rgba(255,255,255,.22); font-family:var(--ui); font-size:.84em; white-space:nowrap; max-width:100%; overflow:hidden; animation:tr-tick var(--d,4200ms) ease-out both}
+.tr-tick b{font-weight:700; color:#fff; overflow:hidden; text-overflow:ellipsis}
+.tr-tick b.me{color:var(--yellow)}
+.tr-tick span{color:var(--muted); font-weight:600}
+.tr-tick em{display:inline-flex; align-items:center; gap:.25em; font-style:normal; font-weight:800; font-size:.9em; letter-spacing:.05em; text-transform:uppercase; color:var(--tc,#9fd8ff)}
+.tr-tick em i{display:inline-grid; width:1.15em; height:1.15em}
+.tr-tick em i svg{width:100%; height:100%}
+@keyframes tr-tick{0%{opacity:0; transform:translateX(.8em)}6%{opacity:1; transform:none}82%{opacity:1}100%{opacity:0}}
+html.tr-touch .tr-h-ticker{bottom:auto; top:calc(var(--tb) + 9.6em + var(--sat))}
+/* highlight replay: a badge top left, the moment's caption, how to skip */
+.tr-replay{position:absolute; inset:0; display:none; flex-direction:column; align-items:flex-start; gap:.35em; padding:calc(7% + 1em + var(--sat)) 1em 0 calc(1.6em + var(--sal)); pointer-events:none}
+.tr-replay.on{display:flex}
+.tr-replay.on > *{animation:tr-rowin .4s ease-out both}
+.tr-replay-tag{display:inline-flex; align-items:center; gap:.5em; padding:.3em .8em .28em .6em; border-radius:.4em; background:#e8304f; color:#fff; font-family:var(--ui); font-weight:800; font-size:.95em; letter-spacing:.22em; text-transform:uppercase}
+.tr-replay-tag i{width:.6em; height:.6em; border-radius:50%; background:#fff; animation:tr-rec 1s steps(2,jump-none) infinite}
+@keyframes tr-rec{0%{opacity:1}100%{opacity:.2}}
+.tr-replay b{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.6em; color:#fff; text-shadow:0 .08em .3em rgba(0,0,0,.8); max-width:30em}
+.tr-replay small{display:flex; align-items:center; gap:.4em; font-family:var(--ui); font-weight:600; font-size:.85em; color:var(--muted); text-shadow:0 .06em .2em rgba(0,0,0,.8)}
+.tr-replay small > span{display:inline-flex; align-items:center; gap:.4em}
+/* cinema bars while the replay plays */
+.tr-replay.on::before, .tr-replay.on::after{content:""; position:absolute; left:0; right:0; height:7%; background:#000}
+.tr-replay.on::before{top:0} .tr-replay.on::after{bottom:0}
 @keyframes tr-uwarn{0%{opacity:0}10%{opacity:1}25%{opacity:.55}40%{opacity:1}80%{opacity:1}100%{opacity:0}}
 @keyframes tr-sq{0%{transform:scaleY(0)}10%{transform:scaleY(1.2)}18%{transform:scaleY(.92)}26%{transform:scaleY(1)}80%{transform:scaleY(1)}100%{transform:scaleY(0)}}
 
@@ -985,6 +1009,43 @@ html.tr-touch .tr-react-row button{min-height:40px}
 .tr-rw-ic .tr-medal{font-size:1.25em}
 .tr-rw-ic .tr-carsvg{width:2.5em; height:auto; filter:drop-shadow(0 .1em 0 rgba(0,0,0,.5))}
 .tr-rw-ic.paint i{width:1.7em; height:1.7em; border-radius:50%; border:.15em solid var(--ink); box-shadow:0 0 0 .1em rgba(255,255,255,.5)}
+.tr-badge.pf{background:#f2f4ff; color:var(--ink); animation:none; transform:none}
+/* the race podium: car, name, time on each step */
+.tr-podium.race{height:9.6em; padding-top:0}
+.tr-podium.race .tr-pod{width:12em}
+.tr-podium.race .tr-pod div{font-size:1.8em}
+.tr-podium.race .tr-pod.p1 div{height:2.2em} .tr-podium.race .tr-pod.p2 div{height:1.6em} .tr-podium.race .tr-pod.p3 div{height:1.15em}
+.tr-pod-car{display:block; margin-bottom:-.1em}
+.tr-pod-car .tr-carimg{width:7.2em; height:4.1em; margin:0}
+.tr-pod-car .tr-carsvg{width:5.4em; height:auto}
+.tr-podium.race .tr-pod small{color:var(--muted); font-variant-numeric:tabular-nums}
+.tr-podium.race .tr-pod.p1 small{color:var(--yellow)}
+/* the race in numbers */
+.tr-res-stats{display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:.35em; margin-top:.6em; padding-top:.55em; border-top:1px solid var(--line)}
+.tr-res-stats > div{display:flex; flex-direction:column; align-items:center; gap:.05em; padding:.3em .2em; border-radius:.5em; background:rgba(255,255,255,.05); animation:tr-rowin .4s ease-out both}
+.tr-res-stats b{font-family:var(--ui); font-weight:800; font-size:1.2em; color:#fff; font-variant-numeric:tabular-nums; white-space:nowrap}
+.tr-res-stats small{font-size:.72em; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap}
+/* the career sequence: XP, level-up, challenges, streak, drops, rank */
+.tr-rw-xp, .tr-rw-rank, .tr-res-rew > .tr-rw-drops{animation:tr-rowin .4s ease-out both}
+.tr-rw-xp{display:flex; align-items:center; gap:.7em; padding:.45em .7em; border-radius:.7em; background:rgba(255,255,255,.06)}
+.tr-rw-lv{flex:none; width:2.1em; height:2.1em; display:grid; place-items:center; border-radius:.5em; background:var(--orange); color:#fff; font-family:var(--ui); font-weight:800; font-size:1em}
+.tr-rw-xpt{flex:1; min-width:0; display:flex; flex-direction:column; gap:.2em}
+.tr-rw-xpt b{font-family:var(--ui); font-weight:800; font-size:.95em; color:#fff}
+.tr-rw-xpt small{font-size:.78em; color:var(--muted); font-weight:600}
+.tr-xpbar{display:block; height:.45em; border-radius:.3em; background:rgba(255,255,255,.12); overflow:hidden}
+.tr-xpbar i{display:block; height:100%; background:linear-gradient(90deg,#ff9a3c,var(--orange)); transform-origin:left; transform:scaleX(var(--b,0)); animation:tr-xpfill 1s cubic-bezier(.3,.8,.3,1) both}
+@keyframes tr-xpfill{from{transform:scaleX(var(--a,0))} to{transform:scaleX(var(--b,0))}}
+.tr-rw-up{background:linear-gradient(90deg,rgba(255,107,26,.3),rgba(255,107,26,.06)); border-color:rgba(255,107,26,.6)}
+.tr-rw-up b{color:#ffb27a}
+.tr-rw-lvbig{display:grid; place-items:center; width:1.9em; height:1.9em; border-radius:50%; background:var(--orange); color:#fff; font-family:var(--ui); font-weight:800}
+.tr-rw-ch{background:linear-gradient(90deg,rgba(110,224,106,.22),rgba(110,224,106,.05)); border-color:rgba(110,224,106,.5)}
+.tr-rw-ch .tr-rw-lvbig{background:var(--green); color:var(--ink)}
+.tr-rw-tick{width:1.9em; height:1.9em; border-radius:50%; background:var(--green); position:relative}
+.tr-rw-tick::after{content:""; position:absolute; left:.62em; top:.36em; width:.45em; height:.85em; border:solid var(--ink); border-width:0 .2em .2em 0; transform:rotate(40deg)}
+.tr-rw-rank{--rc:#9fa8c8}
+.tr-rw-rkic{flex:none; width:1.9em; height:1.9em; display:grid; place-items:center; border-radius:.45em; background:var(--rc); color:var(--ink); font-family:var(--ui); font-weight:800; transform:rotate(45deg) scale(.85)}
+.tr-rw-rkic{font-size:1em}
+.tr-rw-rank.upd small{color:var(--green)} .tr-rw-rank.down small{color:#ff8a8a}
 .tr-table tr.out td{opacity:.55}
 .tr-table tr.out.me td{opacity:1}
 .tr-table td.st{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; letter-spacing:.06em; font-size:.86em}
@@ -1405,6 +1466,15 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-rw-score b{font-size:2.2em}
   .tr-rw, .tr-rw-medal{padding:.3em .5em; gap:.5em}
   .tr-rw-ic{width:2.1em; height:1.8em}
+  .tr-h-ticker{bottom:calc(10em + var(--sab)); right:calc(1em + var(--sar))}
+  html.tr-touch .tr-h-ticker{top:calc(var(--tb) + 6.4em + var(--sat))}
+  .tr-tick{font-size:.74em}
+  .tr-res-stats{gap:.25em; margin-top:.35em; padding-top:.35em}
+  .tr-res-stats > div{padding:.15em .1em}
+  .tr-res-stats b{font-size:.95em}
+  .tr-res-stats small{font-size:.6em; letter-spacing:.02em}
+  .tr-rw-xp{padding:.3em .5em; gap:.5em}
+  .tr-replay b{font-size:1.2em}
 }
 
 /* the very smallest phones (568x320): drop the nice-to-have lines so nothing is cut off */

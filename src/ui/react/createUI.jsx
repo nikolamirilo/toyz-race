@@ -217,6 +217,8 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     ultiBanner(name, color, iconSvg, gold) { hud.ultiBanner(name, color, iconSvg, gold); },
     /** a rival's ultimate reaches the player: who fired it and what, at the screen edge */
     ultiWarn(who, name, color, ms) { hud.ultiWarn(who, name, color, ms); },
+    ticker(parts) { hud.ticker(parts); },
+    replayLabel(caption) { hud.replayLabel(caption); },
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */
     showPause(opts) {
       if (!pause.visible) sync(() => pause.show(opts));

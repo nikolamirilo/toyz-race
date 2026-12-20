@@ -110,6 +110,11 @@ export function powerFor(carId) {
   return POWERS[carId] || FALLBACK;
 }
 
+/** a power by its id (POWERS[car].id), or null */
+export function powerById(id) {
+  return BY_ID[id] || null;
+}
+
 /** the colour of a power, 0xRRGGBB (banners, warnings, boost flames) */
 export function colorOf(id) {
   const P = PT[id];

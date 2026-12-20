@@ -78,6 +78,8 @@ export function createHUD(node, fx) {
     dark: fx.querySelector('.tr-sfx-dark'),
   };
   const ultiEl = fx.querySelector('.tr-ulti');
+  const replayEl = fx.querySelector('.tr-replay');
+  const tickerEl = q('.tr-h-ticker');
   const uwarnEl = fx.querySelector('.tr-uwarn');
   const mudBlobs = Array.from(sfx.mud.children);
   /** class toggle behind a cached value */
@@ -591,6 +593,37 @@ export function createHUD(node, fx) {
     clearTimeout(uwarnEl._t);
     uwarnEl._t = setTimeout(() => uwarnEl.classList.remove('run'), dur);
   }
+  // ---- event ticker: up to four short lines (newest at the bottom), each fading out on its own
+  const TICK_MS = 4200, TICK_MAX = 4;
+  /**
+   * @param {Array<{ t: string, cls?: string, color?: string, icon?: string }>} parts the line, piece by piece:
+   *   cls 'n' = a driver's name ('me' for the player), 'x' = an item or power (in `color`, with an `icon` svg)
+   */
+  function ticker(parts) {
+    if (!tickerEl || !Array.isArray(parts) || !parts.length) return;
+    const line = document.createElement('div');
+    line.className = 'tr-tick';
+    for (const p of parts) {
+      if (!p || !p.t) continue;
+      const el = document.createElement(p.cls === 'x' ? 'em' : p.cls === 'n' || p.cls === 'me' ? 'b' : 'span');
+      if (p.cls === 'me') el.className = 'me';
+      if (p.color) el.style.setProperty('--tc', p.color);
+      if (p.icon) { const ic = document.createElement('i'); ic.innerHTML = p.icon; el.appendChild(ic); }
+      el.appendChild(document.createTextNode(String(p.t)));
+      line.appendChild(el);
+    }
+    line.style.setProperty('--d', TICK_MS + 'ms');
+    tickerEl.appendChild(line);
+    while (tickerEl.children.length > TICK_MAX) tickerEl.firstChild.remove();
+    setTimeout(() => line.remove(), TICK_MS);
+  }
+  /** the replay badge and its caption; null hides it */
+  function replayLabel(caption) {
+    if (!replayEl) return;
+    if (caption == null) { replayEl.classList.remove('on'); return; }
+    replayEl.querySelector('b').textContent = String(caption);
+    retrigger(replayEl, 'on');
+  }
   function screenFx(name, ms) {
     const n = sfx[name];
     if (!n) return;
@@ -631,6 +664,7 @@ export function createHUD(node, fx) {
     clearTimeout(flashTimer2);
     clearTimeout(countTimer);
     flashEl.classList.remove('on', 'out');
+    if (tickerEl) tickerEl.textContent = '';
     countEl.classList.remove('run');
     wrongEl.classList.remove('on');
     last.wrong = false;
@@ -648,6 +682,8 @@ export function createHUD(node, fx) {
     screenFx,
     ultiBanner,
     ultiWarn,
+    ticker,
+    replayLabel,
     powerEl,
     show() {
       if (visible) return;

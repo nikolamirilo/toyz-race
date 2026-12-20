@@ -586,6 +586,19 @@ export class RaceCore {
     };
   }
 
+  /**
+   * Seconds a car still needs to cross the finish line at its current speed (0 once it has finished,
+   * Infinity when it is stopped). Visual only: the photo-finish check.
+   */
+  secondsToLine(car) {
+    const st = this._byCar.get(car);
+    if (!st) return Infinity;
+    if (st.finished) return 0;
+    const left = Math.max(0, this.laps - st.progress) * (this.track.length || 500);
+    const v = Math.hypot(car.vel.x, car.vel.z);
+    return v > 1 ? left / v : Infinity;
+  }
+
   /** Extra: give a car an item directly (tests / cheats). */
   giveItem(car, itemId, level = 1) {
     const st = this._byCar.get(car);
@@ -1484,6 +1497,8 @@ export class RaceCore {
       const u = this._lastUser.get(itemId);
       if (u && this.time - u.at < 25) by = u.st;
     }
+    // for the event ticker and the highlight replay (visual only: nothing here touches the simulation)
+    this._emit('hitBy', victim.car, itemId, by && by !== victim ? by.car : null);
     if (!by || by === victim || by.pup || this.time - by.creditAt < 0.4) return;
     by.creditAt = this.time;
     this.stunts.hit(by);
