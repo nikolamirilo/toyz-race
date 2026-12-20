@@ -51,32 +51,126 @@ function Title({ m }) {
 const onlineNames = (m) => !!(ONLINE && m.online && m.online.state !== 'disabled');
 
 // ================================================================ main
+/** Position of `el` inside `root`, from offsets: unaffected by the stage rotation on phones held upright. */
+function boxIn(el, root) {
+  let x = 0, y = 0;
+  for (let e = el; e && e !== root; e = /** @type {HTMLElement} */ (e.offsetParent)) { x += e.offsetLeft; y += e.offsetTop; }
+  return { l: x, t: y, r: x + el.offsetWidth, b: y + el.offsetHeight, cx: x + el.offsetWidth / 2, cy: y + el.offsetHeight / 2 };
+}
+
+/** Gap between the ranges [a1,a2] and [b1,b2]; 0 when they overlap. */
+const rangeGap = (a1, a2, b1, b2) => Math.max(0, b1 - a2, a1 - b2);
+
+/** The main menu: a hub of tiles. Single Race is the big tile with the player's car; the arrow keys move around the grid. */
 function Main({ m, kit }) {
   const offline = isOffline();
-  const items = [
-    kit.button('race', 'Single Race', 'Pick a track, beat the pack', () => m.pickMode('race'), null, { icon: 'race' }),
-    // Multiplayer needs the relay server: while offline it stays visible but cannot be selected.
-    MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? 'Offline · needs a network connection' : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline, icon: 'mp' }),
+  const hub = useRef(null);
+  const offNote = 'Offline · needs a network connection';
+  const hero = kit.button('race', 'Single Race', 'Pick a track, beat the pack', () => m.pickMode('race'), null, { icon: 'race' });
+  const modes = [
     kit.button('champ', 'Championship', m.tracks.length + ' tracks · points 10-8-6-5-4-3-2-1', () => m.pickMode('championship'), null, { icon: 'champ' }),
     kit.button('elim', 'Elimination', 'Last place is knocked out on a timer', () => m.pickMode('elimination'), null, { icon: 'elim' }),
     kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial'), null, { icon: 'tt' }),
-    // The boards are on the server: like multiplayer, visible but not selectable while offline.
-    onlineNames(m) && kit.button('garage', 'Garage', offline ? 'Offline · needs a network connection' : 'Parts, paint and powers · spend oil drops', () => m.openGarage(), null, { off: offline, skip: isOffline, icon: 'garage' }),
-    ONLINE && m.online && kit.button('boards', 'Leaderboards', offline ? 'Offline · needs a network connection' : 'Fastest laps on every track · race their ghosts', () => m.openBoards(), null, { off: offline, skip: isOffline, icon: 'boards' }),
+    // Multiplayer needs the relay server: while offline it stays visible but cannot be selected.
+    MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? offNote : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline, icon: 'mp' }),
+  ].filter(Boolean);
+  const wide = [
+    // The garage and the boards are on the server: like multiplayer, visible but not selectable while offline.
+    onlineNames(m) && kit.button('garage', 'Garage', offline ? offNote : 'Parts, paint and powers', () => m.openGarage(), null, { off: offline, skip: isOffline, icon: 'garage' }),
+    ONLINE && m.online && kit.button('boards', 'Leaderboards', offline ? offNote : 'Fastest laps · race their ghosts', () => m.openBoards(), null, { off: offline, skip: isOffline, icon: 'boards' }),
+  ].filter(Boolean);
+  const small = [
     kit.button('options', 'Options', 'Sound, graphics, driver', () => m.openOptions('main'), null, { icon: 'options' }),
     kit.button('controls', 'Controls', 'Keys and pickups', () => m.openControls('main'), null, { icon: 'controls' }),
-  ].filter(Boolean);
+  ];
+  const items = [hero, ...modes, ...wide, ...small];
+
+  // Arrow keys: the nearest usable tile in that direction, by distance along the arrow plus three times the sideways
+  // gap. Nothing that way: stay put.
+  const step = (dir) => () => {
+    const root = hub.current;
+    const cur = root && root.querySelector('[data-nav="' + m.nav.index + '"]');
+    if (!cur) return false;
+    const a = boxIn(cur, root);
+    let best = -1, bestScore = Infinity;
+    root.querySelectorAll('[data-nav]').forEach((el) => {
+      const i = +el.getAttribute('data-nav');
+      if (i === m.nav.index || !m.nav.usable(items[i])) return;
+      const b = boxIn(el, root);
+      let along, side, drift;
+      if (dir === 'left' || dir === 'right') {
+        along = dir === 'right' ? b.l - a.r : a.l - b.r;
+        side = rangeGap(a.t, a.b, b.t, b.b);
+        drift = Math.abs(b.cy - a.cy);
+      } else {
+        along = dir === 'down' ? b.t - a.b : a.t - b.b;
+        side = rangeGap(a.l, a.r, b.l, b.r);
+        drift = Math.abs(b.cx - a.cx);
+      }
+      if (along < -2) return;
+      const score = Math.max(0, along) + side * 3 + drift * 0.05;
+      if (score < bestScore) { bestScore = score; best = i; }
+    });
+    if (best >= 0) m.nav.focus(best);
+    return true;
+  };
+  for (const it of items) Object.assign(it, { up: step('up'), down: step('down'), left: step('left'), right: step('right') });
   useItems(m, items);
+
+  const car = m.cars[m.carIndex()];
+  let art = null;
+  if (car) {
+    const list = m.paintsOf(car);
+    const id = m.paintId(car.id);
+    const wp = list.find((x) => x.id === id && x.color) || { color: car.color, accent: car.accent };
+    let url = null;
+    try { url = typeof car.thumb === 'function' ? car.thumb(wp.color, wp.accent) : null; } catch (e) { url = null; }
+    art = url ? <img className="tr-carimg" src={url} alt="" draggable={false} /> : <CarSvg color={wp.color} />;
+  }
+  const at = (it) => items.indexOf(it);
+  const modeStyle = (k) => {
+    const last = k === modes.length - 1 && modes.length % 2 === 1;
+    return { gridRow: 1 + Math.floor(k / 2), gridColumn: last ? '2 / 4' : 2 + (k % 2) };
+  };
   return (
-    <Screen name="main" cls="tr-left">
-      <div className="tr-side">
-        <Logo />
-        <div className="tr-list">
-          {items.map((it, i) => <Item key={it.id} it={it} i={i} nav={m.nav} />)}
+    <Screen name="main" cls="tr-hubscr">
+      <div className="tr-wordmark" role="img" aria-label="Toyz Race">TOYZ <span>RACE</span></div>
+      <div className="tr-hub" ref={hub}>
+        <HubTile it={hero} i={at(hero)} nav={m.nav} cls="tr-tile-hero" style={{ gridRow: '1 / 3', gridColumn: 1 }}>
+          <div className="tr-tile-art">{art}</div>
+          <div className="tr-tile-bar">
+            <small>Quick play</small>
+            <b>{hero.label}</b>
+            <span className="tr-tile-s">{hero.sub}{car ? ' · ' + car.name : ''}</span>
+            <span className="tr-tile-play"><MenuIcon name="play" />Play</span>
+          </div>
+        </HubTile>
+        {modes.map((it, k) => <HubTile key={it.id} it={it} i={at(it)} nav={m.nav} cls="tr-tile-mode" style={modeStyle(k)} />)}
+        <div className={cx('tr-hub-low', !wide.length && 'solo')}>
+          {wide.map((it) => <HubTile key={it.id} it={it} i={at(it)} nav={m.nav} cls={cx('tr-tile-wide', wide.length === 1 && 'span')} />)}
+          <div className="tr-hub-small">
+            {small.map((it) => <HubTile key={it.id} it={it} i={at(it)} nav={m.nav} cls="tr-tile-small" />)}
+          </div>
         </div>
       </div>
-      <Hints list={[[['↑', '↓'], 'Select'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
+      <Hints list={[[['↑', '↓', '←', '→'], 'Move'], [['ENTER'], 'Open'], [['ESC'], 'Back']]} />
     </Screen>
+  );
+}
+
+/** One hub tile: icon, label and line of detail, or custom children (the hero). */
+function HubTile({ it, i, nav, cls, style = undefined, children = null }) {
+  const b = nav.bind(it, i);
+  return (
+    <div className={cx('tr-tile', cls, it.off && 'tr-off', b.focused && 'tr-focus')} data-nav={i} style={style}
+      role="button" aria-label={it.label} onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
+      {children || (
+        <>
+          <span className="tr-tile-ic"><MenuIcon name={it.icon} /></span>
+          <span className="tr-tile-t"><b>{it.label}</b><span className="tr-tile-s">{it.sub}</span></span>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -763,7 +857,7 @@ function StatsBar({ m }) {
   return (
     <>
       <div className="tr-pill tr-pill-driver" title="Driver">
-        <span className="tr-pill-ic tr-c-driver"><MenuIcon name="driver" /></span>
+        <span className="tr-pill-av" aria-hidden="true">{(m.settings.playerName || 'P').trim().charAt(0).toUpperCase() || 'P'}</span>
         <span><small>Driver</small><b>{m.settings.playerName}</b></span>
       </div>
       {sum ? (
