@@ -17,7 +17,10 @@
 //     { t:'ping', n }                          -> { t:'pong', n }
 //     { t:'leave' }
 //     { t:'quick', name, meta, auth?, mode? }  Quick race: join the oldest open public room of `mode` ('casual' |
-//                                              'ranked') with a seat free, or open one and become its host. A party
+//                                              'ranked' | 'battle' | 'cup') with a seat free, or open one and become
+//                                              its host. 'cup' is the weekend cup: open on Saturday and Sunday (UTC),
+//                                              four races on set tracks, the room keeps the points (room.quick.cup)
+//                                              and nobody joins once its first race started. A party
 //                                              leader brings the party: its other members get 'party-go'.
 //                                              A public room starts QUICK_WAIT_MS after it opens (sooner once full);
 //                                              its host starts the race when room.quick.startsIn runs out. When the
@@ -27,6 +30,7 @@
 //     { t:'hello', auth }                      be online for friends   -> 'presence' with every friend's status
 //     { t:'friends' }                          the friend list changed: read it again
 //     { t:'invite', to }                       (from a room socket) ask friend `to` into this room -> 'invited'
+//                                              (also a rival: someone the player raced before, for a rematch)
 //     { t:'party-invite', to }                 ask friend `to` into the party (the sender leads it)
 //     { t:'party-join', leader }               take an invite
 //     { t:'party-leave' }
@@ -35,7 +39,10 @@
 //     { t:'error', code:'unknown'|'full'|'bad', message }   (join/host failed; socket is closed after)
 //                                              A room with `locked: true` (race running) still takes joins: the game
 //                                              makes a late joiner a spectator until the next race.
-//     { t:'peers', peers }                     [{ id, name, isHost, meta }] host first, join order
+//     { t:'peers', peers }                     [{ id, name, isHost, meta, pid, tag }] host first, join order
+//                                              pid: the profile id of a player with a token; tag: their crew's tag
+//     { t:'cup', final, standings, you }       a cup race was counted. standings: [{ name, points, isBot, pid }];
+//                                              final: the fourth race, then you: { place, trophy, best, xp, drops }
 //     { t:'room', room }
 //     { t:'msg', type, data, from }
 //     { t:'pong', n }
@@ -54,6 +61,7 @@
 //     { t:'party-error', message }
 import os from 'node:os';
 import { WebSocketServer } from 'ws';
+import { cupOf, cupPoints, CUP_RACES, CUP_LAPS } from '../src/online/extras.js';
 
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I / O
 export const MAX_MEMBERS = 8;
@@ -68,7 +76,9 @@ const RANKED_START = 1000;
 /** players in a party, the leader included */
 export const PARTY_MAX = 4;
 /** what this relay does beyond rooms (GET /mp/info): the hosted relay (cloud/) has none of it */
-export const RELAY_FEATURES = ['quick', 'presence', 'party'];
+export const RELAY_FEATURES = ['quick', 'presence', 'party', 'battle', 'cup', 'rematch'];
+/** a cup counts only when its races took at least this long per lap (as a match pays, server/api.js) */
+const CUP_MS_PER_LAP = 12000;
 const HOLD_MS = 15000; // a seat kept for a party member on its way in
 const INVITE_MS = 60000; // a party invite can be taken for this long
 
@@ -134,7 +144,8 @@ function cleanObj(o) {
  *   authenticate?: (token: string) => Promise<{ id: string, name: string } | null>,
  *   onResult?: (result: any) => Promise<{ matchId: number, rewards: { playerId: string, drops: number, balance: number }[] } | null>,
  *   friendsOf?: (playerId: string) => Promise<string[]>, ratingOf?: (playerId: string) => Promise<number>,
- *   quickWaitMs?: number, quickFullMs?: number }} [opts]
+ *   rivalOf?: (a: string, b: string) => Promise<boolean>, onCup?: (cup: any) => Promise<any[]>, cupOf?: () => ReturnType<typeof cupOf>,
+ *   quickWaitMs?: number, quickFullMs?: number, cupTimeScale?: number }} [opts]  cupTimeScale: tests (0: a cup counts however short)
  * @returns {{ wss: WebSocketServer, rooms: Map<string, any>, close(): void, path: string, parties: Map<string, any>, online: Map<string, any> }}
  */
 export function attachRelay(httpServer, opts = {}) {
@@ -143,6 +154,7 @@ export function attachRelay(httpServer, opts = {}) {
   const maxMembers = opts.maxMembers ?? MAX_MEMBERS;
   const quickWait = opts.quickWaitMs ?? QUICK_WAIT_MS;
   const quickFull = opts.quickFullMs ?? QUICK_FULL_MS;
+  const cupNow = opts.cupOf || (() => cupOf());
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024, perMessageDeflate: false });
   /**
@@ -151,7 +163,7 @@ export function attachRelay(httpServer, opts = {}) {
    * seats kept for party members on their way in (player id -> until).
    * @type {Map<string, { code: string, members: any[], state: import('../src/types/relay-protocol.js').RoomState,
    *   race?: { startedAt: Date, members: Map<string, any>, reported: boolean } | null,
-   *   pub?: { mode: string, createdAt: number, startsAt: number } | null, held?: Map<string, number> }>}
+   *   pub?: { mode: string, createdAt: number, startsAt: number, rating?: number, ratings?: number[], cup?: any } | null, held?: Map<string, number> }>}
    */
   const rooms = new Map();
   let nextId = 1;
@@ -173,13 +185,19 @@ export function attachRelay(httpServer, opts = {}) {
   const send = (ws, obj) => {
     if (ws.readyState === OPEN) ws.send(JSON.stringify(obj));
   };
-  const peersOf = (room) => room.members.map((m) => ({ id: m.id, name: m.name, isHost: m.isHost, meta: m.meta }));
+  // (pid and tag only for a player with a profile: a room without profiles looks as it always did)
+  const peersOf = (room) => room.members.map((m) => ({ id: m.id, name: m.name, isHost: m.isHost, meta: m.meta, ...(m.pid ? { pid: m.pid } : {}), ...(m.tag ? { tag: m.tag } : {}) }));
   /** the room state as the players see it: a public room adds its Quick race info (the server owns that part) */
   const roomOut = (room) => {
     if (!room.pub) return room.state;
     const startsIn = room.state.locked ? null : Math.max(0, room.pub.startsAt - Date.now());
-    return { ...room.state, quick: { mode: room.pub.mode, startsIn, seats: QUICK_SEATS } };
+    const c = room.pub.cup;
+    const cup = c ? { weekend: c.weekend, name: c.name, tracks: c.tracks, laps: CUP_LAPS, race: c.race, races: CUP_RACES, standings: cupStandings(c), final: c.final || null } : undefined;
+    return { ...room.state, quick: { mode: room.pub.mode, startsIn, seats: QUICK_SEATS, cup } };
   };
+  /** a cup's table: most points first; level on points, the better place in the last race */
+  const cupStandings = (c) => [...c.points.values()].sort((a, b) => b.points - a.points || a.last - b.last)
+    .map((x) => ({ name: x.name, points: x.points, isBot: x.isBot, pid: x.playerId || null }));
   const heldSeats = (room) => {
     if (!room.held) return 0;
     const now = Date.now();
@@ -256,14 +274,17 @@ export function attachRelay(httpServer, opts = {}) {
       .then(() => opts.authenticate(token))
       .catch(() => null)
       .then(async (who) => {
-        // the name everyone sees is the profile's, whatever the client sent
-        if (who && m.room && who.name && who.name !== m.name) {
-          m.name = cleanName(who.name);
-          broadcast(m.room, { t: 'peers', peers: peersOf(m.room) });
-        }
         if (who && !m.gone) {
           m.pid = who.id;
           m.pname = cleanName(who.name);
+          m.tag = typeof who.tag === 'string' && /^[A-Z0-9]{2,4}$/.test(who.tag) ? who.tag : null;
+        }
+        // the name everyone sees is the profile's, whatever the client sent; the profile id and crew tag go with it
+        if (who && m.room) {
+          if (who.name) m.name = cleanName(who.name);
+          broadcast(m.room, { t: 'peers', peers: peersOf(m.room) });
+        }
+        if (who && !m.gone) {
           if (!online.has(who.id)) online.set(who.id, new Set());
           online.get(who.id).add(m);
           if (m.room && m.room.held) m.room.held.delete(who.id);
@@ -407,10 +428,12 @@ export function attachRelay(httpServer, opts = {}) {
         roomCode: room.code, startedAt: race.startedAt, trackId: String(msg.trackId || '').slice(0, 32),
         laps: num(msg.laps), difficulty: num(msg.difficulty), hostId: hostWho ? hostWho.id : null, entries,
         ranked: !!(room.pub && room.pub.mode === 'ranked'),
+        mode: (room.pub ? room.pub.mode === 'battle' : msg.mode === 'battle') ? 'battle' : 'race',
       });
     } catch (err) {
       console.warn('[relay] could not save a match:', err && err.message ? err.message : err);
     }
+    if (room.pub && room.pub.cup) await cupRace(room, entries).catch((err) => console.warn('[relay] cup:', err && err.message ? err.message : err));
     if (!saved) return;
     for (const r of saved.rewards || []) {
       for (const x of room.members) {
@@ -418,6 +441,43 @@ export function attachRelay(httpServer, opts = {}) {
         if (who && who.id === r.playerId) send(x.ws, { t: 'reward', matchId: saved.matchId, drops: r.drops, balance: r.balance, career: r.career || null, rank: r.rank || null });
       }
     }
+  }
+
+  /** One race of a cup is over: add its points; after the last race the cup is saved and a new one starts in the room. */
+  async function cupRace(room, entries) {
+    const c = room.pub.cup;
+    if (!c.race) { c.startedAt = Date.now(); c.final = null; }
+    entries.forEach((e, i) => {
+      const key = e.playerId ? 'p:' + e.playerId : (e.isBot ? 'b:' : 'h:') + e.name;
+      const row = c.points.get(key) || { playerId: e.playerId || null, name: e.name, isBot: e.isBot, points: 0, last: 99 };
+      row.name = e.playerId ? nameOf(e.playerId) : e.name; // a profile's own name, whatever the host called the car
+      row.points += cupPoints(i + 1, e.finished || e.estimated);
+      row.last = i + 1;
+      c.points.set(key, row);
+    });
+    c.race++;
+    const standings = cupStandings(c);
+    const final = c.race >= CUP_RACES;
+    /** @type {any[]} */
+    let paid = [];
+    if (final) {
+      // only a cup that took as long as four races take is saved
+      const real = Date.now() - c.startedAt >= CUP_RACES * CUP_LAPS * CUP_MS_PER_LAP * (opts.cupTimeScale ?? 1);
+      if (real && opts.onCup) {
+        paid = (await opts.onCup({ weekend: c.weekend, roomCode: room.code, standings: standings.map((x) => ({ playerId: x.pid, name: x.name, points: x.points })) }).catch((err) => {
+          console.warn('[relay] could not save a cup:', err && err.message ? err.message : err);
+          return [];
+        })) || [];
+      }
+      c.final = standings;
+      c.race = 0;
+      c.points = new Map();
+    }
+    for (const x of room.members) {
+      const you = final && x.pid ? paid.find((r) => r.playerId === x.pid) || null : null;
+      send(x.ws, { t: 'cup', final, race: final ? CUP_RACES : c.race, standings, you });
+    }
+    broadcast(room, { t: 'room', room: roomOut(room) });
   }
 
   function enter(m, room, msg, identified = false) {
@@ -442,10 +502,16 @@ export function attachRelay(httpServer, opts = {}) {
     const who = m.who ? await m.who : null;
     m.quicking = false;
     if (m.room || m.gone || m.ws.readyState !== OPEN) return;
-    const mode = msg.mode === 'ranked' ? 'ranked' : 'casual';
-    if (mode === 'ranked' && !who) {
-      send(m.ws, { t: 'error', code: 'bad', message: 'Ranked needs a driver name.' });
+    const mode = ['ranked', 'battle', 'cup'].includes(msg.mode) ? msg.mode : 'casual';
+    if ((mode === 'ranked' || mode === 'cup') && !who) {
+      send(m.ws, { t: 'error', code: 'bad', message: (mode === 'cup' ? 'The weekend cup' : 'Ranked') + ' needs a driver name.' });
       m.ws.close(4000, 'no profile');
+      return;
+    }
+    const cup = mode === 'cup' ? cupNow() : null;
+    if (cup && !cup.open) {
+      send(m.ws, { t: 'error', code: 'bad', message: 'The weekend cup is open on Saturday and Sunday.' });
+      m.ws.close(4000, 'cup closed');
       return;
     }
     // Ranked: rooms of players near one's own rating; the window widens the longer a room has waited
@@ -460,6 +526,7 @@ export function attachRelay(httpServer, opts = {}) {
     let room = null;
     for (const r of rooms.values()) {
       if (!r.pub || r.pub.mode !== mode || r.state.locked) continue;
+      if (r.pub.cup && (r.pub.cup.race > 0 || r.pub.cup.weekend !== cup.weekend)) continue; // a cup takes nobody once it started
       if (r.members.length + heldSeats(r) + seats > QUICK_SEATS) continue;
       if (!near(r)) continue;
       if (!room || r.pub.createdAt < room.pub.createdAt) room = r;
@@ -467,6 +534,7 @@ export function attachRelay(httpServer, opts = {}) {
     if (!room) {
       const now = Date.now();
       room = { code: newCode(), members: [], state: {}, race: null, pub: { mode, createdAt: now, startsAt: now + quickWait, rating, ratings: [] }, held: new Map() };
+      if (cup) room.pub.cup = { weekend: cup.weekend, name: cup.name, tracks: cup.tracks, race: 0, points: new Map(), final: null, startedAt: 0 };
       rooms.set(room.code, room);
     }
     const until = Date.now() + HOLD_MS;
@@ -585,8 +653,11 @@ export function attachRelay(httpServer, opts = {}) {
       case 'invite': {
         if (!room || !m.who || tooSoon(m, 'invite', 1000)) return;
         const to = String(msg.to ?? '');
-        m.who.then((who) => {
-          if (!who || !m.room || !isFriend(who.id, to)) return send(m.ws, { t: 'invited', to, ok: false });
+        m.who.then(async (who) => {
+          // a friend, or someone raced before (a rematch)
+          let can = !!who && !!m.room && isFriend(who.id, to);
+          if (!can && who && m.room && opts.rivalOf) can = await opts.rivalOf(who.id, to).catch(() => false);
+          if (!can || !m.room) return send(m.ws, { t: 'invited', to, ok: false });
           let ok = false;
           for (const x of presenceSockets(to)) {
             send(x.ws, { t: 'invite', from: { id: who.id, name: m.pname || m.name }, code: m.room.code });

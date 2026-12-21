@@ -67,9 +67,11 @@ function isRelayPath(url, relayPath) {
  * `api`: the object from createApi() (server/api.js); without it /api answers 404.
  * @param {{ root?: string, relayPath?: string, multiplayer?: boolean, api?: { handle: (req: any, res: any) => boolean,
  *   authenticate?: (token: string) => Promise<any>, recordMatch?: (result: any) => Promise<any>,
- *   friendIds?: (playerId: string) => Promise<string[]>, ratingOf?: (playerId: string) => Promise<number> } | null }} [opts]
+ *   friendIds?: (playerId: string) => Promise<string[]>, ratingOf?: (playerId: string) => Promise<number>,
+ *   rivalOf?: (a: string, b: string) => Promise<boolean>, recordCup?: (cup: any) => Promise<any[]> } | null,
+ *   relay?: Record<string, any> | null }} [opts]  `relay`: more options for the relay (tests)
  */
-export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = MULTIPLAYER, api = null } = {}) {
+export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = MULTIPLAYER, api = null, relay: relayOpts = null } = {}) {
   const distDir = path.resolve(root || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist'));
 
   const server = http.createServer((req, res) => {
@@ -148,7 +150,9 @@ export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = 
   });
 
   // With the API the relay saves races to the match history and pays their drops (server/api.js recordMatch).
-  const online = api && api.authenticate ? { authenticate: api.authenticate, onResult: api.recordMatch, friendsOf: api.friendIds, ratingOf: api.ratingOf } : {};
+  const online = api && api.authenticate
+    ? { authenticate: api.authenticate, onResult: api.recordMatch, friendsOf: api.friendIds, ratingOf: api.ratingOf, rivalOf: api.rivalOf, onCup: api.recordCup, ...(relayOpts || {}) }
+    : { ...(relayOpts || {}) };
   const relay = multiplayer ? attachRelay(server, { path: relayPath, ...online }) : null;
   // Nothing else speaks websocket here: refuse other upgrade paths instead of leaving them hanging.
   // With multiplayer off that is every upgrade, including /mp.
