@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Batch, QuadSoup, makeRng, canvasTex, col, disposeObject } from './util.js';
 import * as TX from './textures.js';
+import { addLife } from './life.js';
 
 const TAU = Math.PI * 2;
 export const ROAD_BASE_Y = 0.12;
@@ -1797,6 +1798,7 @@ export function createTrack(def) {
 
   def.decorate(ctx); // theme: lights, sky, ground, scenery, obstacle visuals
   const kickables = buildKickables(ctx);
+  addLife(ctx); // the start-line crowd and each map's moving things (looks only)
   const ramps = ctx.ramps;
 
   for (const m of ctx.batch.build(ctx.mats, ctx.flags)) ctx.group.add(m);
