@@ -55,9 +55,11 @@ const itemIndex = (item) => (item ? ITEMS.indexOf(item) : -1);
 const itemIdIndex = (id) => ITEMS.findIndex((it) => it.id === id);
 const POWER_IDS = new Set(Object.keys(POWERS).map((k) => POWERS[k].id).concat(['surge']));
 /** 'h' / 'b' events: the item index, plus the power id when a signature power did it */
-const hitEvent = (kind, st, id) => {
+const hitEvent = (kind, st, id, by = -1) => {
   const i = itemIdIndex(id);
-  return i < 0 && POWER_IDS.has(id) ? [kind, st.index, i, id] : [kind, st.index, i];
+  const e = i < 0 && POWER_IDS.has(id) ? [kind, st.index, i, id] : [kind, st.index, i];
+  if (by >= 0) { if (e.length === 3) e.push(0); e.push(by); } // who did it (optional, appended: older clients ignore it)
+  return e;
 };
 
 // ======================================================================================================== host
@@ -111,12 +113,17 @@ export class HostNet {
       case 'finish': { const st = r._byCar.get(a); if (st) this._event(['f', st.index, b | 0, tnum(st.finishTime)]); break; }
       case 'pickup': { const st = r._byCar.get(a); if (st) this._event(['p', st.index, itemIndex(b)]); break; }
       case 'fire': { const st = r._byCar.get(a); if (st) this._event(['u', st.index, itemIndex(b)]); break; }
-      case 'hit': { const st = r._byCar.get(a); if (st) this._event(hitEvent('h', st, b)); break; }
+      case 'hit': { const st = r._byCar.get(a), bs = c ? r._byCar.get(c) : null; if (st) this._event(hitEvent('h', st, b, bs ? bs.index : -1)); break; }
       case 'block': { const st = r._byCar.get(a); if (st) this._event(hitEvent('b', st, b)); break; }
       case 'special': { const st = r._byCar.get(a); if (st) this._event(['k', st.index]); break; }
       case 'explode': if (a) this._event(['e', r2(a.x), r2(a.y), r2(a.z)]); break;
       case 'tow': { const st = r._byCar.get(a), tg = r._byCar.get(b); if (st && tg) this._event(['t', st.index, tg.index, r2(c || 0)]); break; }
       case 'squash': { const st = r._byCar.get(a); if (st) this._event(['Q', st.index]); break; }
+      case 'bomb': {
+        const st = r._byCar.get(a), fr = c ? r._byCar.get(c) : null;
+        if (st) this._event(['B', st.index, r2(b || 0), fr ? fr.index : -1, st.bombLevel >= 2 ? 2 : 1]);
+        break;
+      }
       default:
     }
   }
@@ -171,6 +178,8 @@ export class HostNet {
       for (const x of W.puddles) if (!x.dying) p.push([x.id, r2(x.x), r2(x.y), r2(x.z)]);
       if (p.length) m.p = p;
     }
+    const y = W.thrown.snapshot();
+    if (y) m.y = y;
     if (this.recent.length) m.e = this.recent.map((x) => x.e);
     if (this.n % SLOW_EVERY === 1) {
       m.q = this.seq;
@@ -179,6 +188,7 @@ export class HostNet {
         st.lapsDone, itemIndex(st.item), st.shieldTime > 0 ? r1(st.shieldTime) : 0,
         st.finished ? tnum(st.finishTime) : -1, tnum(st.bestLap), tnum(st.lastLap), r3(st.lapStart), st.human ? 1 : 0,
         st.shrinkTime > 0 ? r1(st.shrinkTime) : 0, st.towTarget ? st.towTarget.index : -1, st.towTime > 0 ? r1(st.towTime) : 0,
+        st.bombTime > 0 ? r1(st.bombTime) : 0,
       ]);
     }
     if (this.finalMsg) m.o = this.finalMsg;
@@ -477,7 +487,7 @@ export class ClientNet {
       }
     }
     if (r.pickups && m.pk) r.pickups.setMask(m.pk);
-    r.weapons.sync(m.r, m.m, m.p, c);
+    r.weapons.sync(m.r, m.m, m.p, c, m.y);
     if (Array.isArray(m.s)) this._slow(m);
     if (m.o) this._final(m.o);
   }
@@ -516,6 +526,11 @@ export class ClientNet {
             if (st.towTarget !== tg) r.weapons._latch(st, tg, a[10]);
             else st.towTime = Math.min(ITEM_TUNING.zaptow.time, a[10]);
           } else if (st.towTarget && st.towTime > 0.3) r.weapons._unlatch(st);
+        }
+        // tick bomb (newer hosts): adopt a bomb whose event got lost, drop one the host no longer has
+        if (a.length >= 12 && fin(a[11])) {
+          if (a[11] > 0 && !(st.bombTime > 0)) r.weapons.thrown.bombOn(st, a[11], null, null);
+          else if (!(a[11] > 0) && st.bombTime > 0.6) r.weapons.thrown.bombOff(st, false);
         }
       }
       if (a[3] >= 0 && !st.finished) r._clientFinish(st, 0, a[3]);
@@ -592,9 +607,11 @@ export class ClientNet {
         const id = item ? item.id : POWER_IDS.has(e[4]) ? e[4] : 'rocket';
         if (id === 'shockcloud') r.weapons._shrink(st, ITEM_TUNING.shockcloud.time); // zapped small
         else if (id === 'jammer') r.weapons._jamOn(st);                               // steering flipped (own car) + static
+        else if (id === 'tickbomb' && st.bombMesh) r.weapons.thrown.bombOff(st, true); // the bomb on this car went off
         r._hitFx(st, id);
         r._emit('hit', car, id);
-        r._emit('hitBy', car, id, null); // the ticker: the host does not say who threw it
+        const bi = e[5], bySt = Number.isInteger(bi) && bi >= 0 && bi !== st.index ? r.states[bi] : null;
+        r._emit('hitBy', car, id, bySt ? bySt.car : null); // who did it, when the host says (the ticker, the ultimate's result)
         break;
       }
       case 'b': {
@@ -618,6 +635,11 @@ export class ClientNet {
         break;
       }
       case 'Q': r.weapons._squash(st, ITEM_TUNING.bigpaw.squash); r._emit('squash', car); break;
+      case 'B': { // a tick bomb stuck on this car (thrown, or bumped over from car e[4])
+        const time = num(e[3]), from = fin(e[4]) && e[4] >= 0 ? S[e[4] | 0] : null;
+        if (time > 0) r.weapons.thrown.bombOn(st, Math.min(5, time), from, undefined, e[5] === 2 ? 2 : 1);
+        break;
+      }
       case 't': {
         const tg = fin(e[3]) ? S[e[3] | 0] : null, time = num(e[4]);
         if (!tg || tg === st || !(time > 0)) return;
@@ -633,7 +655,10 @@ export class ClientNet {
         if (slow > 0) { const k = 1 - Math.min(0.9, slow); car.vel.x *= k; car.vel.z *= k; }
         if (ix || iz) car.applyImpulse(_v.set(Math.max(-30, Math.min(30, ix)), 0, Math.max(-30, Math.min(30, iz))));
         if (launch > 0) car.launch(Math.min(16, launch));
-        if (boost > 0) car.boostTime = Math.max(car.boostTime || 0, Math.min(5, boost));
+        if (boost > 0) {
+          if (typeof car.addBoost === 'function') car.addBoost(Math.min(5, boost));
+          else car.boostTime = Math.max(car.boostTime || 0, Math.min(5, boost));
+        }
         // newer fields (absent / non-numeric → 0 → ignored)
         const slowTime = num(e[10]), slowFactor = num(e[11]), kick = num(e[12]);
         if (slowTime > 0 && slowFactor > 0 && slowFactor < 1) {

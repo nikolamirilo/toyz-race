@@ -428,9 +428,9 @@ section(`A. full 2-lap race on ${TRACK_A}: 3 humans + 4 bots, latency ${LAT_MIN 
 }
 
 // ============================================================================== B. directed scenario
-section('B. items, effects, shield, respawn, dropRemote (kitchen, 5 laps, 3 humans + 2 bots)');
+section('B. items, effects, shield, respawn, dropRemote (kitchen, 6 laps, 3 humans + 2 bots)');
 {
-  const S = new Session({ trackId: 'kitchen', laps: 5, bots: 2, seed: 5 }); // (5 laps: the item checks take most of 4)
+  const S = new Session({ trackId: 'kitchen', laps: 6, bots: 2, seed: 5 }); // (6 laps: the item checks take most of 5)
   const H = S.host.race;
   S.run((s) => s.sims.length === 3 && s.sims.every((x) => x.race.state === 'racing'), 30);
   const sa = S.sim('A'), sb = S.sim('B');
@@ -506,6 +506,18 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 5 laps, 3 huma
   for (const m of H.weapons.marbles) m.life = 0;
   wait(1);
   ok(B.weapons.puddles.length === 0 && B.weapons.marbles.length === 0, 'goo / marble: removed on clients when removed on the host');
+  // throwables: replicated as shots, gone everywhere when they end on the host
+  for (const id of ['firecracker', 'spintwins', 'boomerang']) { fireTest(id, 'shots', id); wait(4.6); }
+  ok(H.weapons.shots.length === 0 && A.weapons.shots.length === 0 && B.weapons.shots.length === 0, 'throwables: gone on the host and both clients after they ended');
+  { // a tick bomb on a client's car: shown on both clients, goes off as a hit on the owner's real car
+    clearImmune();
+    const nHit = evCount('A', 'hit', (c, id) => c === A.player && id === 'tickbomb');
+    H.weapons.thrown.bombOn(hA, 1.6, null, hB, 1);
+    ok(until(() => A._pst.bombTime > 0 && !!A._pst.bombMesh && B.states[iA].bombTime > 0 && !!B.states[iA].bombMesh, 1), 'tick bomb: on the carrier and on the other client');
+    ok(until(() => evCount('A', 'hit', (c, id) => c === A.player && id === 'tickbomb') > nHit, 3), 'tick bomb: goes off on the owner\'s car');
+    ok(until(() => !A._pst.bombMesh && !B.states[iA].bombMesh && !(hA.bombTime > 0), 2), 'tick bomb: gone everywhere after the blast');
+  }
+  wait(1.5);
   {
     const nBoostA = evCount('A', 'boost', (c) => c === A.player), nBoostB = evCount('B', 'boost', (c) => c === B.cars[iA]);
     A.player.boostTime = 0;

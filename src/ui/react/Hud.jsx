@@ -96,7 +96,9 @@ export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ funct
         <div className="tr-sfx tr-sfx-squash"><i /><i /></div>
         <div className="tr-sfx tr-sfx-flash" />
         <div className="tr-sfx tr-sfx-dark"><i /></div>
-        <div className="tr-uwarn"><span><b /><em /></span></div>
+        <div className="tr-uwarn"><span><i>Hit by</i><b /><em /></span></div>
+        <div className="tr-ures"><span><i /><em /><b /></span></div>
+        <div className="tr-umarks">{times(8, (i) => <i key={i} />)}</div>
         <div className="tr-ulti"><span className="tr-ulti-ic" /><span className="tr-ulti-tx"><small>Ultimate</small><b /></span></div>
         <div className="tr-replay"><span className="tr-replay-tag"><i />Replay</span><b /><small><span className="tr-if-keys"><span className="tr-key">ENTER</span>skip</span><span className="tr-if-touch">Tap to skip</span></small></div>
         <div className="tr-h-count" />

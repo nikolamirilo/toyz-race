@@ -217,6 +217,12 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     ultiBanner(name, color, iconSvg, gold) { hud.ultiBanner(name, color, iconSvg, gold); },
     /** a rival's ultimate reaches the player: who fired it and what, at the screen edge */
     ultiWarn(who, name, color, ms) { hud.ultiWarn(who, name, color, ms); },
+    /** the player was hit by a rival's ultimate: a flash in its colour, "hit by <who> · <power>" */
+    ultiHit(who, name, color, ms) { hud.ultiHit(who, name, color, ms); },
+    /** what the player's ultimate did, e.g. ('Black Hole', 'caught 3 cars'), under the banner */
+    ultiResult(name, text, color, iconSvg, ms) { hud.ultiResult(name, text, color, iconSvg, ms); },
+    /** markers on the cars the player's ultimate hit: [{ x, y (0..1 of the screen), color, edge, a (rad) }] */
+    ultiMarks(list) { hud.ultiMarks(list); },
     ticker(parts) { hud.ticker(parts); },
     replayLabel(caption) { hud.replayLabel(caption); },
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */

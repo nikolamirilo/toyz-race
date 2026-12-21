@@ -377,7 +377,8 @@ ok(['zaptow', 'shockcloud', 'pogo'].every((id) => ITEMS.some((i) => i.id === id)
   for (let i = 0; i < 60; i++) {
     d.race.update(DT, null);
     pulled = Math.max(pulled, d.player.speed);
-    if (!(st.towMesh.visible && Math.abs(st.towMesh.scale.z - d.player.pos.distanceTo(d.target.pos)) < 0.5)) beamOk = false;
+    const bm = st.towMesh.userData && st.towMesh.userData.beam; // (from the roof magnet's poles to the pulled car)
+    if (!(st.towMesh.visible && bm && Math.abs(bm.scale.z + 0.6 - d.player.pos.distanceTo(d.target.pos)) < 1.5)) beamOk = false;
   }
   ok(pulled > 0.2, 'tow: the car is pulled toward the target without throttle (speed ' + pulled.toFixed(2) + ')');
   ok(beamOk, 'tow: beam spans the two cars');
@@ -553,12 +554,12 @@ ok(['zaptow', 'shockcloud', 'pogo'].every((id) => ITEMS.some((i) => i.id === id)
 { // weighting
   let n = 0; const rnd = () => ((n = (n * 1664525 + 1013904223) >>> 0) / 4294967296);
   const tally = (pos) => { const c = {}; for (let i = 0; i < 20000; i++) { const it = pickItemFor(pos, 8, rnd); c[it.id] = (c[it.id] || 0) + 1; } return c; };
-  const lead = tally(1), last = tally(8);
-  ok(lead.shield > last.shield * 2 && lead.glue > last.glue * 2, 'leaders get more defensive items');
-  ok(last.turbo > lead.turbo * 2 && last.rocket > lead.rocket * 2, 'back markers get more turbo / rockets');
-  ok(ITEMS.every((i) => (lead[i.id] > 0 || i.id === 'bigpaw') && last[i.id] > 0), 'every item obtainable everywhere (the leader never gets the Big Paw)');
-  ok(lead.shockcloud < 20000 * 0.015 && last.shockcloud > lead.shockcloud * 8, `storm is rare at the front (${lead.shockcloud} vs ${last.shockcloud} of 20000)`);
-  ok(last.zaptow > lead.zaptow * 2 && lead.pogo > 1000 && last.pogo > 800, 'tow beam favours the pack, pogo everywhere');
+  const lead = tally(1), last = tally(8), mid = tally(4);
+  const live = ITEMS.filter((i) => !i.retired), even = (c, ids) => { const m = 20000 / ids.length; return ids.every((id) => c[id] > m * 0.85 && c[id] < m * 1.15); };
+  ok(even(last, live.map((i) => i.id)) && even(mid, live.map((i) => i.id)), 'every item equally likely behind the leader');
+  const fromFront = live.filter((i) => !['rocket', 'firecracker', 'spintwins', 'boomerang', 'zaptow', 'shockcloud', 'bigpaw', 'jammer'].includes(i.id)).map((i) => i.id);
+  ok(even(lead, fromFront) && Object.keys(lead).every((id) => fromFront.includes(id)), 'the leader: an even pick of the items that work from the front');
+  ok(!lead.marble && !last.marble, 'the retired Mega Marble never comes out of a crate');
   const pct = (c) => ITEMS.map((i) => i.id + ' ' + ((c[i.id] / 200) | 0) + '%').join(', ');
   console.log('  odds 1st of 8: ' + pct(lead) + '\n  odds 4th of 8: ' + pct(tally(4)) + '\n  odds 8th of 8: ' + pct(last));
 }
@@ -1087,6 +1088,36 @@ section('feel: hoops');
 }
 
 // ------------------------------------------------------------------ F8. air crates + item levels
+section('nitro levels (real car)');
+{
+  const cars = await import('../cars/index.js');
+  const C = await import('../cars/car.js');
+  const car = new cars.Car(cars.CARS[0].id);
+  const base = car._top(false);
+  car.addBoost(1.2);
+  const t1 = car._top(true);
+  ok(car.boostLevel === 1 && car.boostTime === 1.2, 'a nitro on nothing: level 1');
+  car.addBoost(1.0);
+  const t2 = car._top(true);
+  ok(car.boostLevel === 2 && car.boostTime === 1.2, 'a nitro on a running nitro: level 2, the time topped up, never cut');
+  car.addBoost(2.4);
+  const t3 = car._top(true);
+  ok(car.boostLevel === 3 && car.boostTime === 2.4, 'a third: level 3 with the time refilled');
+  car.addBoost(1);
+  ok(car.boostLevel === C.NITRO_MAX && C.NITRO_MAX === 3, 'level 3 is the top');
+  ok(base < t1 && t1 < t2 && t2 < t3, `faster with every level (${base.toFixed(1)} → ${t1.toFixed(1)} → ${t2.toFixed(1)} → ${t3.toFixed(1)})`);
+  car.boostMul = 3;
+  ok(car.boostScale <= C.NITRO_CAP, 'a power boost on level 3 stays under the cap');
+  car.boostMul = 1; car.boostLevel = 0; car.boostTime = 0.8;
+  car.addBoost(1);
+  ok(car.boostLevel === 1, 'a nitro on a drift / start boost starts at level 1');
+  const mt = mocks.makeMockTrack({ pickups: false }), ms = mt.sample(0.1);
+  car.placeAt(mt.at(0.1, 0), Math.atan2(ms.tangent.x, ms.tangent.z), mt);
+  car.boostTime = 0.01; car.boostLevel = 3;
+  car.update(0.02, mt);
+  ok(car.boostTime === 0 && car.boostLevel === 0, 'the level resets when the boost runs out');
+}
+
 section('feel: air crates, item levels');
 {
   const f = feel({ laps: 99 }, (track) => {

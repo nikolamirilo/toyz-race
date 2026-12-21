@@ -1,4 +1,4 @@
-// Toyz Race — item definitions + position-weighted item roulette.
+// Toyz Race — item definitions + the item roulette (every item equally likely).
 
 export const ITEMS = [
   {
@@ -15,9 +15,9 @@ export const ITEMS = [
   },
   {
     id: 'glue',
-    name: 'Goo Blob',
-    icon: '🟢',
-    description: 'Drops a sticky puddle behind you. Anyone who drives through it spins out.',
+    name: 'Oil Slick',
+    icon: '🛢️',
+    description: 'Pours a slick of black oil behind you. Anyone who drives through it spins out.',
   },
   {
     id: 'pulse',
@@ -30,6 +30,8 @@ export const ITEMS = [
     name: 'Mega Marble',
     icon: '🔮',
     description: 'A giant glass marble that rolls down the track, bouncing off the walls.',
+    // no longer handed out (its slot stays: item indices are a network wire format)
+    retired: true,
   },
   {
     id: 'shield',
@@ -70,8 +72,8 @@ export const ITEMS = [
   },
   {
     id: 'jumbo',
-    name: 'Jumbo Juice',
-    icon: '🧃',
+    name: 'Super Size',
+    icon: '⬆️',
     description: 'Grow huge for a few seconds: nothing can hurt you and every car you touch is flicked aside.',
   },
   {
@@ -85,6 +87,31 @@ export const ITEMS = [
     name: 'Remote Jammer',
     icon: '📡',
     description: 'Scrambles the radio of the racer ahead so their steering is back to front for a moment.',
+  },
+  // ---- throwables (throwables.js)
+  {
+    id: 'spintwins',
+    name: 'Spin Twins',
+    icon: '🔵',
+    description: 'Two charged orbs spin round each other up the road and burst in the pack: every car nearby spins out and slows down.',
+  },
+  {
+    id: 'firecracker',
+    name: 'Firecracker Fan',
+    icon: '🧨',
+    description: 'Three firecrackers in a spread. Each one pops the first car it reaches.',
+  },
+  {
+    id: 'boomerang',
+    name: 'Boomerang',
+    icon: '🪃',
+    description: 'Curves out ahead and comes back to you, clipping cars on the way out and on the way back.',
+  },
+  {
+    id: 'tickbomb',
+    name: 'Tick Bomb',
+    icon: '💣',
+    description: 'Sticks to the car ahead and goes off three seconds later. Its driver can pass it on by bumping another car.',
   },
 ];
 
@@ -129,50 +156,48 @@ export const ITEM_TUNING = {
   glider: { time: 2.6, time2: 3.8, hop: 7, airBonus: 1.6, airLift: 3.5, landBoost: 0.8 },
   // jammer: car.steerFlip for `time` s on the car ahead within `range` (road distance); level 2: the two cars ahead
   jammer: { time: 1.5, range: 45, fizzleBoost: 0.7 },
+  // spin twins: fly up the road (homing on the car ahead) and burst within `trigger` of a car or when `life` runs out;
+  // every car within `radius` spins (`spin` s), hops (`hop`) and loses `slow` of its speed
+  spintwins: { speed: 58, life: 3.2, turn: 2.6, trigger: 6, radius: 11, radius2: 15, spin: 1.2, hop: 3.2, slow: 0.5, push: 3 },
+  // firecrackers: `count` (level 2: `count2`) in a fan `fan` rad apart; each pops the first car it reaches
+  firecracker: { count: 3, count2: 5, fan: 0.13, speed: 62, life: 2.4, turn: 1.6, spin: 0.85, launch: 3, impulse: 3 },
+  // boomerang: `out` s up the road (swinging `swing` units to one side), then home on the thrower; each car is hit
+  // once per leg. Level 2: a pair, one swinging to each side.
+  boomerang: { speed: 56, out: 1.1, life: 4.2, turn: 3.0, back: 6.0, swing: 5, spin: 0.9, launch: 2.5, impulse: 4, catch: 2.6 },
+  // tick bomb: thrown at the car ahead (the car behind when leading); stuck on, it goes off after `fuse` (level 2:
+  // `fuse2` and a wider `splash2`). Bumping another car passes it on with the time that is left (at least `minLeft`,
+  // which stays below `pass`, the wait before it can be passed again, so a bomb always goes off); never straight back.
+  tickbomb: { speed: 64, life: 2.5, turn: 7, fuse: 3, fuse2: 2.4, minLeft: 0.6, pass: 0.8, spin: 1.2, launch: 7, splash: 4.5, splash2: 7, splashSpin: 0.7, splashPush: 6 },
 };
 
 export const MAX_SLOW_TIME = 2.5;   // fairness: a slow-down that still lets the driver steer lasts at most this long
 export const SLOW_GRACE = 2.5;      // s after a slow-down ended during which the car can not be slowed again
 
-const _w = new Float32Array(ITEMS.length);
+/** items that only work on a car in front: never handed to the race leader */
+const NEEDS_AHEAD = new Set(['rocket', 'firecracker', 'spintwins', 'boomerang', 'zaptow', 'shockcloud', 'bigpaw', 'jammer']);
+/** items that need another car somewhere in the race */
+const NEEDS_COMPANY = new Set(['tickbomb']);
+
+const _pick = new Int32Array(ITEMS.length);
 
 /**
- * Weighted random item. `position` is 1-based, leaders get defensive items, back markers get turbo / rockets.
- * opts.pool: optional array of item ids the roulette is limited to (multiplayer passes ORIGINAL_ITEM_IDS);
- * opts.exclude: optional array of ids left out (an air crate never gives a pogo).
+ * Random item, every item equally likely wherever the car is. Items that could do nothing are left out: ones aimed
+ * at a car in front for the leader (`position` 1), ones that need company in a race of one.
+ * opts.pool: optional array of item ids the roulette is limited to (race twists, air crates);
+ * opts.exclude: optional array of ids left out. Uses exactly one `rnd()` call.
  */
 export function pickItemFor(position, total, rnd = Math.random, opts) {
-  const rel = total > 1 ? (position - 1) / (total - 1) : 0.5; // 0 = leader, 1 = last
-  const mid = 1 - Math.abs(2 * rel - 1);
-  const company = total > 1;
-  _w[0] = 0.35 + 1.7 * rel; // rocket
-  _w[1] = 0.55 + 1.7 * rel; // turbo
-  _w[2] = 1.5 - 1.05 * rel; // glue
-  _w[3] = 0.55 + 0.8 * mid; // pulse
-  _w[4] = 0.75 + 0.45 * rel; // marble
-  _w[5] = 1.5 - 1.15 * rel; // shield
-  _w[6] = 0.2 + 0.7 * rel + 0.6 * mid; // tow beam: needs somebody ahead
-  _w[7] = 0.03 + 1.25 * rel * rel; // storm: punishes the cars in front, so (almost) never for the leaders
-  _w[8] = 0.6; // pogo
-  _w[9] = company && position > 1 ? 0.12 + 0.9 * rel : 0; // big paw: goes for the leader, so NEVER for the leader
-  _w[10] = 0.95 - 0.55 * rel; // blocks: a road block is a leader's tool
-  _w[11] = 0.35 + 0.75 * mid + 0.25 * rel; // jumbo: for the brawl in the pack
-  _w[12] = 0.5 + 0.35 * rel; // glider
-  _w[13] = company ? 0.15 + 0.6 * rel + 0.5 * mid : 0; // jammer: needs somebody ahead
+  const alone = !(total > 1), leader = alone || position <= 1;
   const pool = opts && opts.pool, exclude = opts && opts.exclude;
-  let sum = 0;
-  for (let i = 0; i < _w.length; i++) {
-    const id = ITEMS[i].id;
-    if ((pool && pool.indexOf(id) < 0) || (exclude && exclude.indexOf(id) >= 0)) _w[i] = 0;
-    sum += _w[i];
+  let n = 0;
+  for (let i = 0; i < ITEMS.length; i++) {
+    const it = ITEMS[i], id = it.id;
+    if (it.retired) continue;
+    if ((pool && pool.indexOf(id) < 0) || (exclude && exclude.indexOf(id) >= 0)) continue;
+    if ((leader && NEEDS_AHEAD.has(id)) || (alone && NEEDS_COMPANY.has(id))) continue;
+    _pick[n++] = i;
   }
-  if (!(sum > 0)) return (pool && pool.length && ITEM_BY_ID[pool[0]]) || ITEMS[1];
-  let r = rnd() * sum, last = 0;
-  for (let i = 0; i < _w.length; i++) {
-    if (!(_w[i] > 0)) continue;
-    last = i;
-    r -= _w[i];
-    if (r <= 0) return ITEMS[i];
-  }
-  return ITEMS[last];
+  const r = rnd();
+  if (!n) return (pool && pool.length && ITEM_BY_ID[pool[0]]) || ITEMS[1];
+  return ITEMS[_pick[Math.min(n - 1, (r * n) | 0)]];
 }

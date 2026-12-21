@@ -1492,11 +1492,15 @@ export class RaceCore {
     u.at = this.time;
   }
 
+  /** who did it: the car passed in, else the last car that used this item / power (rockets, oil and the like do not say) */
+  _attacker(itemId, by) {
+    if (by) return by;
+    const u = this._lastUser.get(itemId);
+    return u && this.time - u.at < 25 ? u.st : null;
+  }
+
   _credit(victim, itemId, by) {
-    if (!by) {
-      const u = this._lastUser.get(itemId);
-      if (u && this.time - u.at < 25) by = u.st;
-    }
+    by = this._attacker(itemId, by);
     // for the event ticker and the highlight replay (visual only: nothing here touches the simulation)
     this._emit('hitBy', victim.car, itemId, by && by !== victim ? by.car : null);
     if (!by || by === victim || by.pup || this.time - by.creditAt < 0.4) return;
@@ -1615,7 +1619,8 @@ export class RaceCore {
       if (launchVy > 0) car.launch(launchVy);
     }
     this._hitFx(st, itemId);
-    this._emit('hit', car, itemId);
+    by = this._attacker(itemId, by);
+    this._emit('hit', car, itemId, by && by !== st ? by.car : null);
     this._credit(st, itemId, by);
     return 1;
   }
@@ -1644,7 +1649,8 @@ export class RaceCore {
     // remote human's car: the owner applies the cap to the real thing
     if (st.pup && this._net) this._net.effect(st, itemId, 0, 0, 0, 0, 0, 0, time, st.slowFactor, 0);
     this._hitFx(st, itemId);
-    this._emit('hit', car, itemId);
+    by = this._attacker(itemId, by);
+    this._emit('hit', car, itemId, by && by !== st ? by.car : null);
     this._credit(st, itemId, by);
     return 1;
   }
@@ -1696,7 +1702,7 @@ export class RaceCore {
       this.fx.burst(p.x, p.y + 0.6, p.z, 10, 5, 0.35, 0.4, 0.08, 0.5, 0.75, 1.0, 1, 0, 2, 0.5, this.random);
       return;
     }
-    this.fx.burst(p.x, p.y + 0.6, p.z, 20, 9, 0.5, 0.5, 0.08, c ? 1.0 : 0.5, c ? 0.9 : 1.0, c ? 0.4 : 0.3, 1, 10, 1, 0.7, this.random);
+    this.fx.burst(p.x, p.y + 0.6, p.z, 20, 9, 0.5, 0.5, 0.08, c ? 1.0 : 0.05, c ? 0.9 : 0.05, c ? 0.4 : 0.07, 1, 10, 1, 0.7, this.random); // oil: black
   }
 
   /** Nearest car ahead on the road within `maxFrac` of a lap (lapped cars count), or null. */

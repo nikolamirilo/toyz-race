@@ -8,6 +8,14 @@ export const GRAVITY = 30;
 export const BOOST_TOP = 1.35;      // top speed multiplier while boosting
 export const BOOST_ACCEL = 1.8;     // acceleration multiplier while boosting
 export const BOOST_PAD_TIME = 1.2;
+// nitro levels: a nitro (turbo item, arrow pad, ultimate boost) that lands while a nitro is running goes up a level.
+// NITRO_POWER[level] scales the boost's extra speed and acceleration (level 0 = a drift / start boost: as level 1);
+// the scale times a power's own boostMul stays under NITRO_CAP.
+export const NITRO_MAX = 3;
+export const NITRO_POWER = [1, 1, 1.45, 1.9];
+export const NITRO_CAP = 2.2;
+/** flame colours per nitro level (level 0 and 1: the car's own flame) */
+export const NITRO_COLORS = [0, 0x3fa8ff, 0xb050ff, 0xfff0b0];
 const MAX_DT = 1 / 30;
 const WALL_RESTITUTION = 0.3;
 const OBSTACLE_RESTITUTION = 0.4;
@@ -139,6 +147,7 @@ export class Car {
     // ---- inputs set by the race / items before update() (CONTRACT-FEEL.md 1.2) ----
     this.draft = 0;              // 0..1 slipstream: top speed x (1 + 0.09 draft), acceleration x (1 + 0.3 draft)
     this.boostMul = 1;           // strength of the running boost; back to 1 when boostTime reaches 0
+    this.boostLevel = 0;         // nitro level 1..NITRO_MAX of the running boost (0: none, or a drift / start boost)
     this.steerFlip = 0;          // s; steering inverted while > 0
     this.glideTime = 0;          // s; airborne: low gravity, capped sink, full steering. Zeroed on landing
     this.massMul = 1;            // x def.mass in resolveCarCollisions
@@ -218,9 +227,26 @@ export class Car {
   /** height above the ground (road or ramp surface) under the car */
   get height() { return this.pos.y - this._groundY; }
 
+  /** the running boost's strength: the power's multiplier times the nitro level's (capped) */
+  get boostScale() {
+    const k = (this.boostMul > 0 ? this.boostMul : 1) * NITRO_POWER[this.boostLevel > NITRO_MAX ? NITRO_MAX : this.boostLevel | 0];
+    return k > NITRO_CAP ? NITRO_CAP : k;
+  }
+
+  /**
+   * A nitro: `time` s of boost (topped up, never cut short). On top of a running nitro it goes up a level
+   * (NITRO_MAX at most); on top of nothing, or of a drift / start boost, it is level 1.
+   */
+  addBoost(time) {
+    const on = this.boostTime > 0.05 && this.boostLevel >= 1;
+    this.boostLevel = on ? Math.min(NITRO_MAX, this.boostLevel + 1) : 1;
+    if (!(this.boostTime >= time)) this.boostTime = time;
+    return this.boostLevel;
+  }
+
   _top(boosting) {
     let top = this.def.topSpeed * (this.perf > 0 ? this.perf : 1) * (1 + 0.09 * clamp(+this.draft || 0, 0, 1));
-    if (boosting) top *= 1 + (BOOST_TOP - 1) * this.boostMul * (this.def.boostPower || 1);
+    if (boosting) top *= 1 + (BOOST_TOP - 1) * this.boostScale * (this.def.boostPower || 1);
     const sf = this.surface;
     if (sf && sf.drag > 0 && this.onGround) top *= 1 - Math.min(0.9, sf.drag) * (boosting ? 0.5 : 1);
     return top;
@@ -233,7 +259,7 @@ export class Car {
     this.speed = 0; this.sideSpeed = 0; this.slip = 0; this.yawRate = 0; this._yawT = 0; this.steerAngle = 0;
     this._vy = 0; this.onGround = true; this.airTime = 0; this._lipT = -1;
     this._wallGap = 1; this._obsGap = 1;
-    this.boostTime = 0; this.spinTime = 0; this._spinVis = 0;
+    this.boostTime = 0; this.boostLevel = 0; this.spinTime = 0; this._spinVis = 0;
     this.wallHit = 0; this.drifting = false; this.carHit = 0; this.landed = 0;
     this._pitch = 0; this._bodyRoll = 0; this._bodyPitch = 0; this._squash = 0; this._squashVel = 0;
     this._padIndex = -1; this._rampIndex = -1; this.rampJump = 0;
@@ -303,9 +329,9 @@ export class Car {
       else this._spinVis += Math.sign(target - this._spinVis) * step;
     }
     const boosting = this.boostTime > 0;
-    const bm = boosting ? (this.boostMul > 0 ? this.boostMul : 1) : 0;
+    const bm = boosting ? this.boostScale : 0;
     if (boosting) this.boostTime = Math.max(0, this.boostTime - dt);
-    if (!(this.boostTime > 0)) this.boostMul = 1;
+    if (!(this.boostTime > 0)) { this.boostMul = 1; this.boostLevel = 0; }
     if (this.glideTime > 0) this.glideTime = Math.max(0, this.glideTime - dt);
     const gliding = !this.onGround && this.glideTime > 0;
     if (this._wobble > 0) this._wobble = Math.max(0, this._wobble - dt);
@@ -537,7 +563,7 @@ export class Car {
           }
         }
         if (inside >= 0 && inside !== this._padIndex) {
-          if (this.boostTime < BOOST_PAD_TIME) this.boostTime = BOOST_PAD_TIME;
+          this.addBoost(BOOST_PAD_TIME);
           this.boostPadHit = true;
         }
         this._padIndex = inside;
@@ -812,6 +838,7 @@ export class Car {
       else this._spinVis += Math.sign(target - this._spinVis) * step;
     }
     if (this.boostTime > 0) this.boostTime = Math.max(0, this.boostTime - dt);
+    if (!(this.boostTime > 0)) this.boostLevel = 0;
     const c = this.controls;
     const steerIn = this.spinTime > 0 ? 0 : clamp(+c.steer || 0, -1, 1);
     this.steerAngle += clamp(steerIn - this.steerAngle, -12 * dt, 12 * dt);

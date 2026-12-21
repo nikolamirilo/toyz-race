@@ -20,7 +20,7 @@ export const desert = {
   startFrac: 0.45,
   waypoints: [[-125, -60, 0], [60, -61.5, 0], [118, -28, 1], [126, 32, 3], [76, 66, 4], [22, 42, 2], [-22, 66, 1], [-82, 62, 3], [-132, 12, 1]],
   humps: [{ at: 0.5, h: 1.4, len: 26 }],
-  road: { style: 'flagstone', fallback: 0xcfae7a, roughness: 0.9 },
+  road: { style: 'asphalt', extra: 'sand', base: '#5e5850', edge: '#f4ead2', dash: '#f2b632', fallback: 0x5e5850, roughness: 0.92 },
   kerb: [0xb5562f, 0xf4e6c8],
   wall: { height: 1.2, block: 2.8, palette: STONE, top: [0xeed6a4, 0xe6cc96, 0xf2ddb0], skirt: STONE_D },
   chevronCurvature: 1 / 30,

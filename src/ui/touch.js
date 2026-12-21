@@ -7,6 +7,9 @@
 //
 // Steering is two buttons, steer is -1 | 0 | 1: the car goes straight unless a steer button is held.
 
+import { itemArtSvg } from './itemArt.js';
+import { powerIconSvg, ITEM_COLOR } from './gameIcons.js';
+
 const GROUP = { left: 'steer', right: 'steer', gas: 'pedal', brake: 'pedal', drift: 'drift', fire: 'fire', special: 'special' };
 const SLIDES = { steer: true, pedal: true };
 
@@ -171,7 +174,10 @@ export function createTouchControls(node, { handlers, getSettings, getAutoGas, i
       const key = item ? (item.id || item.name || '?') + (level === 2 ? '+' : '') : '';
       if (key === itemKey) return;
       itemKey = key;
-      itemIc.textContent = item ? item.icon || '?' : '';
+      const art = item ? itemArtSvg(item.id) : '';
+      if (art) itemIc.innerHTML = art;
+      else itemIc.textContent = item ? item.icon || '?' : '';
+      itemBtn.style.setProperty('--ic', (item && ITEM_COLOR[item.id]) || '#ffd23f');
       itemBtn.classList.toggle('empty', !item);
       itemBtn.classList.toggle('lvl2', !!item && level === 2);
     },
@@ -191,10 +197,11 @@ export function createTouchControls(node, { handlers, getSettings, getAutoGas, i
         powerReady = ready;
         powerBtn.classList.toggle('ready', ready);
       }
-      const ic = (special && special.icon) || '★';
+      const ic = (special && (special.id || special.icon)) || '★';
       if (ic !== powerIcon) {
         powerIcon = ic;
-        powerIc.textContent = ic;
+        if (special && special.id) powerIc.innerHTML = powerIconSvg(special.id);
+        else powerIc.textContent = ic;
       }
     },
     /** in the air the Drift button is the trick button */

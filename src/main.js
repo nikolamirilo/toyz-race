@@ -3,6 +3,7 @@ import { TRACKS, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh, setCarDetail, setCarShadows, refreshCarMaterials } from './cars/index.js';
 import { createWheelBatch } from './cars/wheelbatch.js';
+import { NITRO_COLORS } from './cars/car.js';
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
@@ -19,7 +20,8 @@ import { REACTIONS, reactionKey } from './ui/reactions.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
 import { powerFor, colorOf, powerById } from './race/powers.js';
-import { powerIconSvg, itemIconSvg, ITEM_COLOR } from './ui/gameIcons.js';
+import { powerIconSvg, ITEM_COLOR } from './ui/gameIcons.js';
+import { itemArtSvg } from './ui/itemArt.js';
 import { createReplay } from './core/replay.js';
 import { createPerf } from './core/perf.js';
 import { createFrameCap } from './core/framecap.js';
@@ -35,6 +37,8 @@ const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 const MAX_STEP = 1 / 60;
 const DRIFT_TIERS = carsModule.DRIFT_TIERS || [0.6, 1.3, 2.2];
 const TIER_COLORS = [TRAIL_COLORS.boost, TRAIL_COLORS.tier1, TRAIL_COLORS.tier2, TRAIL_COLORS.tier3];
+/** camera kick for the player when they launch something (item id -> punch strength) */
+const THROWN_KICK = { rocket: 0.55, firecracker: 0.45, spintwins: 0.4, boomerang: 0.3, tickbomb: 0.35 };
 // every car shows its signature power on the select screen
 for (const c of CARS) c.power = powerFor(c.id);
 // 3D portraits for the car-select tiles (made when a tile first needs one)
@@ -55,7 +59,7 @@ const canvas = document.getElementById('game');
 const renderer = createRenderer(canvas);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1500);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.2, 1500); // (near 0.2: more depth precision far away)
 const gameCam = new GameCamera(camera);
 const gfx = createGraphics(renderer, scene, camera);
 // VITE_RELAY_URL: relay on another origin (e.g. game on Vercel, relay on Cloudflare); unset = this page's origin.
@@ -334,6 +338,7 @@ function startRace(config) {
   // the highlight replay: every car's transform, and the moments worth seeing again (src/core/replay.js)
   game.recorder = mode === 'timetrial' ? null : createReplay(race.cars.length);
   game.moments = { ults: [], myHits: [] };
+  ultFx.run = null; ultFx.marks.length = 0; if (ui.ultiMarks) ui.ultiMarks(null);
   game.photoAt = 0;
   applyLooks(race);
   game.paint = paint;
@@ -538,7 +543,11 @@ function wireRace(race) {
       popup(`${it ? it.name.toUpperCase() : 'ITEM'} x2`, { kind: 'bonus' });
     }
   });
-  race.on('fire', (car) => { const v = distVolume(car); if (v > 0.05) audio.play('fire', { volume: v }); });
+  race.on('fire', (car, item) => {
+    const v = distVolume(car);
+    if (v > 0.05) audio.play('fire', { volume: v });
+    if (car === race.player && THROWN_KICK[item]) { gameCam.punch(THROWN_KICK[item] * 0.5); gameCam.addShake(THROWN_KICK[item] * 0.5); } // a kick on launch
+  });
   race.on('hit', (car, itemId) => {
     const v = distVolume(car);
     if (v > 0.05) audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: v });
@@ -600,7 +609,7 @@ function wireMoments(race) {
   const who = (car) => ({ t: nameOf(car), cls: you(car) ? 'me' : 'n' });
   const what = (id) => {
     const it = ITEMS.find((x) => x.id === id);
-    if (it) return { t: it.name, cls: 'x', color: ITEM_COLOR[id], icon: itemIconSvg(id) };
+    if (it) return { t: it.name, cls: 'x', color: ITEM_COLOR[id], icon: itemArtSvg(id) };
     const p = powerById(id);
     return { t: p ? p.name : 'Power', cls: 'x', color: hexCss(colorOf(id)), icon: powerIconSvg(id) };
   };
@@ -767,7 +776,7 @@ function wireFeel(race, me) {
     if (v > 0.05) play('special', { volume: v });
     const id = power && power.id, col = colorOf(id), name = power && power.name ? power.name : 'Power';
     if (me(car)) {
-      if (car === race.player) game.stats.ults++;
+      if (car === race.player) { game.stats.ults++; ultStart(race, car, power); }
       // the wind-up: the camera pushes in, the name in its colour across the screen (gold with the Gold ultimate)
       if (ui.ultiBanner) ui.ultiBanner(name, col, powerIconSvg(id), car === race.player && lookParts(myLook()).gold);
       else popup(name.toUpperCase() + '!', { kind: 'boost' });
@@ -783,8 +792,17 @@ function wireFeel(race, me) {
     const reach = id === 'blackout' ? Infinity : id === 'swarm' ? 70 : id === 'predator' ? 80 : 35;
     if (d < reach) ui.ultiWarn(String(car.name || ''), name, col, id === 'blackout' ? 1500 : 1800);
   });
-  race.on('blackout', (car, secs) => {
+  race.on('hitBy', (victim, id, by) => {
+    ultHit(race, victim, id, by);
+    // a rival's ultimate got the player: a flash in its colour with what and who
+    if (me(victim) && by && by !== victim && !isItemId(id) && ui.ultiHit) {
+      const p = powerById(id);
+      ui.ultiHit(String(by.name || ''), p ? p.name : 'Ultimate', colorOf(id), 1600);
+    }
+  });
+  race.on('blackout', (car, secs, by) => {
     if (!me(car)) return;
+    if (by && ui.ultiHit) ui.ultiHit(String(by.name || ''), 'Blackout', colorOf('blackout'), 1500);
     const ms = Math.round((secs || 4) * 1000);
     screenFx('dark', ms);
     game.darkUntil = performance.now() + ms;
@@ -1424,7 +1442,7 @@ function resume() {
 const ui = createUI(document.getElementById('ui-root'), {
   tracks: TRACKS,
   cars: CARS,
-  items: ITEMS,
+  items: ITEMS.filter((it) => !it.retired),
   progress,
   online,
   presence,
@@ -1621,6 +1639,17 @@ function skidColorFor(surface) {
   }
   return c;
 }
+/** a car's nitro went up a level (2 or 3): the player hears and feels it */
+function nitroUp(c, lvl) {
+  const race = game.race;
+  if (!race || c !== race.player) return;
+  popup('NITRO x' + lvl, { kind: 'boost' });
+  audio.play('drift-boost', { tier: lvl });
+  gameCam.punch(lvl >= 3 ? 1.1 : 0.8);
+  gameCam.addShake(lvl >= 3 ? 0.35 : 0.2);
+  haptics.pulse(lvl >= 3 ? 0.7 : 0.5, 90);
+}
+
 function updateCarFx(race, dt) {
   for (const c of race.cars) {
     if (c.mesh && c.mesh.visible === false) { skids.track(c, 0); trails.emit(c, 0, 0, dt); continue; }
@@ -1632,11 +1661,20 @@ function updateCarFx(race, dt) {
       else if (slip > 3.5) mark = Math.min(1, (slip - 3.5) / 6);
       else if (c.surface && c.surface.kind === 'sand') mark = 0.35; // ruts even without sliding
     }
-    skids.track(c, mark, skidColorFor(c.surface));
+    let markCol = skidColorFor(c.surface);
+    if (c._oily > 0) { // drove through an Oil Slick: black tyre marks for a moment
+      c._oily -= dt;
+      if (c.onGround && Math.abs(c.speed) > 2) { mark = Math.max(mark, 0.5 + 0.5 * Math.min(1, c._oily)); markCol = 0x060607; }
+    }
+    skids.track(c, mark, markCol);
     let str = 0, col = c.lookTrail || TRAIL_COLORS.boost;
+    const lvl = c.boostTime > 0 ? c.boostLevel | 0 : 0;
+    if (lvl >= 2 && lvl > (c._nitroSeen | 0)) nitroUp(c, lvl); // a nitro on a nitro: the next level
+    c._nitroSeen = lvl;
     if (c.boostTime > 0) {
       str = Math.min(1, 0.55 + c.boostTime * 0.6) * Math.min(1, Math.abs(c.speed) / (top * 0.5));
       if (c._trailColor) col = c._trailColor;
+      if (lvl >= 2) { col = NITRO_COLORS[Math.min(3, lvl)]; str = Math.min(1, str * 1.2 + 0.15); }
     } else {
       c._trailColor = 0;
       const tier = c.driftTier | 0;
@@ -1655,8 +1693,92 @@ let dtSmooth = 1 / 60;
 let lastFrameAt = 0;
 let time = 0;
 
+// ---------------------------------------------------------------- what the player's ultimate did
+// The caster sees a line under the banner ("Black Hole · caught 3 cars"), updated with every car it gets, and a marker
+// over each car it hit (an arrow at the screen edge when that car is behind). With no car hit: the places gained.
+const ULT_WINDOW = 5;
+const ULT_VERB = {
+  blackhole: 'caught', swarm: 'stung', predator: 'bit', earthquake: 'shook', mudfling: 'splattered', scorchmarks: 'burned',
+  sparkblink: 'zapped', neondrift: 'spun out', lidslam: 'swallowed', crumbplough: 'shoved', tripleskip: 'thumped', grumpystomp: 'thumped',
+  slipstreamlance: 'blew aside', needledart: 'blew aside', sugarrush: 'bumped', balloonhop: 'bumped', mirage: 'fooled',
+};
+const ULT_SELF = new Set(['mirage', 'balloonhop', 'sugarrush', 'zoomies', 'surge']); // mainly about the caster: no "nobody in reach"
+const ultFx = { run: null, marks: [] };
+const _um = new THREE.Vector3();
+let _itemIds = null;
+const isItemId = (id) => (_itemIds || (_itemIds = new Set(ITEMS.map((x) => x.id)))).has(id);
+const carsWord = (n) => n + (n === 1 ? ' car' : ' cars');
+
+function ultStart(race, car, power) {
+  const id = power && power.id;
+  if (!id) return;
+  const st = race.states.find((s) => s.car === car);
+  ultFx.run = { id, name: power.name || 'Power', color: colorOf(id), icon: powerIconSvg(id), t0: race.time, until: race.time + ULT_WINDOW,
+    pos0: st ? st.position : 0, hit: new Set(), shown: false };
+  if (id === 'blackout') {
+    // it reaches everyone at once: say how many are in the dark
+    let n = 0;
+    for (const o of race.states) if (o.car !== car && !o.finished && !o.eliminated) n++;
+    ultFx.run.blackout = n;
+  }
+}
+
+function ultHit(race, victim, id, by) {
+  const r = ultFx.run;
+  if (!r || by !== race.player || victim === by || isItemId(id) || race.time > r.until || r.hit.has(victim)) return;
+  r.hit.add(victim);
+  const verb = ULT_VERB[r.id] || 'hit';
+  if (ui.ultiResult) ui.ultiResult(r.name, verb + ' ' + carsWord(r.hit.size), r.color, r.icon, 2600);
+  r.shown = true;
+  ultFx.marks.push({ car: victim, until: race.time + 2.6, color: r.color });
+  if (ultFx.marks.length > 8) ultFx.marks.shift();
+}
+
+function updateUltFx(race) {
+  const r = ultFx.run;
+  if (r) {
+    if (r.blackout !== undefined && !r.shown && race.time - r.t0 > 0.6) {
+      r.shown = true;
+      if (ui.ultiResult) ui.ultiResult(r.name, r.blackout ? r.blackout + (r.blackout === 1 ? ' rival' : ' rivals') + ' in the dark' : 'nobody to blind', r.color, r.icon, 3000);
+    }
+    if (race.time > r.until) {
+      if (!r.shown) {
+        const st = race.states.find((s) => s.car === race.player);
+        const gained = st && r.pos0 ? r.pos0 - st.position : 0;
+        const text = gained > 0 ? '+' + gained + (gained === 1 ? ' place' : ' places') : ULT_SELF.has(r.id) ? '' : 'no cars in reach';
+        if (text && ui.ultiResult) ui.ultiResult(r.name, text, r.color, r.icon, 2200);
+      }
+      ultFx.run = null;
+    }
+  }
+  const M = ultFx.marks;
+  if (!M.length) return;
+  for (let i = M.length - 1; i >= 0; i--) if (race.time > M[i].until || !M[i].car.mesh || M[i].car.mesh.visible === false) M.splice(i, 1);
+  const list = [];
+  camera.updateMatrixWorld();
+  for (const m of M) {
+    const p = m.car.pos;
+    _um.set(p.x, p.y + 1.9, p.z).applyMatrix4(camera.matrixWorldInverse);
+    if (_um.z > -0.5) {
+      // behind the camera: an arrow on the bottom edge, left or right by where it is, pointing down that way
+      const ux = _um.x / (Math.abs(_um.x) + Math.abs(_um.z) + 1e-3);
+      list.push({ x: 0.5 + ux * 0.24, y: 0.9, color: m.color, edge: true, a: Math.atan2(1, ux * 1.4) }); // (clear of the minimap and the speedometer)
+      continue;
+    }
+    _um.applyMatrix4(camera.projectionMatrix); // x, y: NDC (the depth mapping does not matter here)
+    const sx = (_um.x + 1) / 2, sy = (1 - _um.y) / 2;
+    if (sx > 0.05 && sx < 0.95 && sy > 0.1 && sy < 0.92) { list.push({ x: sx, y: sy, color: m.color, edge: false, a: 0 }); continue; }
+    // ahead but off screen: an arrow on that edge, pointing at it
+    const dx = sx - 0.5, dy = sy - 0.5;
+    const k = Math.min(0.44 / Math.max(1e-4, Math.abs(dx)), 0.4 / Math.max(1e-4, Math.abs(dy)));
+    list.push({ x: 0.5 + dx * k, y: 0.5 + dy * k, color: m.color, edge: true, a: Math.atan2(dy * (innerHeight || 1), dx * (innerWidth || 1)) });
+  }
+  if (ui.ultiMarks) ui.ultiMarks(list);
+}
+
 function updateHUD() {
   const race = game.race;
+  updateUltFx(race);
   const car = race.player;
   const info = race.info(car);
   hud.speed = Math.abs(car.speed);
@@ -1672,6 +1794,7 @@ function updateHUD() {
   hud.item = info.item;
   hud.wrongWay = info.wrongWay;
   hud.boost = car.boostTime > 0;
+  hud.nitro = car.boostLevel | 0;
   // game-feel upgrade fields (absent / null hides the widget)
   hud.itemLevel = info.itemLevel || 1;
   hud.meter = info.meter != null ? info.meter : null;

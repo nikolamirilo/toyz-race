@@ -40,6 +40,9 @@ export function createRenderer(canvas) {
     antialias: true,
     powerPreference: 'high-performance',
     forceWebGL: preferredBackend() === 'webgl',
+    // float depth, far = 0: keeps the road and the ground under it apart at a distance (no flicker); WebGL without
+    // EXT_clip_control falls back to the normal depth buffer by itself
+    reversedDepthBuffer: true,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

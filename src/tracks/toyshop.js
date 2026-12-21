@@ -19,7 +19,7 @@ export const toyshop = {
   startFrac: 0.45,
   waypoints: [[-100, -70], [100, -70], [100, -30], [10, -30], [10, 10], [100, 10], [100, 70], [-50, 70], [-50, 20], [-100, 20]],
   humps: [{ at: 0.59, h: 2.2, len: 30 }, { at: 0.375, h: 1.2, len: 22 }],
-  road: { style: 'neon', fallback: 0x14183a, roughness: 0.32, metalness: 0.25, emissive: 0.85 },
+  road: { style: 'neon', base: '#14151f', edge: '#27f0ff', dash: '#ff3fd0', fallback: 0x14151f, roughness: 0.22, metalness: 0.3, emissive: 0.85 },
   kerb: [0x1b1f3d, 0xffe14a],
   wall: { height: 1.2, block: 4, palette: [0x232850, 0x1a1e40], top: [0x27f0ff, 0xff3fd0], skirt: 0x151833, glowTop: true },
   chevronCurvature: 1 / 20,

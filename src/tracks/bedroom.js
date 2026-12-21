@@ -18,7 +18,7 @@ export const bedroom = {
   startFrac: 0.45,
   waypoints: [[-100, -60], [90, -60], [115, 0, 2], [70, 50, 3.5], [15, 25, 1.5], [-30, 70], [-110, 50], [-80, -5]],
   humps: [{ at: 0.42, h: 2.6, len: 36 }, { at: 0.7, h: 1.4, len: 24 }],
-  road: { style: 'mat', fallback: 0x3a3e4b, roughness: 0.95 },
+  road: { style: 'floorboards', tones: ['#8a4f2c', '#a8643a', '#6e3a20', '#b9784a', '#7c4428', '#c58b5c', '#5f3018'], edge: '#ffe14a', dash: '#ffffff', fallback: 0x8a4f2c, roughness: 0.48 },
   kerb: [0xffc928, 0x6a4bd6],
   wall: {
     height: 1.25, block: 3.0,

@@ -22,7 +22,7 @@ export const beach = {
     [30, 20, 1.5], [-20, 20, 4.5], [-40, 70, 1.5], [-110, 70, 3], [-130, 0, 0.5],
   ],
   humps: [{ at: 0.27, h: 1.8, len: 24 }, { at: 0.67, h: 2.2, len: 26 }, { at: 0.85, h: 1.6, len: 22 }],
-  road: { style: 'planks', fallback: 0xb98a55, roughness: 0.82 },
+  road: { style: 'boardwalk', fallback: 0xb2a084, roughness: 0.88 },
   kerb: [0x2a8fbd, 0xfbf6ea],
   wall: { height: 1.3, block: 2.6, crenellate: true, palette: [0xe8c98a, 0xdcb877, 0xf0d59c], top: [0xf6e2b0, 0xecd29a, 0xfbeac0], skirt: DAMP },
   chevronCurvature: 1 / 22,

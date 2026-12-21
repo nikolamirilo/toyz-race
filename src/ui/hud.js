@@ -2,7 +2,8 @@
 // and the minimap canvas is redrawn at most ~20 times per second.
 
 import { clamp, fmtTime, ordinalSuffix, retrigger } from './util.js';
-import { itemIconSvg, powerIconSvg, ITEM_COLOR } from './gameIcons.js';
+import { powerIconSvg, ITEM_COLOR } from './gameIcons.js';
+import { itemArtSvg } from './itemArt.js';
 
 const MAP_INTERVAL_MS = 50;
 const SPEED_SCALE = 3.6; // units/s -> "km/h" style number
@@ -80,7 +81,10 @@ export function createHUD(node, fx) {
   const ultiEl = fx.querySelector('.tr-ulti');
   const replayEl = fx.querySelector('.tr-replay');
   const tickerEl = q('.tr-h-ticker');
+  const boostLabelEl = q('.tr-h-boost');
   const uwarnEl = fx.querySelector('.tr-uwarn');
+  const uresEl = fx.querySelector('.tr-ures');
+  const umarkEls = Array.from(fx.querySelectorAll('.tr-umarks i'));
   const mudBlobs = Array.from(sfx.mud.children);
   /** class toggle behind a cached value */
   function flag(key, el, cls, on) {
@@ -346,6 +350,14 @@ export function createHUD(node, fx) {
       last.boost = boost;
       speedEl.classList.toggle('boost', boost);
     }
+    // nitro level: BOOST → NITRO x2 (purple) → NITRO x3 (white-gold)
+    const nitro = boost ? Math.min(3, d.nitro | 0) : 0;
+    if (last.nitro !== nitro) {
+      last.nitro = nitro;
+      speedEl.classList.toggle('n2', nitro === 2);
+      speedEl.classList.toggle('n3', nitro === 3);
+      if (boostLabelEl) boostLabelEl.textContent = nitro >= 2 ? 'NITRO x' + nitro : 'BOOST';
+    }
 
     if (d.position != null) {
       const total = d.total || 0;
@@ -379,7 +391,7 @@ export function createHUD(node, fx) {
       if (last.item !== id) {
         last.item = id;
         if (d.item) {
-          setIcon(itemIcEl, itemIconSvg(d.item.id), d.item.icon || '?');
+          setIcon(itemIcEl, itemArtSvg(d.item.id), d.item.icon || '?');
           itemEl.style.setProperty('--ic', ITEM_COLOR[d.item.id] || '#ffd23f');
           text.itemn.data = d.item.name || 'ITEM';
           itemEl.classList.add('has');
@@ -584,6 +596,7 @@ export function createHUD(node, fx) {
   /** an edge warning for the players a rival's power reaches: "<who> · <power>" in the power's colour */
   function ultiWarn(who, name, color, ms) {
     if (!uwarnEl) return;
+    uwarnEl.classList.remove('hit');
     uwarnEl.style.setProperty('--uc', hex(color));
     uwarnEl.querySelector('b').textContent = String(who || '');
     uwarnEl.querySelector('em').textContent = String(name || '').toUpperCase();
@@ -592,6 +605,39 @@ export function createHUD(node, fx) {
     retrigger(uwarnEl, 'run');
     clearTimeout(uwarnEl._t);
     uwarnEl._t = setTimeout(() => uwarnEl.classList.remove('run'), dur);
+  }
+  /** the player was hit by a rival's ultimate: a flash in its colour, "hit by <who> · <power>" at the top */
+  function ultiHit(who, name, color, ms) {
+    if (!uwarnEl) return;
+    ultiWarn(who, name, color, ms > 0 ? ms : 1600);
+    uwarnEl.classList.add('hit');
+  }
+  /** under the caster's banner: what the ultimate did ("Black Hole · caught 3 cars"); calling again updates it */
+  function ultiResult(name, text, color, iconSvg, ms) {
+    if (!uresEl) return;
+    uresEl.style.setProperty('--uc', hex(color));
+    uresEl.querySelector('i').innerHTML = iconSvg || '';
+    uresEl.querySelector('em').textContent = String(name || '').toUpperCase();
+    uresEl.querySelector('b').textContent = String(text || '');
+    const dur = ms > 0 ? ms : 2600;
+    uresEl.style.setProperty('--d', dur + 'ms');
+    retrigger(uresEl, 'run');
+    clearTimeout(uresEl._t);
+    uresEl._t = setTimeout(() => uresEl.classList.remove('run'), dur);
+  }
+  /** markers over the cars an ultimate hit; off-screen ones become arrows at the edge */
+  function ultiMarks(list) {
+    for (let i = 0; i < umarkEls.length; i++) {
+      const el = umarkEls[i], m = list && list[i];
+      if (!m) { if (el._on) { el._on = false; el.style.display = 'none'; } continue; }
+      el._on = true;
+      el.style.display = 'block';
+      el.style.left = (m.x * 100).toFixed(2) + '%';
+      el.style.top = (m.y * 100).toFixed(2) + '%';
+      el.style.setProperty('--uc', hex(m.color));
+      el.style.setProperty('--a', (m.a || 0).toFixed(3) + 'rad');
+      el.classList.toggle('edge', !!m.edge);
+    }
   }
   // ---- event ticker: up to four short lines (newest at the bottom), each fading out on its own
   const TICK_MS = 4200, TICK_MAX = 4;
@@ -654,7 +700,8 @@ export function createHUD(node, fx) {
       clearTimeout(toastEls[i]._t);
       toastEls[i].classList.remove('run');
     }
-    for (const el of [ultiEl, uwarnEl]) if (el) { clearTimeout(el._t); el.classList.remove('run'); }
+    for (const el of [ultiEl, uwarnEl, uresEl]) if (el) { clearTimeout(el._t); el.classList.remove('run'); }
+    ultiMarks(null);
   }
 
   function reset() {
@@ -682,6 +729,9 @@ export function createHUD(node, fx) {
     screenFx,
     ultiBanner,
     ultiWarn,
+    ultiHit,
+    ultiResult,
+    ultiMarks,
     ticker,
     replayLabel,
     powerEl,

@@ -11,8 +11,10 @@ import { ITEM_TUNING as T } from './items.js';
 import { canvasTexture } from './particles.js';
 import { BigPaw } from './bigpaw.js';
 import { ShieldFx } from './shieldfx.js';
+import { Throwables } from './throwables.js';
 
 const TAU = Math.PI * 2;
+const mr = Math.random; // for new visual-only randomness (the race's generator stays with the simulation)
 const _v = new THREE.Vector3();
 const _axis = new THREE.Vector3();
 
@@ -78,6 +80,12 @@ export class Weapons {
         depthWrite: false,
       })
     );
+    this.coreMat = keep(
+      new THREE.SpriteMaterial({
+        map: this.glowTex, color: 0xffffff, transparent: true, opacity: this.glowTex ? 1 : 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      })
+    );
 
     // --- marble ---
     this.marbleGeo = keep(new THREE.SphereGeometry(T.marble.radius, 20, 14));
@@ -120,15 +128,47 @@ export class Weapons {
     }
     goo.rotateX(-Math.PI / 2);
     this.gooGeo = keep(goo);
+    // Oil Slick: glossy black with a rainbow film on top (the film is a texture; without a canvas, plain black)
+    this.oilTex = keep(
+      canvasTexture(256, (ctx, S) => {
+        const c = S / 2;
+        const g = ctx.createRadialGradient(c, c, 0, c, c, c);
+        g.addColorStop(0, '#16161c');
+        g.addColorStop(0.75, '#0b0b0f');
+        g.addColorStop(1, '#020203');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, S, S);
+        // thin-film colours: soft bands of shifting hue, swirled
+        ctx.globalCompositeOperation = 'screen';
+        const blobs = [[0.38, 0.42, 0.34, 0], [0.62, 0.58, 0.28, 120], [0.5, 0.3, 0.22, 230], [0.36, 0.66, 0.2, 300]];
+        for (const [bx, by, br, h0] of blobs) {
+          for (let k = 0; k < 7; k++) {
+            ctx.strokeStyle = `hsla(${(h0 + k * 42) % 360},95%,60%,0.12)`;
+            ctx.lineWidth = S * 0.028;
+            ctx.beginPath();
+            ctx.ellipse(bx * S, by * S, br * S * (1 - k * 0.11), br * S * (0.62 - k * 0.06), h0 * 0.01 + k * 0.25, 0, TAU);
+            ctx.stroke();
+          }
+        }
+        // a wet highlight
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = S * 0.025;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(c * 0.92, c * 0.9, S * 0.3, Math.PI * 1.1, Math.PI * 1.45);
+        ctx.stroke();
+      })
+    );
     this.gooMat = keep(
       new THREE.MeshStandardMaterial({
-        color: 0x86f03c,
-        emissive: 0x2c7a00,
-        emissiveIntensity: 0.6,
-        roughness: 0.15,
-        metalness: 0.0,
+        color: this.oilTex ? 0xffffff : 0x0c0c10,
+        map: this.oilTex,
+        roughness: 0.06,
+        metalness: 0.55,
+        envMapIntensity: 1.4,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.96,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
@@ -150,14 +190,30 @@ export class Weapons {
     this.beamGeo = keep(beam);
     this.beamMat = keep(
       new THREE.MeshBasicMaterial({
-        color: 0xff6ad5,
+        color: 0xe2d8ff,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.38,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       })
     );
+    // the magnet: a red horseshoe lying on the roof, open end forward, with steel poles
+    const shoe = new THREE.TorusGeometry(0.34, 0.11, 8, 18, Math.PI);
+    shoe.rotateZ(Math.PI);
+    shoe.rotateX(Math.PI / 2);
+    this.shoeGeo = keep(shoe);
+    const pole = new THREE.CylinderGeometry(0.115, 0.115, 0.24, 10);
+    pole.rotateX(Math.PI / 2);
+    pole.translate(0, 0, 0.12);
+    this.poleGeo = keep(pole);
+    this.shoeMat = keep(new THREE.MeshStandardMaterial({ color: 0xe0262a, emissive: 0x4a0606, roughness: 0.32, metalness: 0.25 }));
+    this.poleMat = keep(new THREE.MeshStandardMaterial({ color: 0xe8eef5, emissive: 0x202830, roughness: 0.22, metalness: 0.85 }));
+    // field lines: red and blue glows that flow from the pulled car to the magnet
+    const fieldMat = (color) => keep(new THREE.SpriteMaterial({
+      map: this.glowTex, color, transparent: true, opacity: this.glowTex ? 0.95 : 0, blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    this.fieldMats = [fieldMat(0xff3b3b), fieldMat(0x3b8bff)];
 
     // --- storm cloud (three puffs sharing one sphere)
     this.cloudGeo = keep(new THREE.SphereGeometry(0.5, 10, 7));
@@ -185,8 +241,12 @@ export class Weapons {
     }));
 
     this.paw = new BigPaw(this);
+    this.thrown = new Throwables(this); // spin twins, firecrackers, boomerangs, tick bombs
     for (let i = 0; i < race.states.length; i++) this._initState(race.states[i]);
   }
+
+  /** the thrown things in flight (throwables.js) */
+  get shots() { return this.thrown.shots; }
 
   /** this machine runs this car's physics (its own car on a client; everything but remote humans on the host) */
   _local(st) {
@@ -203,6 +263,7 @@ export class Weapons {
     st.sclX = 1; st.sclY = 1; st.massOut = 1; st.sizeOut = 1;
     if (st.powMass === undefined) st.powMass = 1;
     st.towLevel = 1; st.towAcc = 0; st.pogoHops = 0;
+    st.bombTime = 0; st.bombPass = 0; st.bombBy = null; st.bombFrom = null; st.bombLevel = 1; st.bombTick = 0; st.bombMesh = null;
   }
 
   // ------------------------------------------------------------------ pooled rings
@@ -255,6 +316,7 @@ export class Weapons {
       case 'jumbo': this._jumbo(st, L); break;
       case 'glider': this._glider(st, L); break;
       case 'jammer': this._jam(st, L); break;
+      case 'spintwins': case 'firecracker': case 'boomerang': case 'tickbomb': this.thrown.use(st, id, L); break;
       default: return false;
     }
     return true;
@@ -262,7 +324,8 @@ export class Weapons {
 
   _turbo(st, time = T.turbo.boost) {
     const car = st.car;
-    car.boostTime = Math.max(car.boostTime || 0, time);
+    if (typeof car.addBoost === 'function') car.addBoost(time); // a nitro on a nitro: the next level
+    else car.boostTime = Math.max(car.boostTime || 0, time);
     st.wasBoosting = true;
     // remote human: the owner simulates the car, so the boost itself travels as an effect message
     if (st.pup && this.race._net) this.race._net.effect(st, 'turbo', 0, 0, 0, 0, 0, time);
@@ -296,6 +359,16 @@ export class Weapons {
       r.multi = n > 1;
       r.t = car.trackT;
     }
+    this._launchFx(car, n);
+  }
+
+  /** launch flash and a puff of smoke off the roof */
+  _launchFx(car, n = 1) {
+    const fx = this.race.fx, sm = this.race.smoke, h = car.heading, dx = Math.sin(h), dz = Math.cos(h);
+    const x = car.pos.x + dx * 1.6, y = car.pos.y + 0.8, z = car.pos.z + dz * 1.6;
+    fx.burst(x, y, z, 14 + n * 4, 9, 0.22, 1.1, 0.2, 1, 0.92, 0.6, 1, 0, 4, 0.6, mr);           // hot flash
+    fx.burst(x, y, z, 10, 14, 0.25, 0.3, 0.05, 1, 0.75, 0.3, 1, 4, 2, 0.25, mr);                  // sparks
+    sm.burst(x - dx * 1.4, y, z - dz * 1.4, 6 + n * 2, 3, 0.9, 0.7, 2.4, 0.75, 0.75, 0.78, 0.55, -1, 1.6, 0.6, mr); // smoke puff
   }
 
   /** nearest car ahead within `maxFrac` of a lap that is neither `a` nor `b` */
@@ -321,11 +394,14 @@ export class Weapons {
       new THREE.Mesh(this.rocketGeo.fin, this.rocketMat.nose)
     );
     const glow = new THREE.Sprite(this.glowMat);
-    glow.scale.set(1.6, 1.6, 1);
-    glow.position.z = -0.6;
-    g.add(glow);
+    glow.scale.set(2.3, 2.3, 1);
+    glow.position.z = -0.65;
+    const core = new THREE.Sprite(this.coreMat);
+    core.scale.set(0.9, 0.9, 1);
+    core.position.z = -0.6;
+    g.add(glow, core);
     const r = {
-      id, owner: null, target: null, mesh: g,
+      id, owner: null, target: null, mesh: g, glow,
       pos: new THREE.Vector3(x, y, z),
       ang, speed,
       life: T.rocket.life,
@@ -336,6 +412,7 @@ export class Weapons {
     };
     g.position.copy(r.pos);
     g.rotation.y = ang;
+    g.scale.setScalar(1.3);
     this.race.root.add(g);
     this.rockets.push(r);
     return r;
@@ -410,7 +487,7 @@ export class Weapons {
     race.root.add(mesh);
     const p = { id, owner: null, mesh, x, y, z, life: this.replica ? Infinity : T.glue.life, age: 0, radius: T.glue.radius, dying: 0 };
     this.puddles.push(p);
-    race.fx.burst(x, y + 0.3, z, 10, 4, 0.4, 0.5, 0.15, 0.5, 1.0, 0.25, 0.9, 12, 1, 0.6, race.random);
+    race.fx.burst(x, y + 0.3, z, 10, 4, 0.4, 0.5, 0.15, 0.04, 0.04, 0.06, 0.95, 12, 1, 0.6, race.random); // black splash
     return p;
   }
 
@@ -467,12 +544,8 @@ export class Weapons {
     st.towTarget = tg;
     st.towLevel = 1;
     st.towTime = Math.min(T.zaptow.time, time);
-    if (!st.towMesh) {
-      st.towMesh = new THREE.Mesh(this.beamGeo, this.beamMat);
-      st.towMesh.renderOrder = 9;
-      st.towMesh.frustumCulled = false;
-      this.race.root.add(st.towMesh);
-    }
+    if (!st.towMesh) st.towMesh = this._magnetMesh();
+    st.towMesh.visible = true;
     this._beam(st, 0);
     const a = st.car.pos, b = tg.car.pos, fx = this.race.fx, rnd = this.race.random;
     fx.burst(a.x, a.y + 0.6, a.z, 10, 5, 0.35, 0.4, 0.08, 1.0, 0.45, 0.85, 1, 0, 2, 0.5, rnd);
@@ -486,16 +559,68 @@ export class Weapons {
     if (st.towMesh) st.towMesh.visible = false;
   }
 
+  /** the magnet's look: horseshoe + poles, a faint core beam and two strands of field-line glows */
+  _magnetMesh() {
+    const g = new THREE.Group();
+    g.frustumCulled = false;
+    const beam = new THREE.Mesh(this.beamGeo, this.beamMat);
+    beam.renderOrder = 9;
+    beam.frustumCulled = false;
+    const shoe = new THREE.Group();
+    const body = new THREE.Mesh(this.shoeGeo, this.shoeMat);
+    const p1 = new THREE.Mesh(this.poleGeo, this.poleMat), p2 = new THREE.Mesh(this.poleGeo, this.poleMat);
+    p1.position.x = 0.34; p2.position.x = -0.34;
+    body.castShadow = true;
+    shoe.add(body, p1, p2);
+    shoe.scale.setScalar(1.6);
+    shoe.rotation.order = 'YXZ'; // yaw, then the tilt that shows its face to the chase camera
+    g.add(beam, shoe);
+    const dots = [];
+    for (let k = 0; k < 20; k++) {
+      const sp = new THREE.Sprite(this.fieldMats[k & 1]);
+      sp.renderOrder = 10;
+      sp.frustumCulled = false;
+      g.add(sp);
+      dots.push(sp);
+    }
+    g.userData = { beam, shoe, dots };
+    this.race.root.add(g);
+    return g;
+  }
+
   _beam(st, time) {
-    const m = st.towMesh, a = st.car.pos, b = st.towTarget.car.pos;
-    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const m = st.towMesh, car = st.car, a = car.pos, b = st.towTarget.car.pos;
+    const u = m.userData, h = car.heading, sh = Math.sin(h), ch = Math.cos(h), sy = st.sclY || 1;
+    // the magnet rides on the roof and turns to face the car it pulls
+    const mx = a.x + sh * 0.1, my = a.y + 1.35 * sy, mz = a.z + ch * 0.1;
+    const dx = b.x - mx, dy = b.y + 0.6 - my, dz = b.z - mz;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (!(d > 0.2)) { m.visible = false; return d; }
     m.visible = true;
-    m.position.set(a.x, a.y + 0.55, a.z);
-    m.lookAt(b.x, b.y + 0.55, b.z);
-    const w = 1 + 0.35 * Math.sin(time * 43 + st.index);
-    m.scale.set(w, w, d);
+    u.shoe.position.set(mx, my + Math.sin(time * 9) * 0.04, mz);
+    u.shoe.rotation.set(0.7, Math.atan2(dx, dz), Math.sin(time * 31) * 0.06);
+    const ax = mx + (dx / d) * 0.6, ay = my + (dy / d) * 0.6, az = mz + (dz / d) * 0.6; // from the poles
+    u.beam.position.set(ax, ay, az);
+    u.beam.lookAt(b.x, b.y + 0.6, b.z);
+    const w = 1 + 0.35 * Math.sin(time * 43 + st.index), L = Math.max(0.1, d - 0.6);
+    u.beam.scale.set(w, w, L);
+    // field lines: two strands twisting round the beam, the glows flowing towards the magnet
+    const fx = dx / d, fy = dy / d, fz = dz / d;
+    let rx = fz, rz = -fx; // a side vector (level) ...
+    const rl = Math.hypot(rx, rz) || 1;
+    rx /= rl; rz /= rl;
+    const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy; // ... and the one at right angles to both
+    const dots = u.dots, n = dots.length >> 1, flow = time * 1.3;
+    for (let k = 0; k < dots.length; k++) {
+      const strand = k & 1, i = k >> 1;
+      let t = 1 - (((i / n) + flow) % 1); // 1 at the pulled car, 0 at the magnet
+      const bulge = Math.sin(t * Math.PI) * (0.55 + 0.25 * Math.min(1, L / 12));
+      const th = t * TAU * 1.6 - time * 7 + strand * Math.PI;
+      const c = Math.cos(th) * bulge, s2 = Math.sin(th) * bulge;
+      dots[k].position.set(ax + fx * L * t + rx * c + ux * s2, ay + fy * L * t + uy * s2, az + fz * L * t + rz * c + uz * s2);
+      const sz = 0.28 + 0.22 * Math.sin(t * Math.PI);
+      dots[k].scale.set(sz, sz, 1);
+    }
     return d;
   }
 
@@ -742,6 +867,7 @@ export class Weapons {
     this._updateShields(dt, time);
     this._updateStatus(dt, time);
     this.paw.update(dt, time);
+    this.thrown.update(dt, time);
   }
 
   // ------------------------------------------------------- replica (multiplayer client)
@@ -750,11 +876,12 @@ export class Weapons {
    *   rockets [[id, x, y, z, ang, speed]], marbles [[id, x, y, z, dx, dz, speed]], puddles [[id, x, y, z]].
    * Ids are stable, so meshes are created / updated / removed to match. `stamp` = host time of the snapshot.
    */
-  sync(rockets, marbles, puddles, stamp) {
+  sync(rockets, marbles, puddles, stamp, shots) {
     if (!this.replica) return;
     this._syncList(this.rockets, rockets, 6, stamp, 0);
     this._syncList(this.marbles, marbles, 7, stamp, 1);
     this._syncList(this.puddles, puddles, 4, stamp, 2);
+    this.thrown.sync(shots, stamp);
   }
 
   _syncList(list, data, len, stamp, kind) {
@@ -847,7 +974,12 @@ export class Weapons {
         0.28, 0.6, 0.1, 1.0, 0.7 + rnd() * 0.3, 0.25, 1, 0, 0);
       if (rnd() < 0.5)
         race.smoke.emit(r.pos.x - dx, r.pos.y, r.pos.z - dz, 0, 0.8, 0, 0.6, 0.4, 1.4, 0.8, 0.8, 0.8, 0.3, 0, 1);
+      // a white-hot core and a longer smoke ribbon (visual only)
+      fx.emit(r.pos.x - dx * 0.6, r.pos.y, r.pos.z - dz * 0.6, -dx * 3, 0, -dz * 3, 0.14, 0.45, 0.12, 1, 0.97, 0.85, 1, 0, 0);
+      if (mr() < 0.6)
+        race.smoke.emit(r.pos.x - dx * 1.2, r.pos.y, r.pos.z - dz * 1.2, (mr() - 0.5) * 0.6, 0.5, (mr() - 0.5) * 0.6, 1.1, 0.35, 1.2, 0.86, 0.84, 0.82, 0.38, 0, 1.2);
     }
+    if (r.glow) { const k = 2.1 + Math.sin(r.age * 60) * 0.35; r.glow.scale.set(k, k, 1); } // flicker
   }
 
   _marbleTrail(m, dt) {
@@ -866,6 +998,14 @@ export class Weapons {
     fx.burst(x, y, z, big ? 46 : 24, big ? 17 : 11, 0.55, 0.9, 0.15, 1.0, 0.62, 0.18, 1, 14, 1.2, 0.55, rnd);
     fx.burst(x, y, z, big ? 12 : 6, 5, 0.3, 2.6, 0.6, 1.0, 0.9, 0.6, 0.9, 0, 3, 0.5, rnd);
     sm.burst(x, y + 0.3, z, big ? 12 : 6, 4, 0.9, 1.0, 3.0, 0.55, 0.55, 0.55, 0.5, -1.5, 1.5, 0.7, rnd);
+    if (!big) return;
+    // the big one: a white flash, a fireball, hot debris, a dark smoke column and a shockwave on the ground
+    fx.burst(x, y + 0.4, z, 6, 2, 0.16, 4.2, 1.5, 1, 1, 0.92, 1, 0, 6, 0.4, mr);
+    fx.burst(x, y + 0.6, z, 18, 6, 0.6, 2.2, 0.5, 1, 0.45, 0.1, 1, -2, 3, 0.5, mr);
+    fx.burst(x, y + 0.3, z, 16, 20, 0.9, 0.22, 0.08, 1, 0.8, 0.35, 1, 22, 0.6, 0.8, mr);
+    sm.burst(x, y + 1, z, 8, 2.5, 1.6, 1.6, 4.2, 0.18, 0.17, 0.17, 0.55, -2.5, 1.2, 0.95, mr);
+    this.shockRing(x, y + 0.15, z, 7, 0xffa040, 0.4);
+    this.shockRing(x, y + 0.2, z, 4.5, 0xffffff, 0.25);
   }
 
   _updateRockets(dt) {
@@ -1058,7 +1198,7 @@ export class Weapons {
         if (cx * cx + cz * cz < rr * rr && Math.abs(car.pos.y - p.y) < 1.5) {
           const res = race._hit(st, 'glue', T.glue.spin, 0, -car.vel.x * T.glue.slow, -car.vel.z * T.glue.slow, T.glue.slow);
           if (res) {
-            race.fx.burst(p.x, p.y + 0.3, p.z, 18, 7, 0.5, 0.6, 0.15, 0.5, 1.0, 0.25, 1, 14, 1, 0.7, race.random);
+            race.fx.burst(p.x, p.y + 0.3, p.z, 18, 7, 0.5, 0.6, 0.15, 0.05, 0.05, 0.07, 1, 14, 1, 0.7, race.random); // oil spray
             p.dying = 0.0001;
             break;
           }
@@ -1439,6 +1579,8 @@ export class Weapons {
         if (tg) return !(tg.jamTime > 0) && !(tg.shieldTime > 0 && held < 4);
         return held > 12;
       }
+      case 'spintwins': case 'firecracker': case 'boomerang': case 'tickbomb':
+        return this.thrown.aiWants(st, id, opt);
       default:
         return due;
     }
@@ -1467,10 +1609,15 @@ export class Weapons {
     add(new THREE.Mesh(this.ringGeo, ringMat));
     this.shieldFx.warm(g);
     add(new THREE.Mesh(this.beamGeo, this.beamMat));
+    add(new THREE.Mesh(this.shoeGeo, this.shoeMat), true);
+    add(new THREE.Mesh(this.poleGeo, this.poleMat));
+    add(new THREE.Sprite(this.fieldMats[0]));
+    add(new THREE.Sprite(this.coreMat));
     add(new THREE.Mesh(this.cloudGeo, this.cloudMat));
     add(new THREE.Mesh(this.wingGeo, this.wingMat), true);
     add(new THREE.Mesh(this.ringGeo, this.jamMat));
     this.paw.warm(g);
+    this.thrown.warm(g);
     const kk = this.race.kickables;
     if (kk && typeof kk.warm === 'function') kk.warm(g);
     g.scale.setScalar(0.01);
@@ -1502,6 +1649,7 @@ export class Weapons {
       st.sclX = 1; st.sclY = 1;
     }
     this.paw.dispose();
+    this.thrown.dispose();
     this.shieldFx.dispose();
     for (const r of this._ringAll) { root.remove(r.mesh); r.mat.dispose(); }
     this._ringAll.length = this._ringFree.length = 0;

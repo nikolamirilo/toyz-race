@@ -18,7 +18,7 @@ export const forest = {
   startFrac: 0.45,
   waypoints: [[-122, -65, 0], [85, -66.5, 0], [134, -16, 1.5], [100, 28, 2.5], [130, 74, 3.5], [36, 84, 2], [2, 34, 0.5], [-52, 76, 2], [-134, 28, 1]],
   humps: [{ at: 0.6, h: 1.3, len: 24 }],
-  road: { style: 'moss', fallback: 0x6e5a3c, roughness: 0.95 },
+  road: { style: 'asphalt', extra: 'leaves', base: '#43463f', edge: '#efe9d6', dash: '#f0c93a', fallback: 0x43463f, roughness: 0.9 },
   kerb: [0x6b4a2e, 0xe8dcc0],
   wall: { height: 1.1, block: 3, palette: [0x7a5a3a, 0x6b4e32, 0x86643f], top: [0x4f7a34, 0x5a8a3a, 0x46702e], skirt: 0x4a3420 },
   chevronCurvature: 1 / 30,
