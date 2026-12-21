@@ -988,6 +988,27 @@ if (!DB_URL) {
       const again = await D.call('POST', '/api/me/claims', { token: zed.token, body: { claims: claims.map((x) => ({ ...x, id: x.id.replace('strk', 'stra') })) } });
       assert.deepEqual(again.body.career.streak, { days: 1, bonus: false });
     });
+    await test('career: the relay saving a race while its players claim their counters does not deadlock', async () => {
+      // the race the relay saves and each player's own 'mp' claim touch the same rows at the same moment
+      const a = await mk('Lockaa'), b = await mk('Lockbb');
+      for (let round = 0; round < 8; round++) {
+        await sql`delete from challenge_days where player_id in (${a.id}, ${b.id})`;
+        const entries = [
+          { playerId: round % 2 ? b.id : a.id, name: 'x', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 80000 },
+          { playerId: round % 2 ? a.id : b.id, name: 'y', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 81000 },
+        ];
+        const mpClaim = (who, i) => D.call('POST', '/api/me/claims', { token: who.token, body: { claims: [{ id: `lk${round}-${i}-0000000`, mode: 'mp', position: 1, total: 8, finished: true, medal: null, carId: 'pipsqueak', stats: { tricks: 3, hits: 2, ults: 1, items: 4, drifts: 2 } }] } });
+        const [saved, ra, rb] = await Promise.all([
+          D.api.recordMatch({ roomCode: 'LOCK', startedAt: new Date(Date.now() - 120000), trackId: 'garden', laps: 3, difficulty: 2, entries }),
+          mpClaim(a, 1), mpClaim(b, 2),
+        ]);
+        assert.ok(saved && saved.matchId, 'round ' + round + ': the race was saved');
+        assert.equal(saved.rewards.length, 2);
+        for (const r of saved.rewards) assert.ok(r.career && r.career.xp > 0, 'the race paid XP');
+        assert.equal(ra.status, 200, JSON.stringify(ra.body));
+        assert.equal(rb.status, 200, JSON.stringify(rb.body));
+      }
+    });
     await D.stop();
   }
   // ---- the game's side: src/online/index.js against the real API

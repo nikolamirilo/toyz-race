@@ -384,8 +384,12 @@ export function createNet(opts = {}) {
             closeReason = m.reason || 'The room was closed';
             break;
           case 'reward':
-            // the relay saved the race to the match history: what it earned this player ({ matchId, drops, balance })
-            emit('reward', { matchId: m.matchId ?? null, drops: m.drops | 0, balance: Number.isFinite(m.balance) ? m.balance : null });
+            // the relay saved the race to the match history: what it earned this player
+            // ({ matchId, drops, balance, career, rank }: the XP, level, challenges and rating it moved, or null)
+            emit('reward', {
+              matchId: m.matchId ?? null, drops: m.drops | 0, balance: Number.isFinite(m.balance) ? m.balance : null,
+              career: m.career && typeof m.career === 'object' ? m.career : null, rank: m.rank && typeof m.rank === 'object' ? m.rank : null,
+            });
             break;
           default:
         }

@@ -687,6 +687,11 @@ function stepReplay(dt, padFire) {
   // a pad button skips it (once it has been let go since the race ended)
   if (!padFire) r.padHeld = false;
   else if (!r.padHeld) { endReplay(); return; }
+  // a Quick race / Ranked room starts its next race on a timer: the results and the vote get the last 10 s
+  // (a start time already past is the old one, before the room's update arrives)
+  const q = MULTIPLAYER && mp.active && isPublic() ? quickUi() : null;
+  const left = q && q.startsAt ? q.startsAt - Date.now() : 0;
+  if (left > 0 && left < 10000) { endReplay(); return; }
   r.real += dt;
   const slow = r.plan.slowAt(r.real);
   const t = r.plan.at(r.real);

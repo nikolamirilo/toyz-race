@@ -112,9 +112,23 @@ export function createOnline(opts = {}) {
   let careerNews = null;
   /** @type {any} */
   let career = null;
-  const noteCareer = (c, rank) => {
+  const noteCareer = (c, rank, mp = false) => {
     if (!c || typeof c !== 'object') return;
-    careerNews = { ...c, rank: rank || null, at: Date.now() };
+    const prev = careerNews;
+    // A multiplayer race is reported twice: the relay pays its XP, and the game's own claim counts the challenges.
+    // Whichever comes second adds to the first instead of replacing it.
+    if (mp && prev && prev.mp && Date.now() - prev.at < 30000) {
+      const byId = (a, b) => [...(a || []), ...(b || [])].filter((x, i, all) => x && all.findIndex((y) => y && y.id === x.id) === i);
+      careerNews = {
+        ...c, mp: true, at: Date.now(),
+        xp: (prev.xp | 0) + (c.xp | 0),
+        levelBefore: Math.min(prev.levelBefore || c.levelBefore || 1, c.levelBefore || prev.levelBefore || 1),
+        unlocks: byId(prev.unlocks, c.unlocks),
+        challenges: byId(prev.challenges, c.challenges),
+        streak: c.streak || prev.streak || null,
+        rank: rank || prev.rank || null,
+      };
+    } else careerNews = { ...c, mp, rank: rank || null, at: Date.now() };
     if (career) {
       career.level = { ...career.level, level: c.level, into: c.into, need: c.need, total: c.total };
       if (Array.isArray(c.challenges)) for (const x of c.challenges) { const t = career.today.challenges.find((y) => y.id === x.id); if (t) { t.done = true; t.progress = t.goal; } }
@@ -241,7 +255,7 @@ export function createOnline(opts = {}) {
         saveClaims();
         setDrops(r.body.drops);
         noteEarned(r.body.earned | 0, 'race');
-        noteCareer(r.body.career);
+        noteCareer(r.body.career, null, batch.every((x) => x.mode === 'mp'));
         emit();
       } else if (r.status === 401) {
         forget();
@@ -385,7 +399,7 @@ export function createOnline(opts = {}) {
       if (!r || !me) return;
       setDrops(r.balance);
       noteEarned(r.drops | 0, 'match');
-      noteCareer(r.career, r.rank);
+      noteCareer(r.career, r.rank, true);
       emit();
     },
 

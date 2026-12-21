@@ -374,6 +374,9 @@ export function createApi(opts = {}) {
   async function countChallenges(tx, playerId, stats) {
     const day = dayKey();
     const ids = dailyChallenges(day, playerId);
+    // the player's row first, as every change to a player does (grant, giveXp): the relay saving a race and the
+    // player's own claim can run at the same moment, and two different lock orders would deadlock
+    await tx`select 1 from players where id = ${playerId} for update`;
     await tx`insert into challenge_days (player_id, day) values (${playerId}, ${day}) on conflict do nothing`;
     const [row] = await tx`select progress, done from challenge_days where player_id = ${playerId} and day = ${day} for update`;
     const progress = { ...(row.progress || {}) };
@@ -871,6 +874,7 @@ export function createApi(opts = {}) {
         const challenges = [];
         let streak = null;
         await sql.begin(async (tx) => {
+          await tx`select 1 from players where id = ${p.id} for update`; // see countChallenges: the row comes first
           const xpBefore = await xpOf(tx, p.id);
           for (const c of list) {
             earned += await grant(tx, p.id, singleDrops(c), 'single', c.id, DROPS.cap.single);
@@ -1023,6 +1027,9 @@ export function createApi(opts = {}) {
     // drops only for a real race: other people in it, and long enough to have been driven
     const pays = humans >= DROPS.matchHumans && Date.now() - started.getTime() >= laps * DROPS.matchMsPerLap;
     return sql.begin(async (tx) => {
+      // every player of the race locked up front, in one order (see countChallenges)
+      const ids = [...seen].sort();
+      if (ids.length) await tx`select 1 from players where id = any(${ids}::uuid[]) order by id for update`;
       const [m] = await tx`
         insert into matches (room_code, track_id, laps, difficulty, host_id, started_at)
         values (${String(r.roomCode || '').slice(0, 8)}, ${trackId}, ${laps}, ${int(r.difficulty, 0, 9) || 0}, ${r.hostId || null}, ${started})
