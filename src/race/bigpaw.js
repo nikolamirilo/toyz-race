@@ -94,11 +94,13 @@ export class BigPaw {
   }
 
   /** start a strike of `owner` on `target` (car states). Returns false when there is nothing to hit. */
-  strike(owner, target, level = 1) {
+  /** `visual`: a client's copy of the host's strike (draws, decides nothing) */
+  strike(owner, target, level = 1, visual = false) {
     if (!target || !target.car) return false;
     const P = T.bigpaw, race = this.race, c = target.car;
     const s = this._slot();
-    s.on = true; s.owner = owner; s.target = target; s.t = 0; s.slammed = false;
+    s.on = true; s.owner = owner; s.target = target; s.t = 0; s.slammed = false; s.vis = !!visual;
+    if (!visual && race._net && race.netRole === 'host' && race._net.paw) race._net.paw(owner, target, level);
     s.R = level >= 2 ? P.radius2 : P.radius;
     s.x = c.pos.x + c.vel.x * P.lock; s.z = c.pos.z + c.vel.z * P.lock; s.y = c.pos.y;
     s.hint = Number.isFinite(c.trackT) ? c.trackT : NaN;
@@ -201,7 +203,7 @@ export class BigPaw {
     const P = T.bigpaw, race = this.race, S = race.states, R = s.R, w = this.w;
     s.slammed = true;
     const x = s.x, y = s.y, z = s.z;
-    for (let i = 0; i < S.length; i++) {
+    for (let i = 0; !s.vis && i < S.length; i++) {
       const o = S[i];
       if (o === s.owner || gone(o)) continue;
       const cp = o.car.pos, dx = cp.x - x, dz = cp.z - z;

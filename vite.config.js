@@ -48,7 +48,7 @@ function multiplayerRelay() {
   const wire = (server) => {
     server.middlewares.use(mpInfoMiddleware({ path: '/mp' }));
     const api = getDevApi();
-    const online = api ? { authenticate: api.authenticate, onResult: api.recordMatch } : {};
+    const online = api ? { authenticate: api.authenticate, onResult: api.recordMatch, friendsOf: api.friendIds, ratingOf: api.ratingOf } : {};
     if (server.httpServer) attachRelay(server.httpServer, { path: '/mp', ...online });
   };
   return {

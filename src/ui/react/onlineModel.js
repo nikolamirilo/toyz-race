@@ -8,6 +8,7 @@
 
 import { cleanName, DEFAULT_SETTINGS } from '../storage.js';
 import { PARTS, SLOTS, PAINT_COLORS, PAINT_PRICE, POWER_PRICE, FINISH_IDS, buyCheck, ownsPart, buildFor, stockBuild } from '../../cars/tuning.js';
+import { COSMETICS, COSMETIC_BY_ID, EVENT_LAPS } from '../../online/career.js';
 
 /** navigator.onLine is false only with no network at all (same test as the multiplayer screens). */
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -25,9 +26,9 @@ const draftName = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g
 
 /**
  * @param {any} m the menu model (menuModel.js)
- * @param {{ online: ReturnType<typeof import('../../online/index.js').createOnline>, store: any, bump: () => void }} ctx
+ * @param {{ online: ReturnType<typeof import('../../online/index.js').createOnline>, store: any, bump: () => void, presence?: any }} ctx
  */
-export function attachOnline(m, { online, store, bump }) {
+export function attachOnline(m, { online, store, bump, presence = null }) {
   const { sel, settings, tracks } = m;
   const h = m.handlers;
 
@@ -195,7 +196,7 @@ export function attachOnline(m, { online, store, bump }) {
    * A player without a name chooses one before the main menu (first start), the leaderboards or multiplayer.
    * Returns true when the name screen was opened in place of `dest`; the player goes on to `dest` once the name is
    * saved. Not asked while offline or on a server without leaderboards, where no name can be given out.
-   * @param {'main' | 'boards' | 'mp' | 'garage' | 'matches'} dest
+   * @param {'main' | 'boards' | 'mp' | 'garage' | 'matches' | 'friends' | 'career'} dest
    * @param {{ index?: number }} [opts] passed to go(dest)
    */
   m.askName = (dest, opts) => {
@@ -214,6 +215,8 @@ export function attachOnline(m, { online, store, bump }) {
     if (dest === 'boards') m.openBoards();
     else if (dest === 'garage') m.openGarage();
     else if (dest === 'matches') m.openMatches(destOpts && destOpts.from);
+    else if (dest === 'friends') m.openFriends(destOpts && destOpts.from);
+    else if (dest === 'career') m.openCareer(destOpts && destOpts.from);
     else m.go(dest, destOpts || {});
   };
   /** Only on the first start, and only when the server cannot give a name right now: play, choose a name later. */
@@ -465,6 +468,117 @@ export function attachOnline(m, { online, store, bump }) {
   };
   m.backs.matches = () => m.go(mh.returnTo);
 
+  // ---------------------------------------------------------------- friends and the party (multiplayer builds)
+  /** friends screen */
+  const fr = m.fr = {
+    returnTo: 'mp',
+    loading: false,
+    err: '',
+    /** @type {{ id: string, name: string, state: 'friends' | 'sent' | 'received' }[]} */
+    list: [],
+    /** @type {{ id: string, name: string }[]} players from the last races who are not friends yet */
+    recent: [],
+    draft: '',
+    msg: '',
+    msgErr: false,
+    busy: false,
+    req: 0,
+  };
+  m.presence = presence;
+  m.refs.friendInput = null;
+  const frSay = (text, err) => { fr.msg = text || ''; fr.msgErr = !!err; bump(); };
+  const loadFriends = async () => {
+    const req = ++fr.req;
+    if (isOffline()) { fr.loading = false; fr.err = "You're offline. Friends need a network connection."; bump(); return; }
+    fr.loading = true;
+    fr.err = '';
+    bump();
+    const r = await online.friends();
+    if (req !== fr.req) return;
+    fr.loading = false;
+    if (r.ok) {
+      const order = { received: 0, friends: 1, sent: 2 };
+      fr.list = r.friends.slice().sort((a, b) => order[a.state] - order[b.state] || String(a.name).localeCompare(String(b.name)));
+      fr.recent = r.recent;
+    } else fr.err = r.error === 'offline' ? "Can't reach the server. Try again." : r.message;
+    bump();
+  };
+  m.loadFriends = loadFriends;
+  m.openFriends = (from) => {
+    if (m.askName('friends', { from })) return;
+    // the lobby stays open behind this screen: the room keeps running
+    fr.returnTo = from || 'mp';
+    fr.msg = '';
+    m.go('friends', { index: 0 });
+    loadFriends();
+  };
+  m.backs.friends = () => {
+    if (fr.returnTo === 'lobby' && m.mp.active) m.go('lobby', { index: 0 });
+    else m.go(fr.returnTo === 'lobby' ? 'mp' : fr.returnTo);
+  };
+  m.setFriendDraft = (v) => {
+    fr.draft = String(v == null ? '' : v).slice(0, 16);
+    if (fr.msg) { fr.msg = ''; bump(); }
+  };
+  const changedFriends = () => { if (presence) presence.refresh(); return loadFriends(); };
+  /** add by the name typed in, or by id (a recent player, or taking a request) */
+  m.addFriend = async (id) => {
+    if (fr.busy) return;
+    let body;
+    if (id) body = { id };
+    else {
+      const input = m.refs.friendInput;
+      if (input) fr.draft = String(input.value || '').slice(0, 16);
+      const name = fr.draft.trim();
+      if (name.length < 2) return frSay('Type the driver name of a friend.', true);
+      body = { name };
+    }
+    fr.busy = true;
+    bump();
+    const r = await online.addFriend(body);
+    fr.busy = false;
+    if (!r.ok) return frSay(r.message || 'Could not add that driver.', true);
+    const f = r.friend || {};
+    if (!id) fr.draft = '';
+    frSay(f.state === 'friends' ? f.name + ' is your friend now.' : 'Request sent to ' + f.name + '. You are friends once they add you too.', false);
+    await changedFriends();
+    return undefined;
+  };
+  m.removeFriend = async (id) => {
+    const f = fr.list.find((x) => x.id === id);
+    if (!f || fr.busy) return;
+    fr.busy = true;
+    bump();
+    const r = await online.removeFriend(id);
+    fr.busy = false;
+    if (!r.ok) return frSay(r.message || 'Could not change that.', true);
+    frSay(f.state === 'friends' ? f.name + ' is no longer on your list.' : f.state === 'received' ? 'Request from ' + f.name + ' turned down.' : 'Request to ' + f.name + ' taken back.', false);
+    await changedFriends();
+    return undefined;
+  };
+  /** 'offline' | 'online' | 'lobby' | 'racing' */
+  m.friendStatus = (id) => (presence && presence.live ? presence.statusOf(id) : 'offline');
+  /** in a room right now: friends can be invited into it */
+  m.canInviteToRoom = () => !!(m.mp.active && h.onInviteFriend);
+  m.inviteToRoom = (id) => {
+    const f = fr.list.find((x) => x.id === id);
+    if (!f || !m.canInviteToRoom()) return;
+    h.onInviteFriend(id);
+    frSay('Invited ' + f.name + ' to your room.', false);
+  };
+  m.inviteToParty = (id) => {
+    const f = fr.list.find((x) => x.id === id);
+    if (!f || !presence) return;
+    presence.partyInvite(id);
+    frSay('Asked ' + f.name + ' to join your party.', false);
+  };
+  m.leaveParty = () => {
+    if (!presence || !presence.party) return;
+    presence.leaveParty();
+    frSay('You left the party.', false);
+  };
+  if (presence) presence.onChange(bump);
+
   // ---------------------------------------------------------------- the profile on another device (phase 3)
   /** `link`: a device link being opened ({ token, name, checking, err }), or null. `shown`: this device's link is on screen. */
   m.showDeviceLink = () => {
@@ -504,6 +618,86 @@ export function attachOnline(m, { online, store, bump }) {
     pf.link = null;
     pf.shown = '';
     if (pf.returnTo === 'boards') m.openBoards(); else m.go(pf.returnTo);
+  };
+
+  // ---------------------------------------------------------------- the career (src/online/career.js)
+  /** career screen: the level, today's challenges, the event, the season, ranked and the look */
+  const cr = m.cr = {
+    returnTo: 'main',
+    loading: false,
+    err: '',
+    /** @type {any} GET /me/career */
+    data: null,
+    /** @type {any} GET /events/current */
+    ev: null,
+    /** @type {any[] | null} the ranked top 10 */
+    top: null,
+    msg: '',
+    msgErr: false,
+    req: 0,
+  };
+  const crSay = (text, err) => { cr.msg = text || ''; cr.msgErr = !!err; bump(); };
+  const loadCareer = async () => {
+    const req = ++cr.req;
+    if (isOffline()) { cr.loading = false; cr.err = "You're offline. The career needs a network connection."; bump(); return; }
+    cr.loading = true;
+    cr.err = '';
+    bump();
+    const [c, e, t] = await Promise.all([online.career(), online.eventBoard(), online.rankedTop()]);
+    if (req !== cr.req) return;
+    cr.loading = false;
+    if (c.ok) cr.data = c.career;
+    else cr.err = c.error === 'offline' ? "Can't reach the server. Try again." : c.message;
+    if (e.ok) cr.ev = e.event;
+    if (t.ok) cr.top = t.entries;
+    bump();
+  };
+  m.loadCareer = loadCareer;
+  m.openCareer = (from) => {
+    if (m.askName('career', { from })) return;
+    cr.returnTo = from || 'main';
+    cr.msg = '';
+    cr.data = online.careerInfo || cr.data;
+    m.go('career', { index: 0 });
+    loadCareer();
+  };
+  m.backs.career = () => m.go(cr.returnTo);
+  /** The cosmetics of one kind the player can wear (unlocked first, by level), and the next locked one. */
+  m.lookOptions = (kind) => {
+    const owned = new Set((cr.data && cr.data.owned) || []);
+    const all = COSMETICS.filter((c) => c.kind === kind && (!c.season || owned.has(c.id)));
+    const have = all.filter((c) => owned.has(c.id));
+    const next = all.filter((c) => !owned.has(c.id)).sort((a, b) => a.level - b.level)[0] || null;
+    const options = have.map((c) => ({ value: c.id, label: kind === 'gold' ? 'Gold' : c.name }));
+    if (kind === 'gold') options.unshift({ value: null, label: have.length ? 'Standard' : 'Gold at level ' + (next ? next.level : '') });
+    return { options, next };
+  };
+  // looks are sent a moment after the last change, so stepping through them sends one request
+  /** @type {Record<string, string | null>} */
+  let lookDraft = {};
+  let lookTimer = 0;
+  m.setLook = (kind, id) => {
+    const d = cr.data;
+    if (!d || (id != null && !COSMETIC_BY_ID[id])) return;
+    d.look = { ...d.look, [kind]: id };
+    lookDraft[kind] = id;
+    if (kind === 'horn' && h.onUiSound) h.onUiSound('horn', { kind: id });
+    bump();
+    clearTimeout(lookTimer);
+    lookTimer = /** @type {any} */ (setTimeout(async () => {
+      const send = lookDraft;
+      lookDraft = {};
+      const r = await online.setLook(send);
+      if (!r.ok) { crSay(r.error === 'offline' ? "Can't reach the server. Your look was not saved." : r.message, true); loadCareer(); return; }
+      if (cr.data) cr.data.look = r.look;
+      crSay('Saved. Others see it in multiplayer races.', false);
+    }, 600));
+  };
+  /** Race this week's event: its track, 3 laps, a full grid and the week's twist, in the car picked on the menu. */
+  m.playEvent = () => {
+    const ev = (cr.data && cr.data.event) || cr.ev;
+    if (!ev || !h.onStart) return;
+    h.onStart({ ...m.buildConfig('race'), trackId: ev.trackId, laps: EVENT_LAPS, opponents: 7, event: true, twist: ev.twist });
   };
 
   online.onChange(() => {

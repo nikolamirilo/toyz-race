@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { getCarDef } from './defs.js';
 import { cleanBuild, tunedDef } from './tuning.js';
-import { createCarMesh, TAIL_IDLE, TAIL_BRAKE } from './mesh.js';
+import { createCarMesh, animateCarParts, TAIL_IDLE, TAIL_BRAKE } from './mesh.js';
 
 export const GRAVITY = 30;
 export const BOOST_TOP = 1.35;      // top speed multiplier while boosting
@@ -146,6 +146,8 @@ export class Car {
     this.gripMul = 1;            // x lateral grip (+ a turn rate bonus)
     this.perf = 1;               // x top speed and acceleration (the race tunes opponents with it on the top difficulties)
     this.noCollide = false;      // skipped by resolveCarCollisions
+    this.passThrough = false;    // a power: no car collisions (still racing, still hittable)
+    this.noTricks = false;       // a power holds the car in the air: no trick starts
 
     // ---- drift charge (1.3) ----
     this.driftCharge = 0;        // s of charge in the running slide (0: none)
@@ -202,6 +204,10 @@ export class Car {
     this._antBaseX = this._antenna ? this._antenna.rotation.x : 0;
     this._tail = ud.tailMat || null; this._brake = 0;
     this._blob = ud.blob || null;
+    this._parts = ud.parts && ud.parts.length ? ud.parts : null;
+    /** set by the powers while this car's ultimate runs: its moving parts (doors, lid, turbine...) come out */
+    this.ultiOn = false;
+    this._ulti = 0;
     this._rollGain = this.def.type === 'monster' ? 1.7 : this.def.type === 'formula' || this.def.type === 'kart' ? 0.55 : 1;
     this._syncMesh();
   }
@@ -641,7 +647,7 @@ export class Car {
   /** airborne step: run the current rotation, start / chain one while the handbrake is held */
   _airTricks(dt, handbrake, steer, throttle, groundY) {
     if (this.spinTime > 0) { this.trick = null; return; }
-    const canStart = handbrake && this.airTime > TRICK_MIN_AIR && this.pos.y - groundY > TRICK_MIN_HEIGHT && !(this.glideTime > 0);
+    const canStart = handbrake && this.airTime > TRICK_MIN_AIR && this.pos.y - groundY > TRICK_MIN_HEIGHT && !(this.glideTime > 0) && !this.noTricks;
     const tr = this._trick;
     let carry = 0;
     if (this.trick) {
@@ -883,6 +889,12 @@ export class Car {
     const c = this.controls;
     const braking = this.onGround && ((c.throttle < -0.05 && vf > 0.8) || (handbrake && Math.abs(vf) > 1));
     this._brake += ((braking ? 1 : 0) - this._brake) * ease(braking ? 30 : 8, dt);
+
+    // moving parts (see createCarMesh): ease toward the ultimate's state, then pose them
+    if (this._parts) {
+      this._ulti += ((this.ultiOn ? 1 : 0) - this._ulti) * ease(this.ultiOn ? 7 : 3, dt);
+      animateCarParts(this._parts, this._ulti, dt, vf);
+    }
 
     // wheels
     this._wheelSpin += vf * dt;

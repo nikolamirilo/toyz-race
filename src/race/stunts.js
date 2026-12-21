@@ -7,6 +7,15 @@ export const COMBO_WINDOW = 3;     // s an award keeps the combo alive
 export const COMBO_MAX = 5;
 export const METER_POINTS = 3000;  // awarded points (combo included) for a full meter
 const METER_MAX_GAIN = 0.34;       // one award never fills more than this much of the meter
+export const METER_CATCH_UP = 1.6; // last place fills the meter this much faster than the leader (straight line between)
+
+/** how much faster this car's meter fills for its place: 1 for the leader, up to METER_CATCH_UP for the last car */
+export function catchUp(st, race) {
+  const n = race._alive > 1 ? race._alive : race.states ? race.states.length : 0; // (elimination: the cars still in)
+  const pos = st.position | 0;
+  if (!(n > 1) || !(pos > 1)) return 1;
+  return 1 + (METER_CATCH_UP - 1) * Math.min(1, (pos - 1) / (n - 1));
+}
 const CRASH_WALL = 6;              // a wall / obstacle hit this hard breaks the combo
 const CRASH_CAR = 9;               // … or a car hit this hard
 const KICK_CD = 0.6;               // s between two prop-kick awards
@@ -74,7 +83,7 @@ export class Stunts {
     const points = Math.round(base * st.combo);
     st.score += points;
     if (this.meter && !st.meterReady) {
-      const g = points / METER_POINTS;
+      const g = (points / METER_POINTS) * catchUp(st, race) * (race.meterRate || 1);
       st.meter += g > METER_MAX_GAIN ? METER_MAX_GAIN : g;
       if (st.meter >= 1) {
         st.meter = 1;

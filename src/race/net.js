@@ -29,6 +29,10 @@
 //                   slowTime/slowFactor = top speed capped at factor x own for that long, kick = forward impulse
 //                   along the car's own heading; the last three are optional — absent on old hosts)
 //               't' tow beam [car, targetCar, time]   (the car is reeled toward targetCar; everybody draws the beam)
+//               'P' big paw strike [owner, targetCar, level]   (clients draw the paw; the host decides who it squashes)
+//               'Q' squashed flat by the paw [car]
+//        the newer items ride on 'u': jumbo / glider / blocks are replayed on every client (the owner's machine
+//        applies the glide and the size to its real car), the jammer on 'h' (steering flipped on the owner's machine)
 //        slow block per car (optional trailing fields): [8] shrink time left, [9] tow target car (-1 none), [10] tow time left
 //   { t:'o', o:[...] }                 final standings (race over), also in every later snapshot
 import * as THREE from 'three';
@@ -112,6 +116,7 @@ export class HostNet {
       case 'special': { const st = r._byCar.get(a); if (st) this._event(['k', st.index]); break; }
       case 'explode': if (a) this._event(['e', r2(a.x), r2(a.y), r2(a.z)]); break;
       case 'tow': { const st = r._byCar.get(a), tg = r._byCar.get(b); if (st && tg) this._event(['t', st.index, tg.index, r2(c || 0)]); break; }
+      case 'squash': { const st = r._byCar.get(a); if (st) this._event(['Q', st.index]); break; }
       default:
     }
   }
@@ -122,6 +127,11 @@ export class HostNet {
     st.pup.hold = 0.35; // keep our visual copy until the owner's state reflects it
     this._event(['x', st.index, itemIdIndex(itemId), r2(spin || 0), r2(launchVy || 0), r2(ix || 0), r2(iz || 0), r3(slow || 0), r2(boost || 0),
       r2(slowTime || 0), r2(slowFactor || 0), r2(kick || 0)], st.netId);
+  }
+
+  /** the big paw is coming down on `target` (see BigPaw.strike) */
+  paw(owner, target, level) {
+    if (owner && target) this._event(['P', owner.index, target.index, level >= 2 ? 2 : 1]);
   }
 
   /** a power's mud landed on a remote human: throw it on that player's screen */
@@ -197,7 +207,10 @@ export class HostNet {
     switch (msg.t) {
       case 's': {
         const n = msg.n | 0;
-        if (n <= st.pupN && n > st.pupN - 100000) return; // old or duplicate
+        if (n <= st.pupN && n > st.pupN - 100000) { // old or duplicate: only its wall hit is still worth having
+          if (n < st.pupN && st.pup && validState(msg.s)) st.pup.late(msg.s);
+          return;
+        }
         if (!validState(msg.s) || !st.pup) return;
         st.pupN = n;
         // the client stamps with its estimate of our clock, so we can extrapolate to "now"
@@ -429,7 +442,13 @@ export class ClientNet {
   _snapshot(m) {
     this._events(m.e);
     const n = m.n | 0;
-    if (!fin(m.c) || !(n > this.snapN || n < this.snapN - 100000)) return; // old / duplicate / malformed
+    if (!fin(m.c) || !(n > this.snapN || n < this.snapN - 100000)) { // old / duplicate / malformed
+      if (fin(m.c) && n < this.snapN && Array.isArray(m.k)) {        // old: keep the wall hits in it
+        const S = this.race.states;
+        for (let i = 0; i < m.k.length && i < S.length; i++) if (S[i].pup && validState(m.k[i])) S[i].pup.late(m.k[i]);
+      }
+      return;
+    }
     this.snapN = n;
     const r = this.race, S = r.states, c = m.c;
 
@@ -562,6 +581,9 @@ export class ClientNet {
         else if (item.id === 'shield') r.weapons._shield(st);
         else if (item.id === 'shockcloud') r.weapons._stormFx(st);
         else if (item.id === 'pogo') r.weapons._pogoArm(st); // landing ring is detected locally from the car's flight
+        else if (item.id === 'jumbo') r.weapons._jumbo(st);  // own car: really grows (mass, size, speed); others: the look
+        else if (item.id === 'glider') r.weapons._glider(st); // own car: the hop and the glide; others: the wings
+        else if (item.id === 'blocks') r.weapons._dropBlocks(st); // props are every machine's own copy (kickables.js)
         r._emit('fire', car, item, 1);
         break;
       }
@@ -569,8 +591,10 @@ export class ClientNet {
         const item = ITEMS[e[3]];
         const id = item ? item.id : POWER_IDS.has(e[4]) ? e[4] : 'rocket';
         if (id === 'shockcloud') r.weapons._shrink(st, ITEM_TUNING.shockcloud.time); // zapped small
+        else if (id === 'jammer') r.weapons._jamOn(st);                               // steering flipped (own car) + static
         r._hitFx(st, id);
         r._emit('hit', car, id);
+        r._emit('hitBy', car, id, null); // the ticker: the host does not say who threw it
         break;
       }
       case 'b': {
@@ -588,6 +612,12 @@ export class ClientNet {
         break;
       }
       case 'm': if (st === r._pst) r._emit('mud', car); break;
+      case 'P': {
+        const tg = fin(e[3]) ? S[e[3] | 0] : null;
+        if (tg && r.weapons.paw) r.weapons.paw.strike(st, tg, e[4] === 2 ? 2 : 1, true);
+        break;
+      }
+      case 'Q': r.weapons._squash(st, ITEM_TUNING.bigpaw.squash); r._emit('squash', car); break;
       case 't': {
         const tg = fin(e[3]) ? S[e[3] | 0] : null, time = num(e[4]);
         if (!tg || tg === st || !(time > 0)) return;

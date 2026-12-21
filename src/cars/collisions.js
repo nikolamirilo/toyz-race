@@ -11,6 +11,7 @@ export function resolveCarCollisions(cars) {
     for (let j = i + 1; j < n; j++) {
       const b = cars[j];
       if (a.noCollide || b.noCollide) continue;        // ghosted / knocked-out cars
+      if (a.passThrough || b.passThrough) continue;    // a power that slips through (Sugar Rush, Balloon Hop)
       if (a.frozen && b.frozen) continue;
       if (Math.abs(a.pos.y - b.pos.y) > 0.9) continue; // one is flying over the other
       let dx = b.pos.x - a.pos.x;

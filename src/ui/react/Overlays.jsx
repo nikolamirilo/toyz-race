@@ -7,6 +7,100 @@ import { Nav } from './store.js';
 import { Item, Hints, Lock, Medal, CarSvg } from './items.jsx';
 import { ONLINE } from '../../flags.js';
 import { DropIcon } from './Drops.jsx';
+import { useNow, voteSub, startsIn } from './Menu.jsx';
+import { RANK_TIERS } from '../../online/career.js';
+
+const hexCss = (c) => (typeof c === 'number' ? '#' + (c >>> 0 & 0xffffff).toString(16).padStart(6, '0') : c || '#ffffff');
+/** a gap under this between the winner and second place is a photo finish */
+export const PHOTO_FINISH = 0.3;
+
+/**
+ * What the race changed in the career, in order: the XP bar filling, a level-up and its unlocks, the challenges it
+ * completed, the streak bonus, the oil drops, the rank. Each row comes in a beat after the one before.
+ */
+function CareerRows({ c, earned, online }) {
+  let at = 0.15;
+  const next = (step = 0.35) => { const d = at; at += step; return delay(d); };
+  const up = c.level > (c.levelBefore || c.level);
+  const need = c.need > 0 ? c.need : 1;
+  const after = Math.max(0, Math.min(1, c.into / need));
+  const before = up ? 0 : Math.max(0, Math.min(1, (c.into - (c.xp | 0)) / need));
+  const rows = [];
+  if (c.xp > 0 || up) {
+    rows.push(
+      <div className="tr-rw-xp" style={next(0.9)} key="xp">
+        <span className="tr-rw-lv">{c.level}</span>
+        <span className="tr-rw-xpt">
+          <b>+{(c.xp | 0).toLocaleString()} XP</b>
+          <span className="tr-xpbar"><i style={/** @type {any} */ ({ '--a': before, '--b': after, animationDelay: (at - 0.9 + 0.2).toFixed(2) + 's' })} /></span>
+          <small>{c.need > 0 ? (c.need - c.into).toLocaleString() + ' XP to level ' + (c.level + 1) : 'Top level'}</small>
+        </span>
+      </div>,
+    );
+  }
+  if (up) {
+    const un = Array.isArray(c.unlocks) ? c.unlocks : [];
+    rows.push(
+      <div className="tr-rw tr-rw-up" style={next(0.45)} key="up">
+        <span className="tr-rw-ic"><span className="tr-rw-lvbig">{c.level}</span></span>
+        <span><b>Level {c.level}!</b><small>{un.length ? 'Unlocked: ' + un.map((u) => u.name).join(', ') : 'Keep racing for the next unlock'}</small></span>
+      </div>,
+    );
+  }
+  for (const ch of Array.isArray(c.challenges) ? c.challenges : []) {
+    rows.push(
+      <div className="tr-rw tr-rw-ch" style={next(0.3)} key={'ch' + ch.id}>
+        <span className="tr-rw-ic"><i className="tr-rw-tick" /></span>
+        <span><b>Challenge done</b><small>{ch.text} · +{ch.xp} XP{ch.drops ? ' · +' + ch.drops + ' drops' : ''}</small></span>
+      </div>,
+    );
+  }
+  if (c.streak && c.streak.bonus) {
+    rows.push(
+      <div className="tr-rw tr-rw-ch" style={next(0.3)} key="streak">
+        <span className="tr-rw-ic"><span className="tr-rw-lvbig">{c.streak.days}</span></span>
+        <span><b>{c.streak.days}-day streak!</b><small>Bonus XP and oil drops</small></span>
+      </div>,
+    );
+  }
+  if (earned) {
+    rows.push(
+      <div className="tr-rw-medal tr-rw-drops" style={next(0.3)} key="drops">
+        <DropIcon className="tr-rw-dropic" />
+        <span><b>+{earned.drops} oil drops</b><small>{online && online.drops != null ? online.drops.toLocaleString() + ' in the garage' : 'Spend them in the garage'}</small></span>
+      </div>,
+    );
+  }
+  const r = c.rank;
+  if (r) {
+    const t = RANK_TIERS.find((x) => x.id === r.tier);
+    const promoted = t && r.tierBefore && r.tierBefore !== r.tier && RANK_TIERS.findIndex((x) => x.id === r.tier) > RANK_TIERS.findIndex((x) => x.id === r.tierBefore);
+    const d = r.delta | 0;
+    rows.push(
+      <div className={cx('tr-rw-medal tr-rw-rank', d > 0 && 'upd', d < 0 && 'down')} style={{ ...next(0.3), ...(/** @type {any} */ ({ '--rc': hexCss(t ? t.color : 0x9fa8c8) })) }} key="rank">
+        <span className="tr-rw-rkic">{t ? t.name.slice(0, 1) : '?'}</span>
+        <span>
+          <b>{r.placementsLeft > 0 ? 'Placement race' : promoted ? 'Promoted to ' + t.name + '!' : (t ? t.name : 'Ranked') + ' · ' + r.rating}</b>
+          <small>{r.placementsLeft > 0 ? r.placementsLeft + (r.placementsLeft === 1 ? ' race' : ' races') + ' to your first tier' : (d >= 0 ? '+' : '') + d + ' rating'}</small>
+        </span>
+      </div>,
+    );
+  }
+  return <>{rows}</>;
+}
+
+/** the race in numbers: what the player did, and how fast they went */
+function RaceStats({ s }) {
+  const cells = [
+    ['Tricks', s.tricks | 0], ['Hits', s.hits | 0], ['Ultimates', s.ults | 0], ['Items', s.items | 0], ['Drift boosts', s.drifts | 0],
+    ['Top speed', s.topKmh > 0 ? Math.round(s.topKmh) + ' km/h' : '-'],
+  ];
+  return (
+    <div className="tr-res-stats">
+      {cells.map(([k, v], i) => <div style={delay(0.25 + i * 0.06)} key={k}><b>{v}</b><small>{k}</small></div>)}
+    </div>
+  );
+}
 
 export { CHAMPIONSHIP_POINTS };
 const cx = (...a) => a.filter(Boolean).join(' ');
@@ -15,7 +109,7 @@ const cx = (...a) => a.filter(Boolean).join(' ');
 export function createOverlays({ handlers, bump }) {
   const h = handlers || {};
   const sound = (n) => { if (h.onUiSound) h.onUiSound(n); };
-  const call = (name) => () => { if (h[name]) h[name](); };
+  const call = (name) => (...args) => { if (h[name]) h[name](...args); };
 
   const pause = {
     nav: new Nav({ sound, onChange: bump }),
@@ -65,6 +159,13 @@ export function createOverlays({ handlers, bump }) {
     hide() {
       if (!results.visible) return;
       results.visible = false;
+      bump();
+    },
+    /** a newer vote / public-room timer for multiplayer results; the focus stays where it is */
+    update(partial) {
+      const multi = results.visible && results.data && results.data.multiplayer;
+      if (!multi || !partial) return;
+      results.data = { ...results.data, multiplayer: { ...multi, ...partial } };
       bump();
     },
     handleKey(e) {
@@ -174,9 +275,24 @@ export function Results({ results, kit, online = null }) {
   // ---- buttons
   const call = results.call;
   const items = [];
+  const vote = multi && multi.vote && multi.vote.options && multi.vote.options.length ? multi.vote : null;
   if (multi) {
-    // one way out: back to the room (the integrator answers with showLobby)
-    items.push(kit.button('lobby', 'Back to lobby', null, call('onMpLobby'), 'tr-go'));
+    // vote for the next track (the one just raced comes first: "race again"), or go back to the room / leave it
+    if (vote) {
+      vote.options.forEach((o, i) => {
+        const again = i === 0 && o.id === d.trackId;
+        items.push(kit.button('vote' + i, again ? 'Race again' : o.name, (again ? o.name + ' · ' : '') + voteSub(o, vote), () => call('onMpVote')(o.id), cx('tr-vote', vote.mine === o.id && 'mine')));
+      });
+    }
+    items.push(kit.button('lobby', 'Lobby', null, call('onMpLobby'), vote ? 'tr-small' : 'tr-go'));
+    items.push(kit.button('leave', 'Leave', null, call('onQuit'), 'tr-small'));
+    const first = items[0];
+    if (vote) {
+      items.forEach((it) => {
+        if (/^vote/.test(it.id)) it.down = () => { results.nav.focus(results.nav.indexOf('lobby')); return true; };
+        else it.up = () => { results.nav.focus(results.nav.indexOf(first.id)); return true; };
+      });
+    }
   } else {
     if (champ && !champ.final) items.push(kit.button('next', 'Next race', null, call('onNextRace'), 'tr-go'));
     if (!champ) items.push(kit.button('again', tt ? 'Try again' : stunt ? 'Go again' : 'Race again', null, call('onRestart'), 'tr-go'));
@@ -207,6 +323,12 @@ export function Results({ results, kit, online = null }) {
   const board = ONLINE && tt ? boardLine(online, d.trackId) : null;
   // oil drops this race earned: the server answers a moment after this screen opens
   const earned = ONLINE && online && online.lastEarned && d.endedAt && online.lastEarned.at >= d.endedAt && online.lastEarned.why !== 'welcome' ? online.lastEarned : null;
+  // ... and what it did to the career (XP, level, challenges, rank): the same answer
+  const career = ONLINE && online && online.lastCareer && d.endedAt && online.lastCareer.at >= d.endedAt ? online.lastCareer : null;
+  // the top two within a blink of each other
+  const fin = standings.filter((s) => s.finished && !s.estimated && s.finishTime != null && !s.eliminated);
+  const photo = !tt && !stunt && !elim && fin.length >= 2 && fin[1].finishTime - fin[0].finishTime < PHOTO_FINISH ? Math.max(0, fin[1].finishTime - fin[0].finishTime) : null;
+  const podium = !champ && !tt && !stunt && Array.isArray(d.podium) && d.podium.length >= 3 ? d.podium : null;
 
   // ---- standings
   const leader = standings.find((s) => s.finished && s.finishTime != null);
@@ -225,13 +347,17 @@ export function Results({ results, kit, online = null }) {
             <h2>{title}</h2>
             <div className="tr-res-sub">
               {rec ? <span className="tr-badge">★ {rec}</span> : null}
+              {photo != null ? <span className="tr-badge pf">Photo finish · {photo.toFixed(2)} s</span> : null}
               <span className="t">{d.trackName || ''}</span>
               {multi ? <span className="tr-chip p">Multiplayer</span>
                 : champ ? <span className="tr-chip y">Round {champ.round} / {champ.rounds}</span>
                   : <span className={'tr-chip ' + (MODE_CHIP[mode] || MODE_CHIP.race)[0]}>{(MODE_CHIP[mode] || MODE_CHIP.race)[1]}</span>}
             </div>
           </div>
-          <div>{champ && champ.final && tbl ? <div className="tr-podium">{pod(1)}{pod(0)}{pod(2)}</div> : null}</div>
+          <div>
+            {champ && champ.final && tbl ? <div className="tr-podium">{pod(1)}{pod(0)}{pod(2)}</div> : null}
+            {podium ? <div className="tr-podium race">{[1, 0, 2].map((i) => <RacePod p={podium[i]} i={i} lead={podium[0].finishTime} key={i} />)}</div> : null}
+          </div>
           <div className="tr-res-body">
             <div className="tr-card tr-res-main">
               <table className="tr-table">
@@ -262,9 +388,10 @@ export function Results({ results, kit, online = null }) {
                   })}
                 </tbody>
               </table>
+              {d.stats ? <RaceStats s={d.stats} /> : null}
             </div>
-            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length || board || earned ? undefined : { display: 'none' }}>
-            {stunt || medal || rewards.length || board || earned ? (
+            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length || board || earned || career ? undefined : { display: 'none' }}>
+            {stunt || medal || rewards.length || board || earned || career ? (
               <div className="tr-card tr-res-rew">
                 {stunt ? (
                   <div className={cx('tr-rw-score', newBest && 'best')}>
@@ -285,7 +412,7 @@ export function Results({ results, kit, online = null }) {
                     <span><b>{board.title}</b><small>{board.text}</small></span>
                   </div>
                 ) : null}
-                {earned ? (
+                {career ? <CareerRows c={career} earned={earned} online={online} /> : earned ? (
                   <div className="tr-rw-medal tr-rw-drops">
                     <DropIcon className="tr-rw-dropic" />
                     <span><b>+{earned.drops} oil drops</b><small>{online.drops != null ? online.drops.toLocaleString() + ' in the garage' : 'Spend them in the garage'}</small></span>
@@ -319,10 +446,38 @@ export function Results({ results, kit, online = null }) {
             </div>
             </div>
           </div>
-          <div className="tr-res-btns">{items.map((it, i) => <Item key={it.id} it={it} i={i} nav={results.nav} />)}</div>
+          {vote ? (
+            <div className="tr-card tr-vote-card tr-res-vote">
+              <h3><span>{multi.public ? 'Next race · vote for the track' : 'Next track'}</span><ResultsTimer q={multi.quick} vote={vote} /></h3>
+              <div className="tr-vote-rows">{items.map((it, i) => (/^vote/.test(it.id) ? <Item key={it.id} it={it} i={i} nav={results.nav} /> : null))}</div>
+            </div>
+          ) : null}
+          <div className="tr-res-btns">{items.map((it, i) => (/^vote/.test(it.id) ? null : <Item key={it.id} it={it} i={i} nav={results.nav} />))}</div>
         </div>
       ) : null}
       <Hints list={[[['←', '→'], 'Select'], [['ENTER'], 'Confirm']]} />
     </div>
   );
+}
+
+/** a public room: the seconds to the next race; a private one: how many voted */
+/** one step of the race podium: the car, the driver, the time */
+function RacePod({ p, i, lead }) {
+  if (!p) return null;
+  // the times as the table below shows them: the winner's, then the gaps
+  const t = p.finishTime == null ? null : i === 0 || lead == null ? fmtTime(p.finishTime) : '+' + fmtTime(Math.max(0, p.finishTime - lead));
+  return (
+    <div className={cx('tr-pod p' + (i + 1), p.isPlayer && 'me')}>
+      <span className="tr-pod-car">{p.thumb ? <img className="tr-carimg" src={p.thumb} alt="" draggable={false} /> : <CarSvg color={p.color} />}</span>
+      <b>{p.name}</b><small>{t ? (p.estimated ? '~' : '') + t : p.carName || ''}</small><div>{i + 1}</div>
+    </div>
+  );
+}
+
+function ResultsTimer({ q, vote }) {
+  const now = useNow(250);
+  const left = startsIn(q, now);
+  if (vote.go) return <span className="tr-vote-t soon">Everybody voted · starting</span>;
+  if (left != null) return <span className={cx('tr-vote-t', left <= 5 && 'soon')}>{left ? 'Starts in ' + left + ' s' : 'Starting…'}</span>;
+  return <span className="tr-vote-t">{vote.voters + ' / ' + vote.total + ' voted'}</span>;
 }

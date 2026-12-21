@@ -2,6 +2,7 @@
 // and the minimap canvas is redrawn at most ~20 times per second.
 
 import { clamp, fmtTime, ordinalSuffix, retrigger } from './util.js';
+import { itemIconSvg, powerIconSvg, ITEM_COLOR } from './gameIcons.js';
 
 const MAP_INTERVAL_MS = 50;
 const SPEED_SCALE = 3.6; // units/s -> "km/h" style number
@@ -29,6 +30,14 @@ export function createHUD(node, fx) {
     n.appendChild(tn);
     text[n.getAttribute('data-r')] = tn;
   });
+  // the item and power slots draw an SVG icon (gameIcons.js) in place of their text node
+  const itemIcEl = text.itemic ? text.itemic.parentNode : null;
+  const pwIcEl = text.pwic ? text.pwic.parentNode : null;
+  function setIcon(el, svg, fallback) {
+    if (!el) return;
+    if (svg) el.innerHTML = svg;
+    else el.textContent = fallback || '';
+  }
   const last = {};
   function setText(key, str) {
     if (last[key] !== str) {
@@ -66,7 +75,12 @@ export function createHUD(node, fx) {
     jam: fx.querySelector('.tr-sfx-jam'),
     squash: fx.querySelector('.tr-sfx-squash'),
     flash: fx.querySelector('.tr-sfx-flash'),
+    dark: fx.querySelector('.tr-sfx-dark'),
   };
+  const ultiEl = fx.querySelector('.tr-ulti');
+  const replayEl = fx.querySelector('.tr-replay');
+  const tickerEl = q('.tr-h-ticker');
+  const uwarnEl = fx.querySelector('.tr-uwarn');
   const mudBlobs = Array.from(sfx.mud.children);
   /** class toggle behind a cached value */
   function flag(key, el, cls, on) {
@@ -365,14 +379,15 @@ export function createHUD(node, fx) {
       if (last.item !== id) {
         last.item = id;
         if (d.item) {
-          text.itemic.data = d.item.icon || '?';
+          setIcon(itemIcEl, itemIconSvg(d.item.id), d.item.icon || '?');
+          itemEl.style.setProperty('--ic', ITEM_COLOR[d.item.id] || '#ffd23f');
           text.itemn.data = d.item.name || 'ITEM';
           itemEl.classList.add('has');
           retrigger(itemEl, 'pop');
           clearTimeout(itemEl._t);
           itemEl._t = setTimeout(() => itemEl.classList.remove('pop'), 420);
         } else {
-          text.itemic.data = '';
+          setIcon(itemIcEl, '', '');
           text.itemn.data = 'NO ITEM';
           itemEl.classList.remove('has', 'pop');
         }
@@ -394,11 +409,11 @@ export function createHUD(node, fx) {
       fill('pwf', pwFill, d.meter);
       flag('pwr', powerEl, 'ready', !!d.meterReady);
       const sp = d.special;
-      const spKey = sp ? (sp.name || '') + '|' + (sp.icon || '') : '';
+      const spKey = sp ? (sp.name || '') + '|' + (sp.id || sp.icon || '') : '';
       if (last.sp !== spKey) {
         last.sp = spKey;
         text.pwn.data = (sp && sp.name) || 'POWER';
-        text.pwic.data = (sp && sp.icon) || '★';
+        setIcon(pwIcEl, powerIconSvg(sp && sp.id), '★');
       }
     }
 
@@ -553,7 +568,62 @@ export function createHUD(node, fx) {
   }
 
   // ---- full-screen effects (ui.screenFx), on the always-on fx layer
-  const SFX_MS = { mud: 2400, jam: 1500, flash: 260, squash: 1200 };
+  const SFX_MS = { mud: 2400, jam: 1500, flash: 260, squash: 1200, dark: 4000 };
+  const hex = (c) => '#' + (c >>> 0 & 0xffffff).toString(16).padStart(6, '0');
+  /** the caster's banner: the power's name in its colour, with its icon (svg markup) */
+  function ultiBanner(name, color, iconSvg, gold = false) {
+    if (!ultiEl) return;
+    ultiEl.classList.toggle('gold', !!gold);
+    ultiEl.style.setProperty('--uc', hex(gold ? 0xffcf3a : color));
+    ultiEl.querySelector('b').textContent = String(name || '').toUpperCase();
+    ultiEl.querySelector('.tr-ulti-ic').innerHTML = iconSvg || '';
+    retrigger(ultiEl, 'run');
+    clearTimeout(ultiEl._t);
+    ultiEl._t = setTimeout(() => ultiEl.classList.remove('run'), 1900);
+  }
+  /** an edge warning for the players a rival's power reaches: "<who> · <power>" in the power's colour */
+  function ultiWarn(who, name, color, ms) {
+    if (!uwarnEl) return;
+    uwarnEl.style.setProperty('--uc', hex(color));
+    uwarnEl.querySelector('b').textContent = String(who || '');
+    uwarnEl.querySelector('em').textContent = String(name || '').toUpperCase();
+    const dur = ms > 0 ? ms : 1800;
+    uwarnEl.style.setProperty('--d', dur + 'ms');
+    retrigger(uwarnEl, 'run');
+    clearTimeout(uwarnEl._t);
+    uwarnEl._t = setTimeout(() => uwarnEl.classList.remove('run'), dur);
+  }
+  // ---- event ticker: up to four short lines (newest at the bottom), each fading out on its own
+  const TICK_MS = 4200, TICK_MAX = 4;
+  /**
+   * @param {Array<{ t: string, cls?: string, color?: string, icon?: string }>} parts the line, piece by piece:
+   *   cls 'n' = a driver's name ('me' for the player), 'x' = an item or power (in `color`, with an `icon` svg)
+   */
+  function ticker(parts) {
+    if (!tickerEl || !Array.isArray(parts) || !parts.length) return;
+    const line = document.createElement('div');
+    line.className = 'tr-tick';
+    for (const p of parts) {
+      if (!p || !p.t) continue;
+      const el = document.createElement(p.cls === 'x' ? 'em' : p.cls === 'n' || p.cls === 'me' ? 'b' : 'span');
+      if (p.cls === 'me') el.className = 'me';
+      if (p.color) el.style.setProperty('--tc', p.color);
+      if (p.icon) { const ic = document.createElement('i'); ic.innerHTML = p.icon; el.appendChild(ic); }
+      el.appendChild(document.createTextNode(String(p.t)));
+      line.appendChild(el);
+    }
+    line.style.setProperty('--d', TICK_MS + 'ms');
+    tickerEl.appendChild(line);
+    while (tickerEl.children.length > TICK_MAX) tickerEl.firstChild.remove();
+    setTimeout(() => line.remove(), TICK_MS);
+  }
+  /** the replay badge and its caption; null hides it */
+  function replayLabel(caption) {
+    if (!replayEl) return;
+    if (caption == null) { replayEl.classList.remove('on'); return; }
+    replayEl.querySelector('b').textContent = String(caption);
+    retrigger(replayEl, 'on');
+  }
   function screenFx(name, ms) {
     const n = sfx[name];
     if (!n) return;
@@ -584,6 +654,7 @@ export function createHUD(node, fx) {
       clearTimeout(toastEls[i]._t);
       toastEls[i].classList.remove('run');
     }
+    for (const el of [ultiEl, uwarnEl]) if (el) { clearTimeout(el._t); el.classList.remove('run'); }
   }
 
   function reset() {
@@ -593,6 +664,7 @@ export function createHUD(node, fx) {
     clearTimeout(flashTimer2);
     clearTimeout(countTimer);
     flashEl.classList.remove('on', 'out');
+    if (tickerEl) tickerEl.textContent = '';
     countEl.classList.remove('run');
     wrongEl.classList.remove('on');
     last.wrong = false;
@@ -608,6 +680,10 @@ export function createHUD(node, fx) {
     flashMessage,
     popup,
     screenFx,
+    ultiBanner,
+    ultiWarn,
+    ticker,
+    replayLabel,
     powerEl,
     show() {
       if (visible) return;

@@ -60,6 +60,12 @@ export class PuppetTrack {
     this.driftTier = 0;     // drift charge tier of the owner's car (cosmetic: sparks)
   }
 
+  /** a state that came in after a newer one (unordered transport): its pose is stale, but a wall hit in it must not be lost */
+  late(s) {
+    const wh = (s[9] >> 8) & 31;
+    if (wh > this._wh) this._wh = wh;   // shown with the next fresh packet
+  }
+
   /** stamp: sender clock (same time base as the `now` given to advance), s: validated state array */
   push(stamp, s) {
     if (!(stamp > this.lastT)) return false;

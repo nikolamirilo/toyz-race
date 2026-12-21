@@ -39,12 +39,14 @@ export function matchDrops({ position, finished }) {
 }
 
 const RACE_MODES = ['race', 'championship', 'elimination'];
-export const CLAIM_MODES = [...RACE_MODES, 'timetrial', 'stunt'];
+/** 'mp': a multiplayer race's own counters (tricks, hits …) for the daily challenges; it pays nothing itself */
+export const CLAIM_MODES = [...RACE_MODES, 'timetrial', 'stunt', 'mp'];
 const MEDALS = ['bronze', 'silver', 'gold'];
 
 /**
- * A single-player result as the game reports it: `{ id, mode, position, total, finished, medal }` (`medal`: a medal
- * reached for the first time in this race, or null). Returns the claim cleaned up, or null when it is not one.
+ * A single-player result as the game reports it: `{ id, mode, position, total, finished, medal, carId?, trackId?,
+ * event?, stats? }` (`medal`: a medal reached for the first time in this race, or null; `event`: a weekly event race;
+ * `stats`: the player's counters, src/online/career.js). Returns the claim cleaned up, or null when it is not one.
  */
 export function cleanClaim(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -58,11 +60,16 @@ export function cleanClaim(raw) {
     total,
     finished: raw.finished === true,
     medal: MEDALS.includes(raw.medal) ? raw.medal : null,
+    carId: typeof raw.carId === 'string' ? raw.carId.slice(0, 32) : null,
+    trackId: typeof raw.trackId === 'string' ? raw.trackId.slice(0, 32) : null,
+    event: raw.event === true,
+    stats: raw.stats && typeof raw.stats === 'object' ? raw.stats : null,
   };
 }
 
 /** Drops for one single-player result (a cleaned claim). */
 export function singleDrops(c) {
+  if (c.mode === 'mp') return 0;
   let n = 0;
   if (c.finished) {
     if (RACE_MODES.includes(c.mode)) n += c.total > 1 ? DROPS.single[Math.min(DROPS.single.length, c.position) - 1] : DROPS.single[DROPS.single.length - 1];

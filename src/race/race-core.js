@@ -8,8 +8,12 @@ import { Weapons } from './weapons.js';
 import { PuppetTrack } from './puppet.js';
 import { Kickables } from './kickables.js';
 import { HostNet, ClientNet } from './net.js';
-import { Powers, powerFor } from './powers.js';
+import { Powers, powerFor, POWER_TUNING as powerTuning } from './powers.js';
+import { ItemFx } from './itemfx.js';
 import { Stunts, COMBO_WINDOW } from './stunts.js';
+import { TWISTS, ATTACK_ITEMS } from '../online/career.js';
+
+const TWIST_IDS = TWISTS.map((t) => t.id);
 
 export const DRIVER_NAMES = [
   'Zippy Zoe', 'Sprocket Sam', 'Captain Cog', 'Nitro Nell', 'Dizzy Dax', 'Pip Piston',
@@ -37,9 +41,7 @@ const WRONG_WAY_TIME = 1.0;
 const MP_OVER_TIMEOUT = 20; // multiplayer: the race ends for everybody this long after the first human finished
 const ALT_COLORS = ['#ff5a3c', '#3c8dff', '#ffd23f', '#41d67a', '#c05cff', '#ff8ad1', '#3fe0d0', '#f2f2f2'];
 // the nine items of the original game: the only ones a network race hands out (their indices are a wire format)
-const ORIGINAL_ITEMS = ['rocket', 'turbo', 'glue', 'pulse', 'marble', 'shield', 'zaptow', 'shockcloud', 'pogo'].filter((id) => ITEM_BY_ID[id]);
 const AIR_ITEMS = ITEMS.map((it) => it.id).filter((id) => id !== 'pogo');
-const ORIGINAL_AIR_ITEMS = ORIGINAL_ITEMS.filter((id) => id !== 'pogo');
 
 // --- earned boosts (CONTRACT-FEEL 3.2)
 const DRAFT_MIN = 3, DRAFT_MAX = 15, DRAFT_SIDE = 1.6; // the wake of the car ahead, in the follower's own frame
@@ -159,8 +161,13 @@ export class RaceCore {
     this.meterOn = this.mode !== 'timetrial';                               // style meter + signature powers (multiplayer too)
     this._levels = !this.netRole;                                            // a second crate upgrades the held item
     this._hazardsOn = !this.netRole && this.mode !== 'timetrial';
-    this._pool = this.netRole ? ORIGINAL_ITEMS : null;                       // item roulette limits (null = everything)
-    this._poolAir = this.netRole ? ORIGINAL_AIR_ITEMS : AIR_ITEMS;
+    this._pool = null;                                                       // item roulette limits (null = everything; online too)
+    // the weekly event's twist (single player only): 'overcharge' fills the meter twice as fast, 'double' hands out
+    // level-2 items, 'rockets' rolls only attack items
+    this.twist = !this.netRole && TWIST_IDS.includes(opts.twist) ? opts.twist : null;
+    this.meterRate = this.twist === 'overcharge' ? 2 : 1;
+    if (this.twist === 'rockets') this._pool = ATTACK_ITEMS.filter((id) => ITEM_BY_ID[id]);
+    this._poolAir = AIR_ITEMS;
     this._poolOpt = { pool: null };
     this.stunts = new Stunts(this, this.meterOn);
     this._lastUser = new Map();   // item / power id -> { st, at }: who used it last (credit for hits landed)
@@ -288,6 +295,7 @@ export class RaceCore {
     // --- pickups + weapons + powers + the light props on the road
     this.weapons = new Weapons(this);
     this.powers = new Powers(this);
+    this.itemFx = new ItemFx(this);
     this.kickables = new Kickables(this);
     this.pickups =
       !solo && opts.items !== false && track.pickupSpots && track.pickupSpots.length
@@ -510,6 +518,7 @@ export class RaceCore {
     const add = (make) => { try { const o = make(); if (o && o.isObject3D) g.add(o); } catch (e) { /* a module without warm-up */ } };
     add(() => (typeof this.weapons.warmGroup === 'function' ? this.weapons.warmGroup() : null));
     add(() => (typeof this.powers.warmGroup === 'function' ? this.powers.warmGroup() : null));
+    add(() => { const w = new THREE.Group(); this.itemFx.warm(w); w.scale.setScalar(0.01); return w; });
     add(() => (this.pickups && typeof this.pickups.warmGroup === 'function' ? this.pickups.warmGroup() : null));
     // the two particle materials (boost flames, sparks, wind streaks / smoke, dust, puffs): one instanced sprite each,
     // the same object type the particle systems draw with, so the warmed pipeline is the one used in the race
@@ -575,6 +584,19 @@ export class RaceCore {
       eliminated: !!st.eliminated,                       // elimination mode: knocked out
       score: this.mode === 'stunt' ? st.score : null,    // stunt mode: the style total
     };
+  }
+
+  /**
+   * Seconds a car still needs to cross the finish line at its current speed (0 once it has finished,
+   * Infinity when it is stopped). Visual only: the photo-finish check.
+   */
+  secondsToLine(car) {
+    const st = this._byCar.get(car);
+    if (!st) return Infinity;
+    if (st.finished) return 0;
+    const left = Math.max(0, this.laps - st.progress) * (this.track.length || 500);
+    const v = Math.hypot(car.vel.x, car.vel.z);
+    return v > 1 ? left / v : Infinity;
   }
 
   /** Extra: give a car an item directly (tests / cheats). */
@@ -682,6 +704,11 @@ export class RaceCore {
       } else if (st.ai) {
         if ('playerProgressDelta' in st.ai) st.ai.playerProgressDelta = st.progress - ref; // laps, + = AI ahead of the player
         st.ai.update(dt, track, live);
+        if (st.blindTime > 0) { // Blackout: driving half blind, off the throttle and wobbly
+          const c = st.car.controls;
+          c.throttle *= powerTuning.blackout.aiSlow;
+          c.steer = Math.max(-1, Math.min(1, (c.steer || 0) + Math.sin(this.time * 5.3 + i) * 0.18));
+        }
       } else if (pc && st === pst) {
         const c = st.car.controls;
         c.throttle = +pc.throttle || 0;
@@ -852,6 +879,7 @@ export class RaceCore {
     if (this.pickups) this.pickups.update(dt, this._clock);
     this.weapons.update(dt, this._clock);
     this.powers.update(dt, this._clock);
+    this.itemFx.update(dt, this._clock);
     this.fx.update(dt);
     this.smoke.update(dt);
   }
@@ -1437,10 +1465,10 @@ export class RaceCore {
     for (let k = 0; pool && k < 12 && pool.indexOf(item.id) < 0; k++) item = pickItemFor(st.position, total, rnd, this._poolOpt);
     if (pool && pool.indexOf(item.id) < 0) item = ITEM_BY_ID[pool[(rnd() * pool.length) | 0]] || item;
     st.item = item;
-    st.itemLevel = 1;
+    st.itemLevel = this.twist === 'double' && this._levels ? 2 : 1;
     st.itemHeld = 0;
     st.aiFireAt = 1 + rnd() * 3;
-    this._emit('pickup', st.car, item, 1);
+    this._emit('pickup', st.car, item, st.itemLevel);
   }
 
   _fire(st) {
@@ -1469,6 +1497,8 @@ export class RaceCore {
       const u = this._lastUser.get(itemId);
       if (u && this.time - u.at < 25) by = u.st;
     }
+    // for the event ticker and the highlight replay (visual only: nothing here touches the simulation)
+    this._emit('hitBy', victim.car, itemId, by && by !== victim ? by.car : null);
     if (!by || by === victim || by.pup || this.time - by.creditAt < 0.4) return;
     by.creditAt = this.time;
     this.stunts.hit(by);
@@ -1495,7 +1525,7 @@ export class RaceCore {
     if (this.state === 'countdown' || st.finished || st.eliminated) return;
     const power = powerFor(st.car.def && (st.car.def.powerCar || st.car.def.id));
     if (power && power.id) this._used(st, power.id);
-    st.pwNetUntil = this.time + 6; // every power lasts at most 5 s, fire patches burn a little longer
+    st.pwNetUntil = this.time + 8; // every power lasts at most 5 s, its marks on the road (fire, cracks, neon) up to 3 s more
     this.powers.use(st, null, true);
     this._emit('special', st.car, power);
   }
@@ -1674,7 +1704,7 @@ export class RaceCore {
     let best = null, bd = maxFrac;
     for (let i = 0; i < this.states.length; i++) {
       const o = this.states[i];
-      if (o === st || o.eliminated) continue;
+      if (o === st || o.eliminated || o.mirageTime > 0) continue;
       let d = (o.progress - st.progress) % 1;
       if (d < 0) d += 1;
       if (d < bd) { bd = d; best = o; }
@@ -1787,6 +1817,7 @@ export class RaceCore {
     if (this.pickups) this.pickups.dispose();
     this.weapons.dispose();
     this.powers.dispose();
+    this.itemFx.dispose();
     if (this._warm) {
       if (this._warm.parent) this._warm.parent.remove(this._warm);
       this._warm.clear(); // the warm-up sprites share the particle materials and the global sprite quad: nothing to free

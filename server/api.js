@@ -19,9 +19,12 @@
 //   POST   /api/me/garage/buy  { carId, slot, id }   spend drops on a part, a power or a car's paint shop
 //   PUT    /api/me/garage/:carId { build }  fit parts the player owns
 //   POST   /api/me/claims      { claims }   drops for single-player races, reported by the game (capped a day)
+//   GET    /api/me/friends                  friends and open requests, and players from the last races
+//   POST   /api/me/friends     { name } | { id }   ask to be friends (or take their request)
+//   DELETE /api/me/friends/:id              remove a friend, turn down or take back a request
 //
-// Two functions for the relay (server/relay.js), which writes multiplayer races: authenticate(token) and
-// recordMatch(result).
+// Functions for the relay (server/relay.js), which writes multiplayer races: authenticate(token), recordMatch(result)
+// and friendIds(playerId) (for online status, invites and parties).
 //
 // An error answers { error: 'code', message: 'Text for the player' } with a fitting status.
 
@@ -34,6 +37,11 @@ import { TRACK_RULES } from '../src/tracks/rules.js';
 import { CAR_BY_ID } from '../src/cars/defs.js';
 import { buildFor, buyCheck, cleanOwned, notOwned, getPart, PARTS, SLOTS, POWER_IDS } from '../src/cars/tuning.js';
 import { DROPS, matchDrops, cleanClaim, singleDrops } from '../src/online/rewards.js';
+import {
+  XP, STREAK_DROPS, STREAK_DAYS, levelOf, matchXp, ownedCosmetics, unlocksBetween, cleanLook, masteryOf, dailyChallenges,
+  CHALLENGE_BY_ID, raceStats, cleanStats, STAT_KEYS, dayKey, seasonOf, seasonTier, seasonReward, SEASON_TIERS, SEASON_TIER_XP, eventOf,
+  eventPoints, EVENT_BEST, EVENT_PER_DAY, RANK, tierOf, softReset, rankDeltas, COSMETIC_BY_ID,
+} from '../src/online/career.js';
 
 /** Rows on a board. */
 export const BOARD_SIZE = 10;
@@ -57,7 +65,13 @@ const DEFAULT_LIMITS = {
   buysPerMinute: 30, // garage purchases and changes, per profile
   savesPerMinute: 12, // cloud saves, per profile
   claimsPerMinute: 10, // single-player reward reports, per profile
+  friendAddsPerHour: 40, // friend requests sent, per profile
+  looksPerMinute: 30, // cosmetics changed, per profile
 };
+/** friends and open requests one profile can have */
+export const FRIENDS_MAX = 100;
+/** players from the last races offered as friends */
+const RECENT_MATCHES = 10;
 
 class HttpError extends Error {
   /**
@@ -184,6 +198,7 @@ function send(req, res, status, body, headers) {
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest();
 const isUniqueViolation = (e) => !!e && e.code === '23505';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // the database is away: connection refused / reset / timed out, or PostgreSQL shutting down or starting up
 const isDbDown = (e) => !!e && (/^(ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|CONNECT_TIMEOUT|CONNECTION_)/.test(String(e.code)) || /^(57P0|08)/.test(String(e.code)));
 
@@ -310,6 +325,153 @@ export function createApi(opts = {}) {
     if (!ins.length) return 0;
     await tx`update players set drops = drops + ${amount} where id = ${playerId}`;
     return amount;
+  }
+  // ---------------------------------------------------------------- the career (src/online/career.js)
+  /**
+   * Pay XP inside `tx`, once per (reason, ref); with `cap`, at most that much from `reason` in one day (UTC). The same
+   * XP goes to the season (paying the tiers it crosses) and, with `carId`, to that car's mastery. Returns what was paid.
+   */
+  async function giveXp(tx, playerId, amount, reason, ref, { cap = 0, carId = null } = {}) {
+    if (!(amount > 0)) return 0;
+    await tx`select 1 from players where id = ${playerId} for update`;
+    if (cap) {
+      const [{ n }] = await tx`
+        select coalesce(sum(amount), 0)::int as n from xp_events
+        where player_id = ${playerId} and reason = ${reason} and created_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`;
+      amount = Math.min(amount, cap - n);
+      if (amount <= 0) return 0;
+    }
+    const ins = await tx`
+      insert into xp_events (player_id, amount, reason, ref) values (${playerId}, ${amount}, ${reason}, ${ref})
+      on conflict (player_id, reason, ref) do nothing returning id`;
+    if (!ins.length) return 0;
+    await tx`update players set xp = xp + ${amount} where id = ${playerId}`;
+    const season = seasonOf().n;
+    const [sp] = await tx`
+      insert into season_progress (player_id, season, xp) values (${playerId}, ${season}, ${amount})
+      on conflict (player_id, season) do update set xp = season_progress.xp + excluded.xp returning xp`;
+    for (let t = seasonTier(sp.xp - amount) + 1; t <= seasonTier(sp.xp); t++) {
+      const rw = seasonReward(t);
+      if (rw.kind === 'drops') await grant(tx, playerId, rw.drops, 'season', `${season}:${t}`);
+      else {
+        await tx`
+          update players set cosmetics = jsonb_set(cosmetics, '{season}', coalesce(cosmetics->'season', '[]'::jsonb) || to_jsonb(${rw.id}::text))
+          where id = ${playerId} and not (coalesce(cosmetics->'season', '[]'::jsonb) @> to_jsonb(${rw.id}::text))`;
+      }
+    }
+    if (carId && Object.hasOwn(CAR_BY_ID, carId)) {
+      await tx`
+        insert into car_mastery (player_id, car_id, xp) values (${playerId}, ${carId}, ${amount})
+        on conflict (player_id, car_id) do update set xp = car_mastery.xp + excluded.xp`;
+    }
+    return amount;
+  }
+
+  /**
+   * Add one race's counters to today's challenges inside `tx`. Pays each challenge it completes, and on the day's
+   * first completed challenge moves the streak (every 7th day pays a bonus). Returns { completed, streak }.
+   */
+  async function countChallenges(tx, playerId, stats) {
+    const day = dayKey();
+    const ids = dailyChallenges(day, playerId);
+    // the player's row first, as every change to a player does (grant, giveXp): the relay saving a race and the
+    // player's own claim can run at the same moment, and two different lock orders would deadlock
+    await tx`select 1 from players where id = ${playerId} for update`;
+    await tx`insert into challenge_days (player_id, day) values (${playerId}, ${day}) on conflict do nothing`;
+    const [row] = await tx`select progress, done from challenge_days where player_id = ${playerId} and day = ${day} for update`;
+    const progress = { ...(row.progress || {}) };
+    const done = Array.isArray(row.done) ? row.done.slice() : [];
+    const before = done.length;
+    for (const k of STAT_KEYS) if (stats[k] > 0) progress[k] = (progress[k] | 0) + stats[k];
+    const completed = [];
+    for (const id of ids) {
+      const c = CHALLENGE_BY_ID[id];
+      if (done.includes(id) || (progress[c.stat] | 0) < c.goal) continue;
+      done.push(id);
+      completed.push({ id, text: c.text, xp: c.xp, drops: c.drops });
+      await giveXp(tx, playerId, c.xp, 'challenge', `${day}:${id}`);
+      await grant(tx, playerId, c.drops, 'challenge', `${day}:${id}`);
+    }
+    await tx`update challenge_days set progress = ${sql.json(progress)}, done = ${sql.json(done)} where player_id = ${playerId} and day = ${day}`;
+    let streak = null;
+    if (before === 0 && done.length > 0) {
+      const [p] = await tx`
+        update players set
+          streak = case when streak_day = ${day}::date then streak when streak_day = ${day}::date - 1 then streak + 1 else 1 end,
+          streak_day = ${day}::date
+        where id = ${playerId} returning streak`;
+      streak = { days: p.streak, bonus: false };
+      if (p.streak > 0 && p.streak % STREAK_DAYS === 0) {
+        streak.bonus = true;
+        await giveXp(tx, playerId, XP.streak, 'streak', day);
+        await grant(tx, playerId, STREAK_DROPS, 'streak', day);
+      }
+    }
+    return { completed, streak };
+  }
+
+  /** a player's ranked row this season (a new season starts from last season's rating, soft reset) */
+  async function rankedOf(q, playerId, season = seasonOf().n) {
+    const [r] = await q`select rating, games, peak from ranked where player_id = ${playerId} and season = ${season}`;
+    if (r) return { rating: r.rating, games: r.games, peak: r.peak };
+    const [prev] = await q`select rating from ranked where player_id = ${playerId} and season < ${season} order by season desc limit 1`;
+    const rating = prev ? softReset(prev.rating) : RANK.start;
+    return { rating, games: 0, peak: rating };
+  }
+
+  /** what changed in a player's career inside `tx` since `xpBefore` (for the results screen) */
+  async function careerNews(tx, playerId, xpBefore) {
+    const [p] = await tx`select xp from players where id = ${playerId}`;
+    const a = levelOf(xpBefore), b = levelOf(p ? Number(p.xp) : xpBefore);
+    return {
+      xp: b.total - a.total, total: b.total, level: b.level, into: b.into, need: b.need, levelBefore: a.level,
+      unlocks: unlocksBetween(a.level, b.level).map((c) => ({ id: c.id, kind: c.kind, name: c.name })),
+    };
+  }
+  const xpOf = async (q, playerId) => Number(((await q`select xp from players where id = ${playerId}`)[0] || { xp: 0 }).xp);
+
+  /** the career screen: level, look, mastery, today's challenges, the streak, the season, ranked and the event */
+  async function careerOf(q, playerId) {
+    const [p] = await q`select xp, cosmetics, streak, streak_day from players where id = ${playerId}`;
+    const lv = levelOf(Number(p.xp));
+    const cos = p.cosmetics && typeof p.cosmetics === 'object' ? p.cosmetics : {};
+    const owned = ownedCosmetics(lv.level, cos.season);
+    const day = dayKey();
+    const [cd] = await q`select progress, done from challenge_days where player_id = ${playerId} and day = ${day}`;
+    const progress = (cd && cd.progress) || {};
+    const done = (cd && cd.done) || [];
+    const challenges = dailyChallenges(day, playerId).map((id) => {
+      const c = CHALLENGE_BY_ID[id];
+      return { id, text: c.text, goal: c.goal, progress: Math.min(c.goal, progress[c.stat] | 0), done: done.includes(id), xp: c.xp, drops: c.drops };
+    });
+    const last = p.streak_day ? dayKey(p.streak_day) : null;
+    const yesterday = dayKey(new Date(Date.now() - 86400000));
+    const streak = last === day || last === yesterday ? p.streak : 0;
+    const mastery = {};
+    for (const r of await q`select car_id, xp from car_mastery where player_id = ${playerId}`) if (Object.hasOwn(CAR_BY_ID, r.car_id)) mastery[r.car_id] = masteryOf(r.xp);
+    const s = seasonOf();
+    const [sp] = await q`select xp from season_progress where player_id = ${playerId} and season = ${s.n}`;
+    const sxp = sp ? sp.xp : 0;
+    const tier = seasonTier(sxp);
+    const rk = await rankedOf(q, playerId, s.n);
+    const t = tierOf(rk.rating, rk.games);
+    const ev = eventOf();
+    const [mine] = await q`
+      select coalesce(sum(points), 0)::int as points, count(*)::int as races from (
+        select points from event_results where week = ${ev.week} and player_id = ${playerId} order by points desc limit ${EVENT_BEST}) x`;
+    return {
+      level: lv,
+      look: cleanLook(cos.look, owned),
+      owned,
+      mastery,
+      today: { day, challenges, streak, streakDone: last === day },
+      season: {
+        n: s.n, start: new Date(s.start).toISOString(), end: new Date(s.end).toISOString(), xp: sxp, tier, tiers: SEASON_TIERS,
+        tierXp: SEASON_TIER_XP, next: tier < SEASON_TIERS ? seasonReward(tier + 1) : null,
+      },
+      ranked: { season: s.n, rating: rk.rating, games: rk.games, peak: rk.peak, tier: t ? t.id : null, placementsLeft: Math.max(0, RANK.placements - rk.games) },
+      event: { week: ev.week, trackId: ev.trackId, twist: ev.twist, end: new Date(ev.end).toISOString(), points: mine.points, races: mine.races },
+    };
   }
   const balanceOf = async (q, playerId) => ((await q`select drops from players where id = ${playerId}`)[0] || { drops: 0 }).drops;
 
@@ -542,6 +704,71 @@ export function createApi(opts = {}) {
         }];
       },
     },
+    // ---------------------------------------------------------------- friends
+    {
+      method: 'GET', re: /^\/me\/friends$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const friends = await sql`
+          select f.friend_id as id, x.name, f.state from friend_links f join players x on x.id = f.friend_id
+          where f.player_id = ${p.id} and not x.banned order by f.state = 'received' desc, lower(x.name)`;
+        // the humans of the last races, who are not on the list yet
+        const recent = await sql`
+          select distinct on (e.player_id) e.player_id as id, x.name, m.id as match_id
+          from (select match_id from match_entries where player_id = ${p.id} order by match_id desc limit ${RECENT_MATCHES}) mine
+          join matches m on m.id = mine.match_id
+          join match_entries e on e.match_id = m.id
+          join players x on x.id = e.player_id
+          where e.player_id <> ${p.id} and not x.banned
+            and not exists (select 1 from friend_links f where f.player_id = ${p.id} and f.friend_id = e.player_id)
+          order by e.player_id, m.id desc`;
+        recent.sort((a, b) => Number(b.match_id) - Number(a.match_id));
+        return [200, { friends: friends.map((r) => ({ id: r.id, name: r.name, state: r.state })), recent: recent.slice(0, 20).map((r) => ({ id: r.id, name: r.name })) }];
+      },
+    },
+    {
+      method: 'POST', re: /^\/me\/friends$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const body = await readJson(req, 4096);
+        let other = null;
+        if (body && typeof body.id === 'string' && UUID_RE.test(body.id)) {
+          [other] = await sql`select id, name, banned from players where id = ${body.id}`;
+        } else if (body && typeof body.name === 'string' && body.name.trim()) {
+          const key = body.name.trim().toLowerCase().replace(/[ ._-]/g, '');
+          [other] = await sql`select id, name, banned from players where name_key = ${key}`;
+        } else throw new HttpError(400, 'bad_request', 'Enter a driver name.');
+        if (!other || other.banned) throw new HttpError(404, 'not_found', 'No driver with that name.');
+        if (other.id === p.id) throw new HttpError(400, 'self', 'That is you.');
+        const out = await sql.begin(async (tx) => {
+          await tx`select 1 from players where id in (${p.id}, ${other.id}) for update`; // one change of a link at a time
+          const [mine] = await tx`select state from friend_links where player_id = ${p.id} and friend_id = ${other.id}`;
+          if (mine && mine.state === 'friends') return { state: 'friends' };
+          if (mine && mine.state === 'sent') return { state: 'sent' };
+          if (mine && mine.state === 'received') {
+            // they asked first: this takes it
+            await tx`update friend_links set state = 'friends' where (player_id = ${p.id} and friend_id = ${other.id}) or (player_id = ${other.id} and friend_id = ${p.id})`;
+            return { state: 'friends' };
+          }
+          const wait = limiter.hit('friend:' + p.id, L.friendAddsPerHour, 3600000);
+          if (wait) throw slowDown(wait, 'You sent a lot of friend requests. Try again later.');
+          const [{ n }] = await tx`select count(*)::int as n from friend_links where player_id = ${p.id}`;
+          const [{ m: theirs }] = await tx`select count(*)::int as m from friend_links where player_id = ${other.id}`;
+          if (n >= FRIENDS_MAX || theirs >= FRIENDS_MAX) throw new HttpError(409, 'friends_full', `A friend list holds ${FRIENDS_MAX} drivers at most.`);
+          await tx`insert into friend_links (player_id, friend_id, state) values (${p.id}, ${other.id}, 'sent'), (${other.id}, ${p.id}, 'received')`;
+          return { state: 'sent' };
+        });
+        return [200, { id: other.id, name: other.name, state: out.state }];
+      },
+    },
+    {
+      method: 'DELETE', re: /^\/me\/friends\/([0-9a-f-]{36})$/,
+      async run({ req, m }) {
+        const p = await whoIs(req, true);
+        await sql`delete from friend_links where (player_id = ${p.id} and friend_id = ${m[1]}) or (player_id = ${m[1]} and friend_id = ${p.id})`;
+        return [204];
+      },
+    },
     // ---------------------------------------------------------------- cloud save (phase 3)
     {
       method: 'GET', re: /^\/me\/save$/,
@@ -641,18 +868,129 @@ export function createApi(opts = {}) {
         let earned = 0;
         /** @type {string[]} */
         const done = [];
+        const ev = eventOf();
+        /** @type {any} */
+        let news = null;
+        const challenges = [];
+        let streak = null;
         await sql.begin(async (tx) => {
+          await tx`select 1 from players where id = ${p.id} for update`; // see countChallenges: the row comes first
+          const xpBefore = await xpOf(tx, p.id);
           for (const c of list) {
             earned += await grant(tx, p.id, singleDrops(c), 'single', c.id, DROPS.cap.single);
+            const mp = c.mode === 'mp';
+            const carId = c.carId && Object.hasOwn(CAR_BY_ID, c.carId) ? c.carId : null;
+            if (!mp) {
+              let xp = 0;
+              if (c.finished) xp += ['race', 'championship', 'elimination'].includes(c.mode) ? XP.single[Math.min(XP.single.length, c.total > 1 ? c.position : XP.single.length) - 1] : XP.session;
+              if (c.medal) xp += XP.medal;
+              await giveXp(tx, p.id, xp, 'single', c.id, { cap: XP.cap.single, carId });
+            }
+            // the weekly event: a finished 3-lap race on its track, at most EVENT_PER_DAY a day
+            let isEvent = false;
+            if (c.event && c.mode === 'race' && c.finished && c.trackId === ev.trackId) {
+              const [{ n }] = await tx`
+                select count(*)::int as n from event_results
+                where player_id = ${p.id} and created_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`;
+              if (n < EVENT_PER_DAY) {
+                const ins = await tx`
+                  insert into event_results (player_id, week, points, ref) values (${p.id}, ${ev.week}, ${eventPoints(c.position, c.finished)}, ${c.id})
+                  on conflict do nothing returning id`;
+                isEvent = ins.length > 0;
+              }
+            }
+            // multiplayer places are counted from the relay's result (recordMatch): an 'mp' claim adds only its counters
+            const stats = raceStats({ finished: !mp && c.finished, position: c.position, total: c.total, event: isEvent, stats: cleanStats(c.stats) });
+            const r = await countChallenges(tx, p.id, stats);
+            challenges.push(...r.completed);
+            if (r.streak) streak = r.streak;
             done.push(c.id); // a claim past the day's cap is settled too: it pays nothing
           }
+          news = await careerNews(tx, p.id, xpBefore);
         });
-        return [200, { earned, drops: await balanceOf(sql, p.id), settled: done }];
+        return [200, { earned, drops: await balanceOf(sql, p.id), settled: done, career: { ...news, challenges, streak } }];
+      },
+    },
+    {
+      method: 'GET', re: /^\/me\/career$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        return [200, await careerOf(sql, p.id)];
+      },
+    },
+    {
+      method: 'PUT', re: /^\/me\/look$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const wait = limiter.hit('look:' + p.id, L.looksPerMinute, 60000);
+        if (wait) throw slowDown(wait);
+        const body = await readJson(req, 2048);
+        const [row] = await sql`select xp, cosmetics from players where id = ${p.id}`;
+        const cos = row.cosmetics && typeof row.cosmetics === 'object' ? row.cosmetics : {};
+        const owned = ownedCosmetics(levelOf(Number(row.xp)).level, cos.season);
+        const raw = body && body.look && typeof body.look === 'object' ? body.look : {};
+        for (const [kind, id] of Object.entries(raw)) {
+          if (id == null || typeof id !== 'string') continue;
+          const c = COSMETIC_BY_ID[id];
+          if (!c || c.kind !== kind) throw new HttpError(400, 'bad_request', 'That is not a ' + kind + '.');
+          if (!owned.includes(id)) throw new HttpError(409, 'locked', c.name + ' is not unlocked yet.', { id });
+        }
+        const look = cleanLook({ ...cleanLook(cos.look, owned), ...raw }, owned);
+        await sql`update players set cosmetics = jsonb_set(cosmetics, '{look}', ${sql.json(look)}) where id = ${p.id}`;
+        return [200, { look }];
+      },
+    },
+    {
+      method: 'GET', re: /^\/events\/current$/,
+      async run({ req }) {
+        const p = await whoIs(req, false);
+        const ev = eventOf();
+        const rows = await sql`
+          with best as (
+            select player_id, points, row_number() over (partition by player_id order by points desc, id) as rn
+            from event_results where week = ${ev.week}),
+          total as (select player_id, sum(points)::int as points, count(*)::int as races from best where rn <= ${EVENT_BEST} group by player_id)
+          select t.player_id, pl.name, t.points, t.races, rank() over (order by t.points desc)::int as rank
+          from total t join players pl on pl.id = t.player_id where not pl.banned
+          order by t.points desc, pl.name limit 50`;
+        const entries = rows.slice(0, BOARD_SIZE).map((r) => ({ rank: r.rank, name: r.name, points: r.points, races: r.races, you: !!p && r.player_id === p.id }));
+        const own = p ? rows.find((r) => r.player_id === p.id) : null;
+        return [200, {
+          week: ev.week, trackId: ev.trackId, twist: ev.twist, start: new Date(ev.start).toISOString(), end: new Date(ev.end).toISOString(),
+          entries, me: own && !entries.some((e) => e.you) ? { rank: own.rank, name: own.name, points: own.points, races: own.races, you: true } : null,
+        }];
+      },
+    },
+    {
+      method: 'GET', re: /^\/ranked\/top$/,
+      async run({ req }) {
+        const p = await whoIs(req, false);
+        const season = seasonOf().n;
+        const rows = await sql`
+          select r.player_id, pl.name, r.rating, r.games, rank() over (order by r.rating desc)::int as rank
+          from ranked r join players pl on pl.id = r.player_id
+          where r.season = ${season} and r.games >= ${RANK.placements} and not pl.banned
+          order by r.rating desc limit ${BOARD_SIZE}`;
+        const entries = rows.map((r) => ({ rank: r.rank, name: r.name, rating: r.rating, tier: (tierOf(r.rating, r.games) || { id: null }).id, you: !!p && r.player_id === p.id }));
+        return [200, { season, entries }];
       },
     },
   ];
 
   // ---------------------------------------------------------------- for the relay
+  /** The ids of a player's friends (both sides agreed), for the relay's online status, invites and parties. */
+  async function friendIds(playerId) {
+    if (!ready || typeof playerId !== 'string' || !UUID_RE.test(playerId)) return [];
+    const rows = await sql`select friend_id from friend_links where player_id = ${playerId} and state = 'friends'`;
+    return rows.map((r) => r.friend_id);
+  }
+
+  /** A player's ranked rating this season, for matching in Ranked (the start rating without a profile row). */
+  async function ratingOf(playerId) {
+    if (!ready || typeof playerId !== 'string' || !UUID_RE.test(playerId)) return RANK.start;
+    return (await rankedOf(sql, playerId)).rating;
+  }
+
   /** The profile behind a token, for a player joining a multiplayer room: { id, name }, or null. */
   async function authenticate(token) {
     if (!ready || typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(token)) return null;
@@ -664,7 +1002,8 @@ export function createApi(opts = {}) {
    * Save one multiplayer race and pay its drops. Called by the relay when a host reports the result of a race it
    * locked. `entries` are the cars in finishing order; `playerId` is set only for a human the relay saw join with a
    * valid token. Returns { matchId, rewards: [{ playerId, drops, balance }] }, or null when it could not be saved.
-   * @param {{ roomCode: string, startedAt: Date, trackId: string, laps: number, difficulty: number, hostId?: string | null,
+   * `ranked`: a Ranked room's race (ratings move when two or more people raced).
+   * @param {{ roomCode: string, startedAt: Date, trackId: string, laps: number, difficulty: number, hostId?: string | null, ranked?: boolean,
    *   entries: { playerId?: string | null, name: string, isBot: boolean, carId: string, finished: boolean, estimated?: boolean,
    *   finishMs?: number | null, bestLapMs?: number | null, lapsDone?: number }[] }} r
    */
@@ -688,6 +1027,9 @@ export function createApi(opts = {}) {
     // drops only for a real race: other people in it, and long enough to have been driven
     const pays = humans >= DROPS.matchHumans && Date.now() - started.getTime() >= laps * DROPS.matchMsPerLap;
     return sql.begin(async (tx) => {
+      // every player of the race locked up front, in one order (see countChallenges)
+      const ids = [...seen].sort();
+      if (ids.length) await tx`select 1 from players where id = any(${ids}::uuid[]) order by id for update`;
       const [m] = await tx`
         insert into matches (room_code, track_id, laps, difficulty, host_id, started_at)
         values (${String(r.roomCode || '').slice(0, 8)}, ${trackId}, ${laps}, ${int(r.difficulty, 0, 9) || 0}, ${r.hostId || null}, ${started})
@@ -697,12 +1039,42 @@ export function createApi(opts = {}) {
           insert into match_entries (match_id, position, player_id, name, is_bot, car_id, finished, estimated, finish_ms, best_lap_ms, laps_done)
           values (${m.id}, ${e.position}, ${e.playerId}, ${e.name}, ${e.isBot}, ${e.carId}, ${e.finished}, ${e.estimated}, ${e.finishMs}, ${e.bestLapMs}, ${e.lapsDone})`;
       }
+      // ranked: ratings move only in a real race between people
+      const season = seasonOf().n;
+      const ranked = !!r.ranked && pays && humans >= RANK.humans;
+      const rankBefore = new Map();
+      let deltas = new Map();
+      if (ranked) {
+        for (const e of entries) if (e.playerId) rankBefore.set(e.playerId, await rankedOf(tx, e.playerId, season));
+        deltas = rankDeltas(entries.map((e) => {
+          const rk = e.playerId ? rankBefore.get(e.playerId) : null;
+          return { id: e.playerId, rating: rk ? rk.rating : RANK.bot, games: rk ? rk.games : 0, finished: e.finished && !e.estimated };
+        }));
+      }
       const rewards = [];
       for (const e of entries) {
         if (!e.playerId) continue;
+        const done = e.finished && !e.estimated;
+        const xpBefore = await xpOf(tx, e.playerId);
         // a time estimated when the race ended (the car never crossed the line) pays like a car that did not finish
-        const drops = pays ? await grant(tx, e.playerId, matchDrops({ position: e.position, finished: e.finished && !e.estimated }), 'match', String(m.id), DROPS.cap.match) : 0;
-        rewards.push({ playerId: e.playerId, drops, balance: await balanceOf(tx, e.playerId) });
+        const drops = pays ? await grant(tx, e.playerId, matchDrops({ position: e.position, finished: done }), 'match', String(m.id), DROPS.cap.match) : 0;
+        if (pays) await giveXp(tx, e.playerId, matchXp({ position: e.position, finished: done }), 'match', String(m.id), { carId: Object.hasOwn(CAR_BY_ID, e.carId) ? e.carId : null });
+        const ch = pays ? await countChallenges(tx, e.playerId, raceStats({ finished: done, position: e.position, total: entries.length, mp: true })) : { completed: [], streak: null };
+        let rank = null;
+        if (ranked) {
+          const before = rankBefore.get(e.playerId);
+          const delta = deltas.get(e.playerId) || 0;
+          const rating = Math.max(0, before.rating + delta);
+          await tx`
+            insert into ranked (player_id, season, rating, games, peak) values (${e.playerId}, ${season}, ${rating}, 1, ${Math.max(rating, before.peak)})
+            on conflict (player_id, season) do update set rating = excluded.rating, games = ranked.games + 1,
+              peak = greatest(ranked.peak, excluded.rating), updated_at = now()`;
+          const games = before.games + 1;
+          const t = tierOf(rating, games), tb = tierOf(before.rating, before.games);
+          rank = { rating, delta, games, tier: t ? t.id : null, tierBefore: tb ? tb.id : null, placementsLeft: Math.max(0, RANK.placements - games) };
+        }
+        const news = await careerNews(tx, e.playerId, xpBefore);
+        rewards.push({ playerId: e.playerId, drops, balance: await balanceOf(tx, e.playerId), career: { ...news, challenges: ch.completed, streak: ch.streak }, rank });
       }
       return { matchId: Number(m.id), rewards };
     });
@@ -760,6 +1132,8 @@ export function createApi(opts = {}) {
     close,
     authenticate,
     recordMatch,
+    friendIds,
+    ratingOf,
     get ready() { return ready; },
     sql,
   };

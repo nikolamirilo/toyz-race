@@ -313,6 +313,26 @@ export const SOUNDS = {
     tone(ctx, out, { type: 'sawtooth', f: 70, f2: 55, t, dur: 0.5, vol: 0.1 * v, lp: 600 });
   } },
   // the style meter is full
+  // the horn (H): one voice per horn cosmetic (o.kind)
+  horn: { gap: 0.45, fn(ctx, out, nb, t, v, o) {
+    const k = (o && o.kind) || 'horn-beep';
+    if (k === 'horn-duck') {
+      [0, 0.17].forEach((d) => {
+        tone(ctx, out, { type: 'square', f: 880, f2: 1320, t: t + d, dur: 0.11, vol: 0.075 * v, lp: 2600 });
+        tone(ctx, out, { type: 'sine', f: 760, f2: 520, t: t + d + 0.06, dur: 0.08, vol: 0.06 * v });
+      });
+    } else if (k === 'horn-truck') {
+      [41, 46, 53].forEach((m) => tone(ctx, out, { type: 'sawtooth', f: N(m), t, dur: 0.8, vol: 0.085 * v, attack: 0.03, lp: 1300 }));
+      noise(ctx, out, nb, { t, dur: 0.12, vol: 0.05 * v, type: 'lowpass', f: 400 });
+    } else if (k === 'horn-tune') {
+      [67, 72, 76, 79, 76, 79].forEach((m, i) => tone(ctx, out, { type: 'square', f: N(m), t: t + i * 0.1, dur: 0.085, vol: 0.065 * v, lp: 3000 }));
+    } else if (k === 'horn-siren') {
+      tone(ctx, out, { type: 'sawtooth', f: 650, f2: 1150, t, dur: 0.42, vol: 0.065 * v, lp: 2600 });
+      tone(ctx, out, { type: 'sawtooth', f: 1150, f2: 650, t: t + 0.42, dur: 0.42, vol: 0.065 * v, lp: 2600 });
+    } else {
+      [69, 73].forEach((m) => tone(ctx, out, { type: 'square', f: N(m), t, dur: 0.3, vol: 0.07 * v, attack: 0.01, lp: 2200 }));
+    }
+  } },
   'meter-full': { gap: 0.4, fn(ctx, out, nb, t, v) {
     [72, 79, 84, 91].forEach((m, i) => {
       tone(ctx, out, { type: 'square', f: N(m), t: t + i * 0.07, dur: 0.12, vol: 0.07 * v, lp: 3400 });

@@ -33,6 +33,9 @@ and the cars and tracks are built in code, so the game needs nothing from the ne
 - **4 modes**: Single Race, Championship, Time Trial (with ghost replays) and Elimination.
 - **14 items**, such as Fizz Rocket, Goo Blob, Bubble Shield and Paper Glider. There is also a style meter you fill
   with drifts and stunts.
+- **Race moments**: a ticker of who hit whom, slow motion on a photo finish, a short replay of the race's best moment
+  (an ultimate that hits several cars, a photo finish, a multi-hit, a long trick combo), and results with a podium,
+  the player's race stats and, online, the XP, challenges, oil drops and rank the race earned.
 - **AI opponents** at several difficulty levels, up to 12 cars per race.
 - **Input**: keyboard, gamepad, and on-screen touch controls on phones and tablets.
 - **Installable PWA** with offline play and background updates that never interrupt a race.
@@ -212,6 +215,9 @@ Both relays speak the same protocol, so one client build works with either.
 | Runs with | `npm run serve:mp` on Coolify, and `dev:mp` / `preview:mp` on your machine, on the same port as the game | Cloudflare, separate from the game |
 | Reach | Anyone who can reach the server (only your network when run locally) | Anyone on the internet |
 | Match history and drops | Yes, with `DATABASE_URL` | No |
+| Quick race, Ranked, track vote timer, host handover | Yes | No (the menu hides them) |
+| Friends, invites and parties | Yes, with `DATABASE_URL` | No |
+| XP and levels, daily challenges, seasons, the weekly event, Ranked ratings | Yes, with `DATABASE_URL` | No |
 
 The client connects to `VITE_RELAY_URL` if it is set, otherwise to the page's own origin. Production leaves it unset.
 Phones need the page on https for the screen wake lock.
@@ -246,6 +252,10 @@ DATABASE_URL=postgres://user:password@127.0.0.1:5432/toyz npm run serve:mp
   and effects are in `src/cars/tuning.js`. Parts count in every mode except Time Trial, multiplayer included.
 - **Match history:** the relay saves every multiplayer race, and each player with a name finds theirs on the
   Multiplayer screen.
+- **Career:** XP from every race and driver levels that unlock boost trail and flame colours, horns (H), nameplate
+  frames and a gold ultimate banner; car mastery; three daily challenges with a 7-day streak; 8-week seasons with 30
+  tiers; a weekly event (one track, one twist, its own board); and Ranked ratings with tiers. The Career tile on the
+  main menu shows it all. Rules and numbers are in `src/online/career.js`.
 - **Cloud save:** progress is merged with the server's copy at start and sent after every change.
 
 Setup on Coolify, the schema, the API and how to moderate are in [docs/DATABASE.md](docs/DATABASE.md).
@@ -329,7 +339,7 @@ A connected gamepad also works for driving.
 │   ├── main.js              ties everything together: game state, main loop, race wiring, lobby
 │   ├── flags.js             build-time flags (MULTIPLAYER, ONLINE, app version)
 │   ├── core/                renderer and post-processing, camera, input, adaptive resolution, frame-rate limit,
-│   │                        skid marks, trails, ghosts, saved progress, glTF model loading
+│   │                        skid marks, trails, ghosts, the highlight replay, saved progress, glTF model loading
 │   ├── tracks/              the ten tracks and the track builder (road, branches, ramps, surfaces)
 │   ├── cars/                car definitions, arcade physics, AI drivers, collisions, car meshes,
 │   │                        tuning.js (garage parts, prices and their effect)

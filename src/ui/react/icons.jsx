@@ -56,6 +56,18 @@ const ICONS = {
   driver: () => <Svg><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></Svg>,
   // play arrow
   play: () => <Svg><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></Svg>,
+  // career: a chevron badge
+  career: () => <Svg><path d="M5 4h14v9l-7 7-7-7z" /><path d="M8.5 9.5 12 13l3.5-3.5" /></Svg>,
+  // today's challenges: a target
+  today: () => <Svg><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4" /><circle cx="12" cy="12" r=".9" fill="currentColor" /></Svg>,
+  // the weekly event: a bolt
+  event: () => <Svg><path d="M13.5 3 5.5 13.5h6L10.5 21l8-10.5h-6z" /></Svg>,
+  // the season: a calendar
+  season: () => <Svg><rect x="4" y="5.5" width="16" height="14.5" rx="2" /><path d="M4 10h16M9 3.5v4M15 3.5v4" /></Svg>,
+  // ranked: a shield
+  ranked: () => <Svg><path d="M12 3 19.5 6v6c0 4.4-3.2 7.8-7.5 9-4.3-1.2-7.5-4.6-7.5-9V6z" /><path d="m8.8 12.2 2.3 2.3 4.2-4.6" /></Svg>,
+  // the look: a spray can
+  look: () => <Svg><rect x="7" y="9" width="8" height="12" rx="1.5" /><path d="M9 9V6.5h4V9M11 6.5V4.5M17 5.5h.01M19 7.5h.01M17.5 9.5h.01M19.5 4h.01" /></Svg>,
 };
 
 /** Icon by name, or null for a name without one. */

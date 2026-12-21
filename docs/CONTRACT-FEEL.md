@@ -34,7 +34,7 @@ says "changes". Read CONTRACT.md first, then your own section here, then the sec
 - Keep the existing node test scripts green and extend them for what you add
   (`src/cars/_verify.mjs`, `src/tracks/_verify.mjs`, `src/race/_test.mjs [--real]`, `src/race/_nettest.mjs`).
 - **Multiplayer** (build flag, off by default) must keep working exactly as it does today, with the ORIGINAL feature
-  set: in a network race (`race.netRole`) there are only the 9 original items at level 1, no moving hazards, modes
+  set: in a network race (`race.netRole`) every item is handed out (all 14 since v1.6), at level 1, no moving hazards, modes
   `race` only. (Since v1.5 the style meter and signature powers are on in multiplayer too: CONTRACT-NET section 2.) Car-local mechanics (drift boost, tricks, slipstream for the locally
   simulated cars, hoops, surfaces, ramps) work as in single player. Do not change the wire format except by adding
   optional trailing fields.
@@ -224,7 +224,7 @@ within ~3 s raise a combo multiplier (x1..x5); a crash, a failed trick or a spin
 - Air crates: `spot.air` crates are collected by 3D distance (so only by a jumping car) and never give `pogo`.
 - Item levels: a car holding a level 1 item that reaches another crate consumes it and the item becomes level 2
   (`st.itemLevel`). `'pickup' (car, item, level)`, `'fire' (car, item, level)`; `this.weapons.use(st, id, level)`.
-  The roulette is `pickItemFor(position, total, rnd, { pool })`; pass the original nine ids as `pool` in multiplayer.
+  The roulette is `pickItemFor(position, total, rnd, { pool })` (multiplayer uses the full list since v1.6).
 - AI item usage for ids you do not know: `this.weapons.aiWants(st, id, { due, wants })` (items module).
 - Hazards (`track.hazards`, enabled only outside time trial / multiplayer): circle test against every locally
   simulated car. `mode: 'bump'` shoves the car with the hazard's velocity (a wall-like hit), `'spin'` is a weapon-style
@@ -273,6 +273,9 @@ instance of every material / texture / sprite the weapons can show (not attached
 New per-car status must be reflected on the car state for the HUD: `st.jamTime`, `st.squashTime`, `st.jumboTime`,
 `st.glideWings` (bool). Events: `'paw' (targetCar, 'warn' | 'slam', x, z)`, `'squash' (car)`, `'jam' (car, time)`,
 `'grow' (car)`, `'glide' (car)`, `'blocks' (car)`, plus the existing `'hit'` / `'block'`.
+`'hitBy' (victimCar, itemOrPowerId, attackerCar | null)` follows every `'hit'` (the event ticker and the highlight
+replay; on a network client the attacker is always null). `race.secondsToLine(car)` -> seconds the car still needs to
+reach the finish line at its current speed (visual only: the photo-finish check).
 Kickables: `kickables.spawn({ kind, x, y, z, radius, life })` -> temporary props (mesh created by the caller or a
 shared pooled block mesh), removed when their life ends.
 
@@ -378,7 +381,7 @@ All ten upgrades are in. Where the result differs from the text above:
 - **Ramps:** one `mega` (toyshop); the other five tracks get a `table` (no straight long enough for a boosted mega flight).
 - **Medals:** gold lap = hard-AI solo lap of the Amateur cars (`src/core/progress.js` `LAP_GOLD`); Stunt Park targets are
   per track (autopilot scores differ 4x between tracks).
-- **Multiplayer:** original items as specified (9 items, level 1, no hazards, mode `race`), plus the style meter and
+- **Multiplayer:** every item at level 1 (all 14 since v1.6, see CONTRACT-NET section 2), no hazards, mode `race`, plus the style meter and
   signature powers (see CONTRACT-NET section 2).
 - **Garage (v1.4):** 16 cars, all open from the start (`UNLOCKS` is empty; paints are still earned, and the Options
   toggle is now "Unlock all paints"). The eight added cars are original supercar-style designs (no real makes, names or

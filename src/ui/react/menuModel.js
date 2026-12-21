@@ -36,18 +36,22 @@ export const MODE_ROWS = {
 /** multiplayer: cars on the grid (humans + bots); the relay lets up to 8 humans into a room */
 export const MAX_SEATS = MAX_OPPONENTS + 1;
 export const MAX_LINKS = 3;
+/** cars in a public room's race (Quick race / Ranked): its players, then bots (QUICK_SEATS_TOTAL in src/main.js) */
+export const QUICK_CARS = 8;
 const SCREEN_ALIASES = { mode: 'main', menu: 'main', cars: 'car', tracks: 'track', settings: 'options', help: 'controls', multiplayer: 'mp', leaderboards: 'boards', leaderboard: 'boards', history: 'matches' };
-const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : [], ONLINE ? ['boards', 'profile', 'garage', 'matches'] : []);
+const SCREENS = ['title', 'main', 'car', 'track', 'options', 'controls'].concat(MULTIPLAYER ? ['mp', 'lobby'] : [], ONLINE ? ['boards', 'profile', 'garage', 'matches', 'career'] : [], ONLINE && MULTIPLAYER ? ['friends'] : []);
 
 /** Everything but multiplayer runs from the service-worker cache; multiplayer needs the relay server. */
 export const MP_OFFLINE_MSG = "You're offline. Multiplayer needs a network connection; Single Race, Championship and Time Trial work offline.";
 /** navigator.onLine is false only with no network at all — a LAN without internet still counts as online. */
 export const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
-// mp screen item positions: name, host, code, join, back
-export const MP_HOST_I = 1;
-export const MP_CODE_I = 2;
-export const MP_JOIN_I = 3;
+// mp screen item positions: name, quick race, ranked, host, code, join, back, history, friends
+export const MP_QUICK_I = 1;
+export const MP_RANKED_I = 2;
+export const MP_HOST_I = 3;
+export const MP_CODE_I = 4;
+export const MP_JOIN_I = 5;
 
 /** Room codes are 4 letters. Accepts a pasted join link too (…?join=ABCD). */
 export function cleanCode(v) {
@@ -66,10 +70,12 @@ export const range = (a, b) => {
 };
 
 /** `online` (optional): the online client (src/online/index.js); with it the menu has leaderboards and a profile. */
-export function createMenuModel({ tracks, cars, items, handlers, store, bump, progress = null, online = null }) {
+export function createMenuModel({ tracks, cars, items, handlers, store, bump, progress = null, online = null, presence = null }) {
   const { settings, sel, records } = store;
   const h = handlers || {};
   const sound = (n) => { if (h.onUiSound) h.onUiSound(n); };
+  /** the mp screen row a flow came from (and goes back to) */
+  const mpIndexOf = (purpose) => (purpose === 'join' ? MP_JOIN_I : purpose === 'quick' ? MP_QUICK_I : purpose === 'ranked' ? MP_RANKED_I : MP_HOST_I);
 
   // ---- sanitise remembered selections against the data we were given
   if (!MODE_LABEL[sel.mode]) sel.mode = 'race';
@@ -110,12 +116,15 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       busy: false, // "Connecting…" after onMpHost / onMpJoin
       busyText: '',
       lastJoin: false, // last connection attempt was a join (decides what an error screen focuses)
+      lastPurpose: null, // 'host' | 'join' | 'quick' | 'ranked' of the last connection attempt
       msg: '',
       msgErr: false,
       active: false, // a lobby is being shown (also true while its "Change car" screen is open)
       carBefore: null,
       editAt: -1e9, // last time the host changed a setting locally
-      lobby: { code: '', joinUrls: [], isHost: false, players: [], settings: {}, status: null },
+      lobby: { code: '', joinUrls: [], isHost: false, players: [], settings: {}, status: null, quick: null, vote: null },
+      /** what the relay offers beyond rooms ('quick', 'presence', 'party'); [] until the integrator says */
+      features: /** @type {string[]} */ ([]),
     },
     bump,
   };
@@ -226,7 +235,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   // ---- navigation
   m.go = (name, opts = {}) => {
     name = SCREEN_ALIASES[name] || name;
-    if (!SCREENS.includes(name) || (['boards', 'profile', 'garage', 'matches'].includes(name) && !m.online)) name = SCREENS.includes(name) ? 'main' : 'title';
+    if (!SCREENS.includes(name) || (['boards', 'profile', 'garage', 'matches', 'friends'].includes(name) && !m.online)) name = SCREENS.includes(name) ? 'main' : 'title';
     blurInput();
     if (m.current) m.index[m.current] = m.nav.index;
     // leaving the car screen with a locked car highlighted: fall back to the last open one
@@ -270,8 +279,18 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   };
   m.openMp = () => {
     mp.msg = '';
-    if (m.askName && m.askName('mp', { index: MP_HOST_I })) return;
-    m.go('mp', { index: MP_HOST_I });
+    const at = { index: m.mpFirstIndex() };
+    if (m.askName && m.askName('mp', at)) return;
+    m.go('mp', at);
+  };
+  /** the relay can match players into public rooms */
+  m.hasQuick = () => mp.features.includes('quick');
+  /** ranked needs a profile: the rating belongs to it */
+  m.canRanked = () => m.hasQuick() && !!(m.online && m.online.profile);
+  m.mpFirstIndex = () => (m.hasQuick() ? MP_QUICK_I : MP_HOST_I);
+  m.setMpFeatures = (list) => {
+    mp.features = Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+    bump();
   };
   /** The name sent to a multiplayer room: the player's online name when there is one. */
   m.mpName = () => (m.online && m.online.profile ? cleanName(m.online.profile.name) : settings.playerName);
@@ -364,7 +383,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   m.mpToCar = (purpose) => {
     if (blockOffline()) return;
     // the screen was opened while offline, so the name was not asked for yet
-    if (m.askName && m.askName('mp', { index: purpose === 'join' ? MP_JOIN_I : MP_HOST_I })) return;
+    if (m.askName && m.askName('mp', { index: mpIndexOf(purpose) })) return;
     mp.msg = '';
     mp.purpose = purpose;
     m.go('car', { index: 0 });
@@ -390,33 +409,48 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     if (!mp.busy) return;
     mp.busy = false;
     mp.msg = '';
-    m.go('mp', { index: MP_HOST_I });
+    m.go('mp', { index: mpIndexOf(mp.lastPurpose) });
     if (h.onMpLeave) h.onMpLeave();
   };
-  /** Called by the car screen once a car is confirmed for hosting / joining. */
+  /** Called by the car screen once a car is confirmed for hosting / joining / a quick or ranked race. */
   m.mpConnect = () => {
-    const host = mp.purpose === 'host';
+    const purpose = mp.purpose;
+    const host = purpose === 'host';
+    const quick = purpose === 'quick' || purpose === 'ranked';
     mp.purpose = null;
-    mp.lastJoin = !host;
-    const fn = host ? h.onMpHost : h.onMpJoin;
+    mp.lastJoin = purpose === 'join';
+    mp.lastPurpose = purpose;
+    const fn = quick ? h.onMpQuick : host ? h.onMpHost : h.onMpJoin;
+    const back = { index: mpIndexOf(purpose) };
     if (isOffline()) {
-      m.go('mp', { index: host ? MP_HOST_I : MP_JOIN_I });
+      m.go('mp', back);
       m.setMsg(MP_OFFLINE_MSG, true);
       return;
     }
     if (!fn) {
       mp.msg = 'Multiplayer is not available here.';
       mp.msgErr = true;
-      m.go('mp', { index: host ? MP_HOST_I : MP_JOIN_I });
+      m.go('mp', back);
       return;
     }
     mp.busy = true;
-    mp.busyText = host ? 'Opening a new room' : 'Joining room ' + mp.code;
+    mp.busyText = quick ? (purpose === 'ranked' ? 'Finding a ranked race' : 'Finding a race') : host ? 'Opening a new room' : 'Joining room ' + mp.code;
     mp.msg = '';
     m.go('mp');
     // After go(): the integrator may answer synchronously with showLobby() / showMpError().
-    if (host) fn({ playerName: m.mpName(), carId: sel.carId });
+    if (quick) fn({ playerName: m.mpName(), carId: sel.carId, mode: purpose === 'ranked' ? 'ranked' : 'casual' });
+    else if (host) fn({ playerName: m.mpName(), carId: sel.carId });
     else fn({ code: mp.code, playerName: m.mpName(), carId: sel.carId });
+  };
+  /** Join a room by its code straight away (an invite from a friend, the party leader's room): no car screen. */
+  m.mpJoinCode = (code) => {
+    const c = cleanCode(code);
+    if (c.length !== 4 || !h.onMpJoin) return;
+    if (mp.active || mp.busy) return;
+    mp.code = c;
+    mp.purpose = 'join';
+    open();
+    m.mpConnect();
   };
   /** The network came or went: refresh the offline notice. */
   m.onNetworkChange = () => {
@@ -441,6 +475,14 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     if (h.onMpSettings) h.onMpSettings(Object.assign({}, st));
   };
   m.lobbyStart = () => { if (h.onMpStart) h.onMpStart(Object.assign({}, mp.lobby.settings)); };
+  /** a vote for the next track (the lobby and the results screen) */
+  m.lobbyVote = (trackId) => {
+    const v = mp.lobby.vote;
+    if (!v || !v.options.some((o) => o.id === trackId)) return;
+    v.mine = trackId;
+    bump();
+    if (h.onMpVote) h.onMpVote(trackId);
+  };
   m.lobbyChangeCar = () => {
     mp.carBefore = sel.carId;
     const you = mp.lobby.players.find((p) => p.isYou);
@@ -466,6 +508,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     // The host owns the settings: ignore echoes that race with what was just picked locally.
     if (d.settings && (full || !lb.isHost || performance.now() - mp.editAt > 1500)) lb.settings = m.normSettings(d.settings, lb.settings);
     if ('status' in d) lb.status = d.status;
+    if ('quick' in d) lb.quick = d.quick ? Object.assign({}, d.quick) : null;
+    if ('vote' in d) lb.vote = d.vote ? Object.assign({}, d.vote, { options: (d.vote.options || []).map((o) => Object.assign({}, o)) }) : null;
     bump();
     if (m.current === 'lobby' && lb.settings.trackId !== prevTrack) m.emitPreview();
   };
@@ -482,7 +526,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     mp.busy = false;
     mp.msg = '';
     if (!mp.active) {
-      mp.lobby = { code: '', joinUrls: [], isHost: false, players: [], settings: m.normSettings(null, { trackId: sel.trackId, laps: m.curLaps(), difficulty: sel.difficulty, bots: DEFAULT_OPPONENTS }), status: null };
+      mp.lobby = { code: '', joinUrls: [], isHost: false, players: [], settings: m.normSettings(null, { trackId: sel.trackId, laps: m.curLaps(), difficulty: sel.difficulty, bots: DEFAULT_OPPONENTS }), status: null, quick: null, vote: null };
       mp.editAt = -1e9;
     }
     mp.active = true;
@@ -515,7 +559,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     open();
     mp.msg = String(message == null || message === '' ? 'Could not connect.' : message);
     mp.msgErr = true;
-    m.go('mp', { index: mp.lastJoin ? MP_JOIN_I : MP_HOST_I });
+    m.go('mp', { index: mpIndexOf(mp.lastPurpose) });
   };
 
   // ---- back actions per screen
@@ -533,9 +577,9 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
         store.saveSel();
         m.go('lobby', { index: m.lobbyCarIndex() });
       } else if (mp.purpose) {
-        const join = mp.purpose === 'join';
+        const at = mpIndexOf(mp.purpose);
         mp.purpose = null;
-        m.go('mp', { index: join ? MP_JOIN_I : MP_HOST_I });
+        m.go('mp', { index: at });
       } else m.go('main');
     },
     track: () => m.go('car'),
@@ -632,7 +676,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       mp.msg = '';
       const jc = opts && opts.joinCode != null ? cleanCode(opts.joinCode) : '';
       if (jc) mp.code = jc;
-      const at = { index: jc ? MP_JOIN_I : MP_HOST_I };
+      const at = { index: jc ? MP_JOIN_I : m.mpFirstIndex() };
       if (!(m.askName && m.askName('mp', at))) m.go('mp', at);
     } else if (name === 'boards' && m.online) m.openBoards(opts && opts.trackId);
     else if (name === 'profile' && m.online && opts && opts.link) m.openLink(opts.link);
@@ -654,7 +698,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   m.getSelection = () => ({ mode: sel.mode, carId: sel.carId, paintId: m.paintId(), trackId: sel.trackId, laps: m.curLaps(), opponents: sel.opponents, difficulty: sel.difficulty });
   m.isTouch = isTouch;
 
-  if (ONLINE && online) attachOnline(m, { online, store, bump });
+  if (ONLINE && online) attachOnline(m, { online, store, bump, presence });
 
   return m;
 }

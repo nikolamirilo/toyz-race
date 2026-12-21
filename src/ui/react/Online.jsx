@@ -11,6 +11,8 @@ import { tunedDef, partEffect, SLOTS } from '../../cars/tuning.js';
 import { fmtLap, fmtTime } from '../util.js';
 import { Item, Hints, BackBtn } from './items.jsx';
 import { BOARD_CLASSES } from './onlineModel.js';
+import { MenuIcon } from './icons.jsx';
+import { COSMETIC_BY_ID, TWIST_BY_ID, RANK_TIERS, SEASON_TIER_XP, EVENT_BEST, STREAK_DAYS, unlocksBetween, seasonReward } from '../../online/career.js';
 
 const cx = (...a) => a.filter(Boolean).join(' ');
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
@@ -383,6 +385,292 @@ function LinkProfile({ m, kit }) {
         </div>
       </div>
       <Hints list={[[['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
+    </div>
+  );
+}
+
+// ================================================================ friends and the party
+const STATUS_TEXT = { offline: 'Offline', online: 'Online', lobby: 'In a lobby', racing: 'Racing' };
+
+export function Friends({ m, kit }) {
+  const { fr } = m;
+  const pr = m.presence;
+  const party = pr && pr.party ? pr.party : null;
+  const inParty = (id) => !!(party && party.members.some((x) => x.id === id));
+  const room = m.canInviteToRoom();
+
+  const input = kit.text('fname', 'Add a friend', {
+    get: () => fr.draft, set: m.setFriendDraft, maxLength: 16, live: true, onSubmit: () => m.addFriend(), placeholder: 'Driver name', enterHint: 'send',
+  });
+  const add = kit.button('fadd', fr.busy ? 'Sending…' : 'Add', null, () => m.addFriend(), 'tr-small tr-go');
+  input.right = () => { m.nav.focus(m.nav.indexOf('fadd')); return true; };
+  add.left = () => { m.nav.focus(m.nav.indexOf('fname')); return true; };
+
+  // one row per person; each action is a button, left / right moves inside the row
+  const rows = [];
+  const act = (id, label, fn, cls) => kit.button(id, label, null, fn, cx('tr-small', cls));
+  if (party) rows.push({ key: 'party', actions: [act('pleave', 'Leave party', m.leaveParty)] });
+  for (const f of fr.list) {
+    const st = m.friendStatus(f.id);
+    const a = [];
+    if (f.state === 'received') {
+      a.push(act('acc:' + f.id, 'Accept', () => m.addFriend(f.id), 'tr-go'), act('dec:' + f.id, 'Decline', () => m.removeFriend(f.id)));
+    } else if (f.state === 'sent') {
+      a.push(act('can:' + f.id, 'Cancel', () => m.removeFriend(f.id)));
+    } else {
+      if (room && st !== 'offline') a.push(act('inv:' + f.id, 'Invite', () => m.inviteToRoom(f.id), 'tr-go'));
+      if (pr && pr.live && st !== 'offline' && !inParty(f.id) && !pr.follower) a.push(act('par:' + f.id, 'Party', () => m.inviteToParty(f.id)));
+      a.push(act('rem:' + f.id, 'Remove', () => m.removeFriend(f.id)));
+    }
+    rows.push({ key: 'f:' + f.id, f, st, actions: a });
+  }
+  for (const r of fr.recent) rows.push({ key: 'r:' + r.id, recent: r, actions: [act('add:' + r.id, 'Add', () => m.addFriend(r.id))] });
+  const back = kit.button('back', 'Back', null, () => m.backs.friends(), 'tr-small');
+
+  const items = [input, add];
+  rows.forEach((row, ri) => {
+    row.actions.forEach((b, j) => {
+      if (row.actions[j + 1]) b.right = () => { m.nav.focus(m.nav.indexOf(row.actions[j + 1].id)); return true; };
+      if (row.actions[j - 1]) b.left = () => { m.nav.focus(m.nav.indexOf(row.actions[j - 1].id)); return true; };
+      const up = ri > 0 ? rows[ri - 1].actions[0] : add;
+      const down = rows[ri + 1] ? rows[ri + 1].actions[0] : back;
+      b.up = () => { m.nav.focus(m.nav.indexOf(up.id)); return true; };
+      b.down = () => { m.nav.focus(m.nav.indexOf(down.id)); return true; };
+      items.push(b);
+    });
+  });
+  items.push(back);
+  useItems(m, items);
+  useLayoutEffect(() => {
+    m.refs.friendInput = input.input.current;
+    return () => { m.refs.friendInput = null; };
+  });
+  const at = (id) => items.findIndex((x) => x.id === id);
+  const btns = (row) => <span className="tr-fr-act">{row.actions.map((b) => <Item key={b.id} it={b} i={at(b.id)} nav={m.nav} />)}</span>;
+
+  const friends = rows.filter((r) => r.f);
+  const recent = rows.filter((r) => r.recent);
+  const partyRow = rows.find((r) => r.key === 'party');
+  const online = friends.filter((r) => r.f.state === 'friends' && r.st !== 'offline').length;
+  return (
+    <div className="tr-screen on tr-friends tr-left">
+      <div className="tr-side">
+        <div className="tr-head"><BackBtn onBack={m.back} /><h2>Friends</h2><span className="tr-chip o">{online} online</span></div>
+        <div className="tr-fr-add">
+          <div className="tr-rows"><Item it={input} i={0} nav={m.nav} /></div>
+          <Item it={add} i={1} nav={m.nav} />
+        </div>
+        <div className={cx('tr-mp-msg', fr.msg && fr.msgErr && 'err')} role="status">{fr.msg}</div>
+        {party ? (
+          <div className="tr-card tr-fr-party">
+            <h3><span>Your party</span><span>{party.members.length} / 4</span></h3>
+            <div className="tr-fr-chips">
+              {party.members.map((x) => <span className={cx('tr-fr-chip', x.id === party.leader && 'lead')} key={x.id}><i className={'tr-dot ' + (x.status || 'online')} />{x.name}{x.id === party.leader ? <small>Leader</small> : null}</span>)}
+            </div>
+            <p className="tr-fr-note">{pr.follower ? 'The leader starts Quick race or Ranked, and the party joins together.' : 'Start Quick race or Ranked and the party comes with you.'}</p>
+            {partyRow ? btns(partyRow) : null}
+          </div>
+        ) : null}
+        <div className="tr-card tr-fr-card">
+          {fr.loading && !fr.list.length ? <div className="tr-fr-empty">Loading…</div> : null}
+          {fr.err ? <div className="tr-fr-empty err">{fr.err}</div> : null}
+          {!fr.loading && !fr.err && !friends.length ? <div className="tr-fr-empty">No friends yet. Add a driver by name, or someone you raced with below.</div> : null}
+          {friends.map((row) => (
+            <div className={cx('tr-fr-row', row.f.state !== 'friends' && 'req')} key={row.key}>
+              <i className={'tr-dot ' + (row.f.state === 'friends' ? row.st : 'offline')} />
+              <span className="tr-fr-name"><b>{row.f.name}</b><small>{row.f.state === 'received' ? 'Wants to be friends' : row.f.state === 'sent' ? 'Request sent' : STATUS_TEXT[row.st] || 'Offline'}</small></span>
+              {btns(row)}
+            </div>
+          ))}
+          {recent.length ? <h3 className="tr-fr-sub"><span>Raced with recently</span></h3> : null}
+          {recent.map((row) => (
+            <div className="tr-fr-row" key={row.key}>
+              <i className="tr-dot none" />
+              <span className="tr-fr-name"><b>{row.recent.name}</b><small>From your last races</small></span>
+              {btns(row)}
+            </div>
+          ))}
+        </div>
+        <div className="tr-mp-foot"><Item it={back} i={at('back')} nav={m.nav} /></div>
+      </div>
+      <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Action'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
+    </div>
+  );
+}
+
+// ================================================================ career
+const hexCss = (n) => (n == null ? null : '#' + (n >>> 0).toString(16).padStart(6, '0'));
+/** "3d 4h" / "5h 12m" / "12m" until `iso` */
+function timeLeft(iso, now = Date.now()) {
+  const ms = Math.max(0, new Date(iso).getTime() - now);
+  const d = Math.floor(ms / 86400000), h = Math.floor((ms % 86400000) / 3600000), mi = Math.floor((ms % 3600000) / 60000);
+  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${mi}m` : `${Math.max(1, mi)}m`;
+}
+const nextDay = () => { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.toISOString(); };
+const LOOK_ROWS = [['trail', 'Boost trail'], ['flame', 'Boost flame'], ['horn', 'Horn (H)'], ['frame', 'Nameplate'], ['gold', 'Ultimate']];
+
+function Bar({ value, max, cls = '' }) {
+  const p = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 100;
+  return <span className={cx('tr-cr-bar', cls)}><i style={{ width: p + '%' }} /></span>;
+}
+
+/** The career: level, today's challenges and the streak, the weekly event, the season, ranked and the look. */
+export function Career({ m, kit }) {
+  const { cr } = m;
+  const d = cr.data;
+  const trackName = (id) => (m.tracks.find((t) => t.id === id) || { name: id }).name;
+  const ev = d ? d.event : null;
+  const twist = ev ? TWIST_BY_ID[ev.twist] : null;
+  const play = kit.button('evplay', 'Race the event', null, () => m.playEvent(), 'tr-small tr-go', { hidden: !ev, icon: 'play' });
+  const looks = LOOK_ROWS.map(([kind, label]) => kit.selector('look:' + kind, label, {
+    options: () => { const o = m.lookOptions(kind).options; return o.length ? o : [{ value: '-', label: 'Locked' }]; },
+    get: () => (d && d.look ? d.look[kind] : null),
+    set: (v) => { if (v !== '-') m.setLook(kind, v); },
+    hidden: !d,
+  }));
+  const back = kit.button('back', 'Back', null, () => m.backs.career(), 'tr-small');
+  const items = [play, ...looks, back];
+  useItems(m, items);
+  const at = (id) => items.findIndex((x) => x.id === id);
+
+  const lv = d ? d.level : null;
+  const upcoming = lv ? unlocksBetween(lv.level, 50).slice(0, 3) : [];
+  const nextUnlock = upcoming[0] || null;
+  const KIND_NAME = { trail: 'boost trail', flame: 'boost flame', horn: 'horn', frame: 'nameplate', gold: '' };
+  const tier = d && d.ranked.tier ? RANK_TIERS.find((t) => t.id === d.ranked.tier) : null;
+  const seasonNext = d && d.season.next;
+  const evMine = cr.ev && cr.ev.entries ? cr.ev.entries.find((x) => x.you) || cr.ev.me : null;
+  return (
+    <div className="tr-screen on tr-career">
+      <div className="tr-head tr-cr-head">
+        <BackBtn onBack={m.back} /><h2>Career</h2>
+        {lv ? <span className="tr-chip o">Level {lv.level}</span> : null}
+      </div>
+      {!d ? (
+        <div className="tr-card tr-cr-wait">{cr.err || (cr.loading ? 'Loading your career…' : '')}</div>
+      ) : (
+        <div className="tr-cr-grid">
+          <section className="tr-cr-card tr-cr-level">
+            <h3><MenuIcon name="career" /><span>Driver level</span></h3>
+            <div className="tr-cr-lv">
+              <b className="tr-cr-num">{lv.level}</b>
+              <span>
+                <small>{lv.max ? 'Top level' : `${lv.into.toLocaleString()} / ${lv.need.toLocaleString()} XP`}</small>
+                <Bar value={lv.into} max={lv.need} />
+                <small className="tr-cr-dim">{nextUnlock ? `Next: ${nextUnlock.name} ${KIND_NAME[nextUnlock.kind]} at level ${nextUnlock.level}` : 'Everything unlocked'}</small>
+              </span>
+            </div>
+            {upcoming.length ? (
+              <ul className="tr-cr-list tr-cr-extra">
+                {upcoming.map((c) => (
+                  <li key={c.id} style={c.color != null ? /** @type {any} */ ({ '--lc': hexCss(c.color) }) : undefined}>
+                    <i>{c.level}</i><span>{c.name}</span><small>{c.kind === 'gold' ? 'Ultimate banner' : KIND_NAME[c.kind]}</small>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <p className="tr-cr-note">XP from every race: more for a better place. Multiplayer races pay the most.</p>
+          </section>
+
+          <section className="tr-cr-card tr-cr-today">
+            <h3><MenuIcon name="today" /><span>Today</span><em>New in {timeLeft(nextDay())}</em></h3>
+            <ul className="tr-cr-ch">
+              {d.today.challenges.map((c) => (
+                <li key={c.id} className={c.done ? 'done' : ''}>
+                  <span><b>{c.text}</b><small>{c.done ? 'Done' : `${c.progress} / ${c.goal}`} · +{c.xp} XP · +{c.drops} drops</small></span>
+                  <Bar value={c.progress} max={c.goal} cls={c.done ? 'done' : ''} />
+                </li>
+              ))}
+            </ul>
+            <div className="tr-cr-streak" title={`A challenge every day: day ${STREAK_DAYS} pays a bonus`}>
+              <small>Streak</small>
+              <span className="tr-cr-dots">
+                {Array.from({ length: STREAK_DAYS }, (_, i) => {
+                  const n = d.today.streak % STREAK_DAYS || (d.today.streak > 0 && d.today.streakDone ? STREAK_DAYS : 0);
+                  return <i key={i} className={cx(i < n && 'on', i === STREAK_DAYS - 1 && 'gift')} />;
+                })}
+              </span>
+              <b>{d.today.streak} {d.today.streak === 1 ? 'day' : 'days'}</b>
+            </div>
+          </section>
+
+          <section className="tr-cr-card tr-cr-event">
+            <h3><MenuIcon name="event" /><span>Weekly event</span><em>Ends in {timeLeft(ev.end)}</em></h3>
+            <div className="tr-cr-evtitle"><b>{trackName(ev.trackId)}</b>{twist ? <span className="tr-cr-twist"><small>{twist.name}</small>{twist.text}</span> : null}</div>
+            <div className="tr-cr-evme">
+              <span><small>Your points</small><b>{ev.points}</b></span>
+              <span><small>Races counted</small><b>{Math.min(ev.races, EVENT_BEST)} / {EVENT_BEST}</b></span>
+              <span><small>Your place</small><b>{evMine ? '#' + evMine.rank : '–'}</b></span>
+            </div>
+            <ol className="tr-cr-board">
+              {(cr.ev && cr.ev.entries ? cr.ev.entries.slice(0, 3) : []).map((x) => <li key={x.rank + x.name} className={x.you ? 'you' : ''}><i>{x.rank}</i><span>{x.name}</span><b>{x.points}</b></li>)}
+              {cr.ev && cr.ev.entries && !cr.ev.entries.length ? <li className="empty">Nobody has raced it yet. Be first.</li> : null}
+            </ol>
+            <Item it={play} i={at('evplay')} nav={m.nav} />
+          </section>
+
+          <section className="tr-cr-card tr-cr-season">
+            <h3><MenuIcon name="season" /><span>Season {d.season.n}</span><em>Ends in {timeLeft(d.season.end)}</em></h3>
+            <div className="tr-cr-lv">
+              <b className="tr-cr-num sm">{d.season.tier}</b>
+              <span>
+                <small>{d.season.tier >= d.season.tiers ? 'Every tier reached' : `Tier ${d.season.tier + 1}: ${d.season.xp % SEASON_TIER_XP} / ${SEASON_TIER_XP} XP`}</small>
+                <Bar value={d.season.tier >= d.season.tiers ? 1 : d.season.xp % SEASON_TIER_XP} max={d.season.tier >= d.season.tiers ? 1 : SEASON_TIER_XP} cls="season" />
+                <small className="tr-cr-dim">{seasonNext ? 'Next: ' + seasonNext.name : ''}</small>
+              </span>
+            </div>
+            <ul className="tr-cr-list tr-cr-extra">
+              {[10, 20, 30].map((t) => {
+                const r = seasonReward(t);
+                return <li key={t} className={d.season.tier >= t ? 'got' : ''}><i>{t}</i><span>{r.name}</span><small>{d.season.tier >= t ? 'Yours' : 'Tier ' + t}</small></li>;
+              })}
+            </ul>
+            <div className="tr-cr-tiers" aria-hidden="true">
+              {Array.from({ length: d.season.tiers }, (_, i) => <i key={i} className={cx(i < d.season.tier && 'on', (i + 1) % 10 === 0 && 'big')} />)}
+            </div>
+          </section>
+
+          <section className="tr-cr-card tr-cr-ranked" style={tier ? /** @type {any} */ ({ '--rc': hexCss(tier.color) }) : undefined}>
+            <h3><MenuIcon name="ranked" /><span>Ranked</span><em>Season {d.ranked.season}</em></h3>
+            <div className="tr-cr-rank">
+              <span className={cx('tr-cr-shield', !tier && 'none')}><MenuIcon name="ranked" /></span>
+              <span>
+                <b>{tier ? tier.name : 'Unranked'}</b>
+                <small>{d.ranked.placementsLeft > 0 ? `${d.ranked.placementsLeft} placement ${d.ranked.placementsLeft === 1 ? 'race' : 'races'} left` : `${d.ranked.rating} rating · best ${d.ranked.peak}`}</small>
+              </span>
+            </div>
+            <div className="tr-cr-ladder tr-cr-extra" aria-hidden="true">
+              {RANK_TIERS.map((t) => <span key={t.id} className={tier && tier.id === t.id ? 'on' : ''} style={/** @type {any} */ ({ '--tc': hexCss(t.color) })}><b>{t.name}</b><small>{t.min || ''}</small></span>)}
+            </div>
+            <ol className="tr-cr-board">
+              {(cr.top || []).slice(0, 3).map((x) => <li key={x.rank + x.name} className={x.you ? 'you' : ''}><i>{x.rank}</i><span>{x.name}</span><b>{x.rating}</b></li>)}
+              {cr.top && !cr.top.length ? <li className="empty">No one has finished placements yet.</li> : null}
+            </ol>
+            <p className="tr-cr-note">Play Ranked from Multiplayer. Ratings move only in races with other people.</p>
+          </section>
+
+          <section className="tr-cr-card tr-cr-look">
+            <h3><MenuIcon name="look" /><span>Your look</span></h3>
+            <div className="tr-rows">
+              {looks.map((it) => {
+                const kind = it.id.slice(5);
+                const nx = m.lookOptions(kind).next;
+                const col = d.look && COSMETIC_BY_ID[d.look[kind]] ? hexCss(COSMETIC_BY_ID[d.look[kind]].color) : null;
+                return (
+                  <div className="tr-cr-lookrow" key={it.id} style={col ? /** @type {any} */ ({ '--lc': col }) : undefined} title={nx ? `${nx.name}: level ${nx.level}` : undefined}>
+                    <Item it={it} i={at(it.id)} nav={m.nav} />
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+      <div className="tr-cr-foot">
+        <div className={cx('tr-mp-msg', cr.msg && cr.msgErr && 'err')} role="status">{cr.msg}</div>
+        <Item it={back} i={at('back')} nav={m.nav} />
+      </div>
+      <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Change'], [['ENTER'], 'Race'], [['ESC'], 'Back']]} />
     </div>
   );
 }

@@ -66,7 +66,8 @@ function isRelayPath(url, relayPath) {
  * Create (not yet listening) http server serving `root` + relay + API.
  * `api`: the object from createApi() (server/api.js); without it /api answers 404.
  * @param {{ root?: string, relayPath?: string, multiplayer?: boolean, api?: { handle: (req: any, res: any) => boolean,
- *   authenticate?: (token: string) => Promise<any>, recordMatch?: (result: any) => Promise<any> } | null }} [opts]
+ *   authenticate?: (token: string) => Promise<any>, recordMatch?: (result: any) => Promise<any>,
+ *   friendIds?: (playerId: string) => Promise<string[]>, ratingOf?: (playerId: string) => Promise<number> } | null }} [opts]
  */
 export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = MULTIPLAYER, api = null } = {}) {
   const distDir = path.resolve(root || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist'));
@@ -147,7 +148,7 @@ export function createStandaloneServer({ root, relayPath = '/mp', multiplayer = 
   });
 
   // With the API the relay saves races to the match history and pays their drops (server/api.js recordMatch).
-  const online = api && api.authenticate ? { authenticate: api.authenticate, onResult: api.recordMatch } : {};
+  const online = api && api.authenticate ? { authenticate: api.authenticate, onResult: api.recordMatch, friendsOf: api.friendIds, ratingOf: api.ratingOf } : {};
   const relay = multiplayer ? attachRelay(server, { path: relayPath, ...online }) : null;
   // Nothing else speaks websocket here: refuse other upgrade paths instead of leaving them hanging.
   // With multiplayer off that is every upgrade, including /mp.

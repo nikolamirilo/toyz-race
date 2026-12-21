@@ -369,7 +369,48 @@ owned parts can be fitted.
 **Stock paints stay.** The three paints per car that are unlocked by playing (finish, win, gold) are still there
 for players without a profile or offline. The paint shop is per car and costs drops.
 
-### 3.6 What stays out of the database
+### 3.6 Friends (multiplayer builds)
+
+A friend list makes it easy to race the same people again. It is kept per player in `friend_links`, one row for
+each side of a link: asking someone makes a `sent` row for the asker and a `received` row for the other player.
+When the other player adds back (or presses Accept) both rows become `friends`. Removing a friend, turning down a
+request or taking one back deletes both rows. A player can have 100 friends and open requests at most, and send 40
+requests an hour.
+
+Friends are found by driver name (compared the same way as when names are given out, 3.1), or picked from the
+humans of the player's last 10 multiplayer races. Who is online is not stored: the relay knows it from the open
+presence sockets and reads the list from the API (`friendIds`) when a player says hello. Parties are not stored
+either; they live in the relay's memory like rooms.
+
+### 3.7 Career (levels, challenges, seasons, the event, ranked)
+
+The rules live in `src/online/career.js`, shared by the server and the game, so both show the same numbers.
+
+- **XP and level.** Every race pays XP: a single-player race by its place (60 for a win down to 25), capped at 600 a
+  day; a multiplayer race more (150 for a win down to 65, 30 for a car that did not finish), with no cap. Each
+  payment is a row in `xp_events`, unique per `(reason, ref)` like `drop_events`, and `players.xp` keeps the total.
+  Levels go to 50; each one needs 60 XP more than the last. Levels unlock cosmetics (boost trail and flame colours,
+  horns, nameplate frames, and the gold ultimate banner at 40). The player's pick is `players.cosmetics.look`, and
+  `PUT /api/me/look` only accepts what the level (or a season) has unlocked.
+- **Car mastery.** The XP of a race also goes to its car (`car_mastery`), levels 1 to 5.
+- **Daily challenges.** Three a day per player, picked from ten by a hash of the day and the player, so they need
+  no table of their own. A race adds its counters (tricks, hits, ultimates, items, drift boosts, places) to the
+  day's row in `challenge_days`; a finished challenge pays XP and drops once. The first challenge of a day moves the
+  streak (`players.streak`, `streak_day`); every 7th day in a row pays 1000 XP and 300 drops. A missed day starts it
+  again. Multiplayer places count from the relay's result; the game adds the race's other counters with a claim of
+  mode `mp`, which pays nothing itself.
+- **Seasons.** Eight weeks each, from 7 December 2026. All XP also counts for the season (`season_progress`); every
+  600 XP is a tier, up to 30. A tier pays 40 drops (150 every fifth), and tiers 10, 20 and 30 a season-only
+  cosmetic, kept for good in `players.cosmetics.season`.
+- **The weekly event.** One track and one twist a week (Overcharge, Double trouble, Rocket rain), the same for
+  everyone. A finished 3-lap single-player race on it scores 10-8-6-5-4-3-2-1 (10 a day at most, in
+  `event_results`); the board adds up each player's best five.
+- **Ranked.** A rating per season (`ranked`), starting at 1000. A Ranked room's race moves the ratings of the people
+  in it (an Elo sum against every other car; a bot counts half), and only with two people or more. The first five
+  races are placements and move more. Tiers go from Bronze to Champion; a new season starts from halfway between the
+  last rating and 1000. The relay matches Ranked players within 250 points, wider the longer a room waits.
+
+### 3.8 What stays out of the database
 
 - **Single-player races, one by one.** There are many of them, they are against bots, and they are played offline, so
   each one would have to be queued and uploaded later. The totals worth keeping (races, wins, podiums, medals, best
@@ -381,7 +422,7 @@ for players without a profile or offline. The paint shop is per car and costs dr
 
 ## 4. Schema
 
-Times are whole milliseconds. Every table below exists (`server/migrations/001…005`) and is tested on PostgreSQL 16.
+Times are whole milliseconds. Every table below exists (`server/migrations/001…007`) and is tested on PostgreSQL 16.
 
 ```sql
 -- A player profile. No email and no password: the device holds a secret token.
@@ -469,7 +510,33 @@ create table garage (
   updated_at timestamptz not null default now(),
   primary key (player_id, car_id)
 );
+
+-- Friends: one row per side of a link (3.6).
+create table friend_links (
+  player_id  uuid not null references players (id) on delete cascade,
+  friend_id  uuid not null references players (id) on delete cascade,
+  state      text not null check (state in ('sent', 'received', 'friends')),
+  created_at timestamptz not null default now(),
+  primary key (player_id, friend_id),
+  check (player_id <> friend_id)
+);
+
+-- The career (3.7). players gets: xp bigint, cosmetics jsonb ({ look, season }), streak int, streak_day date.
+create table xp_events (
+  id bigint generated always as identity primary key,
+  player_id uuid not null references players (id) on delete cascade,
+  amount int not null, reason text not null, ref text not null,
+  created_at timestamptz not null default now(),
+  unique (player_id, reason, ref)
+);
+create table car_mastery (player_id uuid, car_id text, xp int, primary key (player_id, car_id));
+create table challenge_days (player_id uuid, day date, progress jsonb, done jsonb, primary key (player_id, day));
+create table season_progress (player_id uuid, season int, xp int, primary key (player_id, season));
+create table ranked (player_id uuid, season int, rating int, games int, peak int, updated_at timestamptz, primary key (player_id, season));
+create table event_results (id bigint primary key, player_id uuid, week int, points int, ref text, created_at timestamptz, unique (player_id, week, ref));
 ```
+
+(The career tables in full, with their foreign keys and indexes, are in `server/migrations/007_career.sql`.)
 
 Saving a lap keeps it only when it is faster than the stored one:
 
@@ -532,7 +599,14 @@ is built (`server/api.js`).
 | `GET /api/me/garage` | `{ drops, cars: { carId: { owned, build } } }` |
 | `POST /api/me/garage/buy` | `{ carId, slot, id }` with `slot` a part slot, `power` or `paint`. Answers `{ drops, price, car }`; 409 `not_enough`, `owned` or `needs_part` |
 | `PUT /api/me/garage/:carId` | Fit `{ build }`; 409 `not_owned` with the part that is missing |
-| `POST /api/me/claims` | Report single-player results `{ claims: [{ id, mode, position, total, finished, medal }] }` (20 at most). Answers `{ earned, drops, settled }` |
+| `POST /api/me/claims` | Report single-player results `{ claims: [{ id, mode, position, total, finished, medal, carId, trackId, event, stats }] }` (20 at most; mode `mp` adds a multiplayer race's counters). Answers `{ earned, drops, settled, career }`, `career` being `{ xp, total, level, levelBefore, into, need, unlocks, challenges, streak }` |
+| `GET /api/me/career` | `{ level, look, owned, mastery, today: { day, challenges, streak, streakDone }, season, ranked, event }` |
+| `PUT /api/me/look` | Pick cosmetics `{ look: { trail, flame, horn, frame, gold } }`; 409 `locked` for one not unlocked yet. Answers `{ look }` |
+| `GET /api/events/current` | This week's event: `{ week, trackId, twist, start, end, entries: [{ rank, name, points, races, you }], me }` |
+| `GET /api/ranked/top` | The season's ranked top 10: `{ season, entries: [{ rank, name, rating, tier, you }] }` (placements done) |
+| `GET /api/me/friends` | `{ friends: [{ id, name, state }], recent: [{ id, name }] }`: friends and open requests (`state` is `friends`, `sent` or `received`), and humans from the last 10 races who are not on the list |
+| `POST /api/me/friends` | Add `{ name }` or `{ id }`: sends a request, or takes theirs. Answers `{ id, name, state }`; 404 `not_found`, 400 `self`, 409 `friends_full` |
+| `DELETE /api/me/friends/:id` | Remove a friend, turn down or take back a request. 204 |
 
 `POST /api/players` and `GET /api/me` also give the balance (`drops`), and `POST /api/laps` answers with
 `drops: { earned, why, balance }`.
@@ -546,7 +620,9 @@ them, and older clients keep working with the new relay.
 
 - `host` and `join` take an optional `auth` field with the token.
 - A host-only frame, `{ t: 'result', trackId, laps, difficulty, entries }`, once per locked race.
-- From the relay, `{ t: 'reward', matchId, drops, balance }` to each player with a profile once the race is saved.
+- From the relay, `{ t: 'reward', matchId, drops, balance, career, rank }` to each player with a profile once the race
+  is saved (`career` as in a claim's answer; `rank` is `{ rating, delta, games, tier, tierBefore, placementsLeft }` after
+  a Ranked race, else null).
 
 ## 6. Changes in the code
 

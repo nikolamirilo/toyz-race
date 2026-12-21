@@ -77,7 +77,7 @@ net.room                             // last room state
 net.send(type, data, toId)           // relay JSON to everyone else, or to one peer when toId is given
 net.on(event, cb) / net.off          // 'peers' (peers), 'room' (roomState), 'message' (type, data, fromId),
                                      // 'close' ({ reason }) — socket lost / room closed / kicked, 'ping' (ms),
-                                     // 'reward' ({ matchId, drops, balance }) — section 5
+                                     // 'reward' ({ matchId, drops, balance, career, rank }) — section 5
 net.sendResult(result)               // host only, once per race: final standings for the match history (section 5)
 net.joinUrls()                       // Promise<string[]>  e.g. ["http://192.168.1.20:5173/?join=ABCD"] from /mp/info (+ location.origin)
 ```
@@ -131,6 +131,13 @@ hops, blink move the real car) and tells the host (`{ t:'k', k }`, counter also 
 broadcasts a `'k'` event and every other machine runs a *visual* copy on the puppet (aura, rings, fire) that moves no
 car and hits nobody. Hits of a client's power are reported to the host (`{ t:'H', i, k, a }`), which accepts them for
 ~6 s after that car's `'k'` and applies them through the normal hit path (shield, immunity, `'x'` to remote owners).
+Items (all 14 since v1.6): the host decides every hit. The five newer items travel like this: Jumbo Juice, Paper
+Glider and Block Party are replayed from the `'u'` event on every client — the owner's machine grows / launches /
+glides its real car, everybody else shows the giant or the wings on the puppet, and each machine drops its own copy
+of the blocks (cosmetic props, kickables.js). The giant's flicks are decided on the host for every car. The Remote
+Jammer travels as a `'h'` hit: the victim's machine flips its own steering, the others draw the static. The Big Paw
+sends `'P'` [owner, target, level] when it starts (clients draw a copy that decides nothing) and `'Q'` [car] for each
+car it squashes; the speed cap reaches a remote victim through `'x'`.
 
 ## 3. Lobby UI — owner: ui agent. Files: `src/ui/*`.
 
@@ -208,7 +215,7 @@ Frames, typed in `src/types/relay-protocol.d.ts`:
 | --- | --- | --- | --- |
 | `host` / `join` with `auth` | client → relay | entering a room | the player's online token. The relay checks it in the background and never passes it on |
 | `result` | host → relay | once per race, after `'raceOver'` | `{ trackId, laps, difficulty, entries }`, entries in finishing order: `{ netId, name, carId, kind, finished, estimated, finishMs, bestLapMs, lapsDone }`, times in ms |
-| `reward` | relay → one client | after the race is saved | `{ matchId, drops, balance }`: what the race paid this player, and their new balance |
+| `reward` | relay → one client | after the race is saved | `{ matchId, drops, balance, career, rank }`: what the race paid this player, their new balance, the XP, level, challenges and streak it moved (`career`), and after a Ranked race the rating change (`rank`, else null) |
 
 Rules on the relay (`server/relay.js`):
 - **Names:** once a token checks out, the name everyone sees is the profile's name, whatever the client sent.
@@ -226,3 +233,36 @@ Rules on the relay (`server/relay.js`):
 draws each car with its parts and runs its power. Every car is simulated by the machine that owns it, so a client's
 own tuned numbers apply only on its own device. Time Trial uses the stock numbers with the player's paint
 (`looksOnly` in `src/cars/tuning.js`).
+
+## 6. Quick race, the track vote, reactions, friends and parties — owner: integrator + server + ui.
+
+The Node relay offers these; `GET /mp/info` lists them in `features: ['quick', 'presence', 'party']`. The Cloudflare
+relay (`cloud/`) has none of them: its `/mp/info` has no `features`, so the menu hides Quick race, Ranked and Friends
+and a game on that relay works as before. Frames are typed in `src/types/relay-protocol.d.ts`.
+
+**Quick race and Ranked (public rooms).** `net.quick({ name, meta, auth, mode })` sends `{ t: 'quick' }`; the relay puts
+the player in the oldest open public room of that mode with a seat (6 humans), or opens one and makes them its host.
+The relay owns `room.quick = { mode, startsIn, seats }`: a room starts 20 s after it opens, or 4 s after it fills. The
+client turns `startsIn` into `startsAt` (its own clock). The host starts the race when the time is up, on the track
+with the most votes, 3 laps, Normal, bots up to 8 cars. While a race runs the room is locked and gets no new players.
+When a public room's host leaves, the next player becomes host; a race that was running ends (`room.stopped` goes up,
+everybody returns to the lobby) and the timer starts again. A private room still closes when its host leaves.
+
+**The vote.** After every race (and in a public room before the first one) the host puts three tracks in `room.vote`,
+the one just raced first ("Race again"). Players send `'vote' { trackId, n }` to the host, who counts the votes of
+players still in the room and publishes `counts`. A private room races 3 s after everybody voted (`go: true`), or
+whenever the host presses Start; a public room races when its timer runs out. UI: `ui.updateLobby({ vote, quick })`,
+`ui.updateResults({ vote, quick })`, `handlers.onMpVote(trackId)`.
+
+**Reactions.** Keys 1–6 in a multiplayer race (or the reaction button on phones) send `'react' { k }` with one of the
+six lines in `src/ui/reactions.js`: a bubble over the sender's car and a coloured chat line. One every 1.2 s from a
+sender, at most three in 4 s shown from anybody.
+
+**Friends and presence** (online builds). The API keeps the friend list (`GET/POST/DELETE /api/me/friends`,
+[DATABASE.md](./DATABASE.md) 3.6). A second socket (`src/online/presence.js`) sends `{ t: 'hello', auth }` while the
+player has a profile and gets each friend's status: offline, online, in a lobby, or racing. From a room,
+`net.invite(friendId)` asks a friend in; the friend sees a toast with Join (`handlers.onInviteAccept`).
+
+**Parties** (up to 4). A player asks online friends into their party; the party's leader starts Quick race or Ranked
+and the relay holds seats for the others in that room for 15 s and sends them `party-go { code }`, and their games
+join it. A member who starts a Quick race on their own leaves the party.

@@ -49,6 +49,8 @@ export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ funct
           <small className="dim">LAST</small><b className="dim" data-r="last">-:--.--</b>
         </div>
         <div className="tr-h-map"><canvas /></div>
+        {/* what just happened to whom: hits, ultimates, the winner, knockouts (ui.ticker) */}
+        <div className="tr-h-ticker" aria-live="polite" />
         <div className="tr-h-speed">
           <svg viewBox="0 0 120 104">
             <defs>
@@ -93,6 +95,10 @@ export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ funct
         <div className="tr-sfx tr-sfx-jam"><i /><i /><i /></div>
         <div className="tr-sfx tr-sfx-squash"><i /><i /></div>
         <div className="tr-sfx tr-sfx-flash" />
+        <div className="tr-sfx tr-sfx-dark"><i /></div>
+        <div className="tr-uwarn"><span><b /><em /></span></div>
+        <div className="tr-ulti"><span className="tr-ulti-ic" /><span className="tr-ulti-tx"><small>Ultimate</small><b /></span></div>
+        <div className="tr-replay"><span className="tr-replay-tag"><i />Replay</span><b /><small><span className="tr-if-keys"><span className="tr-key">ENTER</span>skip</span><span className="tr-if-touch">Tap to skip</span></small></div>
         <div className="tr-h-count" />
         <div className="tr-h-flash" />
       </div>

@@ -4,10 +4,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtTime, isTouch } from '../util.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
-import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
+import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, QUICK_CARS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
+import { itemIconSvg, powerIconSvg } from '../gameIcons.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
-import { Boards, Profile, Garage, Matches, DropIcon } from './Online.jsx';
+import { Boards, Profile, Garage, Matches, Friends, Career, DropIcon } from './Online.jsx';
 import { MenuIcon } from './icons.jsx';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
@@ -80,9 +81,11 @@ function Main({ m, kit }) {
     ONLINE && m.online && kit.button('boards', 'Leaderboards', offline ? offNote : 'Fastest laps · race their ghosts', () => m.openBoards(), null, { off: offline, skip: isOffline, icon: 'boards' }),
   ].filter(Boolean);
   const small = [
+    // the career (levels, challenges, the event, ranked) is on the server: like the garage
+    onlineNames(m) && kit.button('career', 'Career', offline ? offNote : 'Level, challenges, event', () => m.openCareer('main'), null, { off: offline, skip: isOffline, icon: 'career' }),
     kit.button('options', 'Options', 'Sound, graphics, driver', () => m.openOptions('main'), null, { icon: 'options' }),
     kit.button('controls', 'Controls', 'Keys and pickups', () => m.openControls('main'), null, { icon: 'controls' }),
-  ];
+  ].filter(Boolean);
   const items = [hero, ...modes, ...wide, ...small];
 
   // Arrow keys: the nearest usable tile in that direction, by distance along the arrow plus three times the sideways
@@ -139,7 +142,7 @@ function Main({ m, kit }) {
         {modes.map((it, k) => <HubTile key={it.id} it={it} i={at(it)} nav={m.nav} cls="tr-tile-mode" style={modeStyle(k)} />)}
         <div className={cx('tr-hub-low', !wide.length && 'solo')}>
           {wide.map((it) => <HubTile key={it.id} it={it} i={at(it)} nav={m.nav} cls={cx('tr-tile-wide', wide.length === 1 && 'span')} />)}
-          <div className="tr-hub-small">
+          <div className={cx('tr-hub-small', small.length > 2 && 'three')}>
             {small.map((it) => <HubTile key={it.id} it={it} i={at(it)} nav={m.nav} cls="tr-tile-small" />)}
           </div>
         </div>
@@ -183,6 +186,8 @@ function CarSelect({ m, kit }) {
   };
   const ci = m.carIndex();
   const car = cars[ci];
+  // mastery per car (online builds with a profile): XP earned in that car, levels 1-5
+  const mastery = (ONLINE && m.online && m.online.profile && m.online.careerInfo && m.online.careerInfo.mastery) || {};
   const p = mp.purpose;
   const champ = !p && sel.mode === 'championship';
   const locked = !!car && m.carLocked(car.id);
@@ -270,7 +275,7 @@ function CarSelect({ m, kit }) {
             >
               {tileArt(c)}
               <span>{c.name}</span>
-              {m.carLocked(c.id) ? <em className="tr-tilelock"><Lock /></em> : null}
+              {m.carLocked(c.id) ? <em className="tr-tilelock"><Lock /></em> : mastery[c.id] && mastery[c.id].level > 1 ? <em className={cx('tr-mastery', mastery[c.id].max && 'max')} title={'Mastery ' + mastery[c.id].level}>{mastery[c.id].level}</em> : null}
             </div>
           ))}
         </div>
@@ -278,6 +283,12 @@ function CarSelect({ m, kit }) {
           <div className={cx('tr-card tr-cardetail', locked && 'locked')}>
             <div className="tr-cd-top">
               <div className="tr-cd-name"><span className="tr-swatch" style={{ background: worn(car) }} />{car.name}</div>
+              {!locked && mastery[car.id] ? (
+                <span className="tr-cd-mastery" title="Mastery: XP earned in this car (levels 1 to 5)">
+                  <small>Mastery {mastery[car.id].level}</small>
+                  <span className="tr-cr-bar"><i style={{ width: (mastery[car.id].max ? 100 : Math.round((mastery[car.id].into / Math.max(1, mastery[car.id].need)) * 100)) + '%' }} /></span>
+                </span>
+              ) : null}
               <span className={'tr-chip ' + (CLASS_CHIP[car.class] || '')}>{car.class || ''}</span>
             </div>
             {locked
@@ -295,7 +306,7 @@ function CarSelect({ m, kit }) {
             </div>
             {car.power && car.power.name ? (
               <div className="tr-cd-power">
-                <span className="tr-cd-pwic">{car.power.icon || '★'}</span>
+                <span className="tr-cd-pwic" dangerouslySetInnerHTML={{ __html: powerIconSvg(car.power.id) }} />
                 <span className="tr-cd-pwt">
                   <small>Signature power<span className="tr-if-keys"> · <i className="tr-key">E</i></span></small>
                   <b>{car.power.name}</b>
@@ -602,7 +613,7 @@ function Controls({ m, kit }) {
           <div className="tr-card"><h3>Pickups<span>grab two of a kind for a level 2</span></h3><div className={cx('tr-items', (m.items || []).length > 9 && 'many')}>
             {(m.items || []).length ? m.items.map((it) => (
               <div className="tr-item" key={it.id || it.name}>
-                <span className="tr-item-ic">{it.icon || '?'}</span>
+                {itemIconSvg(it.id) ? <span className="tr-item-ic" dangerouslySetInnerHTML={{ __html: itemIconSvg(it.id) }} /> : <span className="tr-item-ic">{it.icon || '?'}</span>}
                 <span><b>{it.name}</b><small>{it.description || ''}</small></span>
               </div>
             )) : <small>Smash a crate to grab a random item.</small>}
@@ -622,6 +633,9 @@ function Multiplayer({ m, kit }) {
   const name = onlineNames(m)
     ? kit.action('name', 'Driver name', { value: m.online.profile ? m.online.profile.name : 'Choose…', act: () => m.openProfile('mp') })
     : kit.text('name', 'Driver name', { get: () => m.settings.playerName, set: m.setPlayerName });
+  const quickOn = m.hasQuick();
+  const quick = kit.button('quick', 'Quick race', 'Race whoever is online now', () => m.mpToCar('quick'), 'tr-go', { hidden: !quickOn });
+  const ranked = kit.button('ranked', 'Ranked', m.canRanked() ? 'Win to climb from Bronze to Champion' : 'Choose a driver name to race ranked', () => (m.canRanked() ? m.mpToCar('ranked') : m.openProfile('mp')), null, { hidden: !quickOn });
   const host = kit.button('host', 'Host a game', 'Open a room, share the code', () => m.mpToCar('host'));
   const code = kit.text('code', 'Room code', {
     get: () => mp.code,
@@ -638,7 +652,9 @@ function Multiplayer({ m, kit }) {
   const back = kit.button('back', 'Back', null, () => m.backs.mp(), 'tr-small');
   const cancel = kit.button('cancel', 'Cancel', null, m.mpCancel, 'tr-small');
   const hist = kit.button('history', 'Match history', null, () => m.openMatches('mp'), 'tr-small', { hidden: !onlineNames(m) });
-  useItems(m, mp.busy ? [cancel] : [name, host, code, join, back, hist]);
+  const social = onlineNames(m) && !!m.openFriends;
+  const friends = kit.button('friends', 'Friends', null, () => m.openFriends('mp'), 'tr-small', { hidden: !social });
+  useItems(m, mp.busy ? [cancel] : [name, quick, ranked, host, code, join, back, hist, friends]);
   useLayoutEffect(() => {
     m.refs.codeInput = code.input.current;
     return () => { m.refs.codeInput = null; };
@@ -651,12 +667,14 @@ function Multiplayer({ m, kit }) {
         <div className="tr-head"><BackBtn onBack={m.back} /><h2>Multiplayer</h2><span className="tr-chip o">Up to 8</span></div>
         <div className="tr-mp-form">
           <div className="tr-rows"><Item it={name} i={0} nav={mpNav} /></div>
-          <div><Item it={host} i={1} nav={mpNav} /></div>
+          {quickOn ? <div className="tr-mp-quick"><Item it={quick} i={1} nav={mpNav} /><Item it={ranked} i={2} nav={mpNav} /></div> : null}
+          {quickOn ? <div className="tr-mp-or"><span>or with friends</span></div> : null}
+          <div><Item it={host} i={3} nav={mpNav} /></div>
           <div className="tr-mp-or"><span>or join a friend</span></div>
-          <div className="tr-rows"><Item it={code} i={2} nav={mpNav} /></div>
-          <div><Item it={join} i={3} nav={mpNav} /></div>
+          <div className="tr-rows"><Item it={code} i={4} nav={mpNav} /></div>
+          <div><Item it={join} i={5} nav={mpNav} /></div>
           <div className={cx('tr-mp-msg', mp.msg && mp.msgErr && 'err')} role="status">{msg}</div>
-          <div className="tr-mp-foot"><Item it={back} i={4} nav={mpNav} />{onlineNames(m) ? <Item it={hist} i={5} nav={mpNav} /> : null}</div>
+          <div className="tr-mp-foot"><Item it={back} i={6} nav={mpNav} />{onlineNames(m) ? <Item it={hist} i={7} nav={mpNav} /> : null}{social ? <Item it={friends} i={8} nav={mpNav} /> : null}</div>
         </div>
         <div className="tr-card tr-mp-busy">
           <div className="tr-spinner" />
@@ -689,6 +707,36 @@ function copyText(url, node, done) {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(() => done(true), fallback);
     else fallback();
   } catch { fallback(); }
+}
+
+// ---- public rooms and the track vote (the lobby and the results screen share these)
+/** re-render every `ms` while mounted: a countdown on screen */
+export function useNow(ms = 250) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+export const voteSub = (o, vote) => (o.votes ? o.votes + (o.votes === 1 ? ' vote' : ' votes') : 'No votes yet') + (vote.mine === o.id ? ' · yours' : '');
+/** the seconds until a public room's race starts, or null */
+export function startsIn(q, now) {
+  return q && q.startsAt ? Math.max(0, Math.ceil((q.startsAt - now) / 1000)) : null;
+}
+function QuickBar({ q, humans }) {
+  const now = useNow(250);
+  const left = startsIn(q, now);
+  return (
+    <div className={cx('tr-quick-bar', q.mode === 'ranked' && 'ranked')}>
+      <span className="tr-quick-mode">{q.mode === 'ranked' ? 'Ranked' : 'Quick race'}</span>
+      <span className="tr-quick-seats">{humans + ' / ' + (q.seats || humans) + ' players · bots fill the rest'}</span>
+      <b className={cx('tr-quick-t', left != null && left <= 5 && 'soon')}>{left == null ? 'Racing' : left === 0 ? 'Starting…' : 'Starts in ' + left + ' s'}</b>
+    </div>
+  );
+}
+export function VoteGo() {
+  return <div className="tr-vote-go">Everybody voted · starting</div>;
 }
 
 function Lobby({ m, kit }) {
@@ -732,21 +780,30 @@ function Lobby({ m, kit }) {
       set: (v) => m.lobbyChange('bots', v),
     }),
   ];
+  const pub = lb.quick || null; // a public room (Quick race / Ranked): the timer starts it, nobody owns the settings
+  const vote = lb.vote && lb.vote.options && lb.vote.options.length ? lb.vote : null;
+  const voteRows = vote ? vote.options.map((o, i) => kit.button('vote' + i, o.name, voteSub(o, vote), () => m.lobbyVote(o.id), cx('tr-vote', vote.mine === o.id && 'mine'))) : [];
   const start = kit.button('start', 'Start race', null, m.lobbyStart, 'tr-go');
   const car = kit.button('car', 'Change car', null, m.lobbyChangeCar, 'tr-small');
   const leave = kit.button('leave', 'Leave', null, m.lobbyLeave, 'tr-small');
-  // the two small buttons sit side by side
-  car.right = () => { m.nav.focus(m.nav.indexOf('leave')); return true; };
-  leave.left = () => { m.nav.focus(m.nav.indexOf('car')); return true; };
-  const items = isHost ? [link, ...hostRows, start, car, leave] : [link, car, leave];
+  const social = onlineNames(m) && !!m.openFriends && !!m.online.profile;
+  const invite = kit.button('invite', 'Invite friends', null, () => m.openFriends('lobby'), 'tr-small', { hidden: !social });
+  // the small buttons sit side by side
+  const foot = social ? [car, invite, leave] : [car, leave];
+  foot.forEach((b, i) => {
+    if (foot[i + 1]) b.right = () => { m.nav.focus(m.nav.indexOf(foot[i + 1].id)); return true; };
+    if (foot[i - 1]) b.left = () => { m.nav.focus(m.nav.indexOf(foot[i - 1].id)); return true; };
+  });
+  const owner = isHost && !pub;
+  const items = [link, ...voteRows, ...(owner ? [...hostRows, start] : []), ...foot];
   useItems(m, items);
   const at = (id) => items.findIndex((x) => x.id === id);
-  const off = { bind: () => ({ focused: false }) };
   const lbind = m.nav.bind(link, 0);
 
   // players: humans, then bots up to the bots setting, then open seats
   const humans = lb.players.slice(0, MAX_SEATS);
-  const bots = Math.max(0, Math.min(st.bots | 0, MAX_SEATS - humans.length));
+  // a public room's race always has QUICK_CARS cars: bots take the seats nobody sat in
+  const bots = pub ? Math.max(0, QUICK_CARS - humans.length) : Math.max(0, Math.min(st.bots | 0, MAX_SEATS - humans.length));
   const total = humans.length + bots;
   const diffLabel = (DIFFICULTIES[st.difficulty] || DIFFICULTIES[1]).label;
   const shown = touch ? Math.min(urls.length, 1) : urls.length;
@@ -767,11 +824,12 @@ function Lobby({ m, kit }) {
   for (let i = total; i < MAX_SEATS; i++) seats.push(<div className="tr-lb-p open" key={'o' + i}><span className="tr-lb-pn"><b><span>Open seat</span></b></span></div>);
 
   return (
-    <Screen name="lobby" cls={cx('tr-left', isHost && 'host')}>
+    <Screen name="lobby" cls={cx('tr-left', owner && 'host', pub && 'pub')}>
       <div className="tr-side">
         <div className="tr-head">
           <h2>Lobby</h2>
-          <span className={'tr-chip ' + (isHost ? 'y' : '')}>{isHost ? 'Host' : 'Guest'}</span>
+          {pub ? <span className="tr-chip o">{pub.mode === 'ranked' ? 'Ranked' : 'Quick race'}</span>
+            : <span className={'tr-chip ' + (isHost ? 'y' : '')}>{isHost ? 'Host' : 'Guest'}</span>}
           <span className="tr-lb-status" style={status ? undefined : { display: 'none' }}>{status}</span>
         </div>
         <div className="tr-lb-a">
@@ -793,25 +851,32 @@ function Lobby({ m, kit }) {
             </div>
           </div>
           <div className="tr-card tr-lb-players">
+            {pub ? <QuickBar q={pub} humans={humans.length} /> : null}
             <h3><span>Starting grid</span><span>{humans.length + (humans.length === 1 ? ' player' : ' players') + (bots ? ' + ' + bots + (bots === 1 ? ' bot' : ' bots') : '') + ' · ' + total + (total === 1 ? ' car' : ' cars')}</span></h3>
             <div className="tr-lb-grid">{seats}</div>
           </div>
         </div>
-        <div className="tr-lb-b">
-          <div className="tr-rows tr-cells">{hostRows.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={isHost ? m.nav : off} />)}</div>
+        <div className={cx('tr-lb-b', pub && 'pub', owner && 'owner')}>
+          {vote ? (
+            <div className="tr-card tr-vote-card">
+              <h3><span>{pub ? 'Vote for the track' : 'Next track'}</span><span>{vote.voters + ' / ' + vote.total + ' voted'}</span></h3>
+              <div className="tr-vote-rows">{voteRows.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={m.nav} />)}</div>
+              {vote.go ? <VoteGo /> : null}
+            </div>
+          ) : null}
+          {owner ? <div className="tr-rows tr-cells">{hostRows.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={m.nav} />)}</div> : null}
           <div className="tr-card tr-lb-guest">
             <div className="tr-td-meta">
-              <div className="tr-meta"><small>Track</small><b>{trackName}</b></div>
+              <div className="tr-meta"><small>Track</small><b>{pub && vote ? 'By vote' : trackName}</b></div>
               <div className="tr-meta"><small>Laps</small><b>{String(st.laps)}</b></div>
               <div className="tr-meta"><small>Difficulty</small><b>{diffLabel}</b></div>
-              <div className="tr-meta"><small>Bots</small><b>{st.bots ? 'Up to ' + st.bots : 'None'}</b></div>
+              <div className="tr-meta"><small>Bots</small><b>{pub ? 'Fill to ' + QUICK_CARS : st.bots ? 'Up to ' + st.bots : 'None'}</b></div>
             </div>
-            <div className="tr-lb-wait">Waiting for host<i>.</i><i>.</i><i>.</i></div>
+            <div className="tr-lb-wait">{pub ? (pub.startsAt ? 'The race starts on its own' : 'A race is running') : 'Waiting for host'}<i>.</i><i>.</i><i>.</i></div>
           </div>
-          <div><Item it={start} i={at('start')} nav={isHost ? m.nav : off} /></div>
+          {owner ? <div><Item it={start} i={at('start')} nav={m.nav} /></div> : null}
           <div className="tr-lb-foot">
-            <Item it={car} i={at('car')} nav={m.nav} />
-            <Item it={leave} i={at('leave')} nav={m.nav} />
+            {foot.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={m.nav} />)}
           </div>
         </div>
       </div>
@@ -821,7 +886,7 @@ function Lobby({ m, kit }) {
 }
 
 // ================================================================ layer
-const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile, garage: Garage, matches: Matches } : null) };
+const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile, garage: Garage, matches: Matches, career: Career, ...(MULTIPLAYER ? { friends: Friends } : null) } : null) };
 
 /**
  * The player's oil drops, top right on every menu screen but the title (online builds with a name). It bumps and
@@ -850,11 +915,18 @@ function Wallet({ n }) {
 /** Driver name and career stats, next to the wallet on the main menu. */
 function StatsBar({ m }) {
   const sum = m.summary();
+  // online builds: the driver level and its XP bar; a click opens the career
+  const car = ONLINE && m.online && m.online.profile ? m.online.careerInfo : null;
+  const lv = car ? car.level : null;
+  const open = lv && m.openCareer ? () => { m.sound('ui-select'); m.openCareer('main'); } : undefined;
   return (
     <>
-      <div className="tr-pill tr-pill-driver" title="Driver">
-        <span className="tr-pill-av" aria-hidden="true">{(m.settings.playerName || 'P').trim().charAt(0).toUpperCase() || 'P'}</span>
-        <span><small>Driver</small><b>{m.settings.playerName}</b></span>
+      <div className={cx('tr-pill tr-pill-driver', open && 'tap')} title={lv ? 'Career' : 'Driver'} onClick={open}>
+        <span className="tr-pill-av" aria-hidden="true">{lv ? lv.level : (m.settings.playerName || 'P').trim().charAt(0).toUpperCase() || 'P'}</span>
+        <span>
+          <small>{lv ? 'Level ' + lv.level : 'Driver'}</small><b>{m.settings.playerName}</b>
+          {lv && !lv.max ? <i className="tr-pill-xp"><i style={{ width: Math.round((lv.into / Math.max(1, lv.need)) * 100) + '%' }} /></i> : null}
+        </span>
       </div>
       {sum ? (
         <div className="tr-pill tr-pill-stats">
