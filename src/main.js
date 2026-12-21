@@ -1759,17 +1759,18 @@ function updateUltFx(race) {
   for (const m of M) {
     const p = m.car.pos;
     _um.set(p.x, p.y + 1.9, p.z).applyMatrix4(camera.matrixWorldInverse);
-    const behind = _um.z > -0.5;
+    if (_um.z > -0.5) {
+      // behind the camera: an arrow on the bottom edge, left or right by where it is, pointing down that way
+      const ux = _um.x / (Math.abs(_um.x) + Math.abs(_um.z) + 1e-3);
+      list.push({ x: 0.5 + ux * 0.24, y: 0.9, color: m.color, edge: true, a: Math.atan2(1, ux * 1.4) }); // (clear of the minimap and the speedometer)
+      continue;
+    }
     _um.applyMatrix4(camera.projectionMatrix); // x, y: NDC (the depth mapping does not matter here)
-    let x = _um.x, y = _um.y;
-    if (behind) { x = -x; y = -y; }
-    const sx = (x + 1) / 2, sy = (1 - y) / 2;
-    if (!behind && sx > 0.05 && sx < 0.95 && sy > 0.1 && sy < 0.92) { list.push({ x: sx, y: sy, color: m.color, edge: false, a: 0 }); continue; }
-    // off screen: an arrow on the edge, pointing at it
-    let dx = sx - 0.5, dy = sy - 0.5;
-    if (behind && Math.abs(dx) < 1e-3 && Math.abs(dy) < 1e-3) dy = 1;
-    if (behind && dy < 0.12) dy = Math.max(dy, 0.12); // a car behind us: towards the bottom of the screen
-    const k = Math.min(0.44 / Math.max(1e-4, Math.abs(dx)), 0.38 / Math.max(1e-4, Math.abs(dy)));
+    const sx = (_um.x + 1) / 2, sy = (1 - _um.y) / 2;
+    if (sx > 0.05 && sx < 0.95 && sy > 0.1 && sy < 0.92) { list.push({ x: sx, y: sy, color: m.color, edge: false, a: 0 }); continue; }
+    // ahead but off screen: an arrow on that edge, pointing at it
+    const dx = sx - 0.5, dy = sy - 0.5;
+    const k = Math.min(0.44 / Math.max(1e-4, Math.abs(dx)), 0.4 / Math.max(1e-4, Math.abs(dy)));
     list.push({ x: 0.5 + dx * k, y: 0.5 + dy * k, color: m.color, edge: true, a: Math.atan2(dy * (innerHeight || 1), dx * (innerWidth || 1)) });
   }
   if (ui.ultiMarks) ui.ultiMarks(list);

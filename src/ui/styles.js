@@ -503,7 +503,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-umarks{position:absolute; inset:0; pointer-events:none}
 .tr-umarks i{position:absolute; display:none; width:1.5em; height:1.1em; margin:-1.1em 0 0 -.75em; --uc:#ffd23f; background:var(--uc);
   clip-path:polygon(0 0,50% 55%,100% 0,100% 40%,50% 100%,0 40%); filter:drop-shadow(0 0 .35em var(--uc)); animation:tr-umark .7s ease-in-out infinite alternate}
-.tr-umarks i.edge{width:1.4em; height:1.4em; margin:-.7em 0 0 -.7em; clip-path:polygon(0 15%,100% 50%,0 85%,22% 50%); transform:rotate(var(--a,0rad)); animation:tr-umarke .6s ease-in-out infinite alternate}
+.tr-umarks i.edge{width:2em; height:2em; margin:-1em 0 0 -1em; clip-path:polygon(0 15%,100% 50%,0 85%,22% 50%); transform:rotate(var(--a,0rad)); animation:tr-umarke .6s ease-in-out infinite alternate}
 @keyframes tr-umark{0%{transform:translateY(-.3em)}100%{transform:translateY(.15em)}}
 @keyframes tr-umarke{0%{opacity:.65}100%{opacity:1}}
 /* event ticker (top right, under the times): hits, ultimates, the winner, knockouts */
@@ -516,6 +516,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tick em i{display:inline-grid; width:1.4em; height:1.4em}
 .tr-tick em i svg{width:100%; height:100%}
 @keyframes tr-tick{0%{opacity:0; transform:translateX(.8em)}6%{opacity:1; transform:none}82%{opacity:1}100%{opacity:0}}
+html.tr-touch .tr-tick:nth-last-child(n+4){display:none} /* touch: three lines, so the feed stays clear of the item button */
 html.tr-touch .tr-h-ticker{bottom:auto; top:calc(var(--tb) + 9.6em + var(--sat))}
 /* highlight replay: a badge top left, the moment's caption, how to skip */
 .tr-replay{position:absolute; inset:0; display:none; flex-direction:column; align-items:flex-start; gap:.35em; padding:calc(7% + 1em + var(--sat)) 1em 0 calc(1.6em + var(--sal)); pointer-events:none}
