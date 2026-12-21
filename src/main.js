@@ -30,6 +30,7 @@ import { createReplay } from './core/replay.js';
 import { createPodium, PODIUM_SECONDS } from './core/podium.js';
 import { createPhotoMode } from './ui/photo.js';
 import { createShowroom } from './core/showroom.js';
+import { createTutorial, TUTORIAL_RACE } from './core/tutorial.js';
 import { createPerf } from './core/perf.js';
 import { createFrameCap } from './core/framecap.js';
 import { createSkidMarks } from './core/skidmarks.js';
@@ -124,6 +125,8 @@ const game = {
   previewCar: null,
   previewCarId: null,
   previewLook: null,
+  tutorial: null,
+  podium: null,
   flyT: 0,
   muted: false,
   lastResume: 0,
@@ -319,6 +322,7 @@ function isCarScreen() {
 // ---------------------------------------------------------------- race flow
 function endRace() {
   if (game.replay) endReplay(true);
+  if (game.tutorial) { game.tutorial.end(); game.tutorial = null; }
   endPodium(true);
   if (photoMode && photoMode.active) { game.state = 'paused'; photoMode.close(); }
   game.recorder = null;
@@ -414,6 +418,12 @@ function startRace(config) {
   gfx.precompile(); // the cars (and their paint) just added
   perf.reset();
   wireRace(race);
+  game.tutorial = config.tutorial && !networked ? createTutorial({
+    race, play,
+    kind: () => (stage.isTouch ? 'touch' : padConnected() ? 'pad' : 'keys'),
+    autoGas: () => { const st = ui.getSettings ? ui.getSettings() : null; return !st || st.autoGas !== false; },
+    coach: (view) => ui.coach(view),
+  }) : null;
   setNameTags(race);
   if (MULTIPLAYER && networked) ui.setChat({ placement: 'race' });
   if (race.spectating) ui.setSpectating({ name: race.player.name });
@@ -564,7 +574,7 @@ function wireRace(race) {
       }
       // every lap the player drove goes to the leaderboard queue; it only sends the ones worth sending
       const done = ghosts.takeLap();
-      if (ONLINE && done && !game.config.autopilot) online.submitLap({ trackId, carId: done.carId, lapTime, s: done.s, color: done.color, accent: done.accent });
+      if (ONLINE && done && !game.config.autopilot && !game.config.tutorial) online.submitLap({ trackId, carId: done.carId, lapTime, s: done.s, color: done.color, accent: done.accent });
       ghosts.lapStart();
     }
     const prev = ui.records.getBestLap(trackId);
@@ -965,6 +975,7 @@ function onRaceOver(standings) {
   const race = game.race;
   standings = standings || race.standings();
   game.state = 'results';
+  if (game.tutorial) { game.tutorial.end(); game.tutorial = null; setTutorialDone(); }
   if (ONLINE && race.player && race.player.def) saveDirt(race.player.def.id, getDirt(race.player.mesh)); // washed in the garage
   input.capture = false;
   ui.hidePause();
@@ -978,7 +989,7 @@ function onRaceOver(standings) {
   const cfg = game.config;
   const me = standings.find((s) => s.isPlayer);
   let newRecord = !!game.newRecord;
-  if (me && me.finished && me.finishTime > 0 && isFinite(me.finishTime) && cfg.mode !== 'championship' && !mp.active) {
+  if (me && me.finished && me.finishTime > 0 && isFinite(me.finishTime) && cfg.mode !== 'championship' && !mp.active && !cfg.tutorial) {
     const prev = ui.records.getBestRace(game.boardId, cfg.laps);
     if (!prev || me.finishTime < prev) {
       ui.records.setBestRace(game.boardId, cfg.laps, me.finishTime);
@@ -1540,7 +1551,7 @@ function pause() {
   audio.setEngine({ rpm: 0, throttle: 0, active: false });
   audio.setSkid(0);
   // Deferred so the same key event cannot immediately close the overlay again.
-  setTimeout(() => { if (game.state === 'paused') ui.showPause(); }, 0);
+  setTimeout(() => { if (game.state === 'paused') ui.showPause({ tutorial: !!(game.config && game.config.tutorial) }); }, 0);
 }
 
 function resume() {
@@ -1598,9 +1609,18 @@ const ui = createUI(document.getElementById('ui-root'), {
     onRestart() {
       if (!game.config || mp.active) return;
       if (game.championship) startChampionshipRound();
+      // after the guided race, "Race again" is an ordinary race on the same track
+      else if (game.config.tutorial) startRace({ ...game.config, tutorial: false, laps: 3, opponents: 5 });
       else startRace({ ...game.config, rolledConditions: game.conditions }); // (the same weather again)
     },
-    onQuit() { mpLeave(); toMenu('main'); },
+    onQuit() {
+      if (game.config && game.config.tutorial && !mp.active) { leaveTutorial(); return; }
+      mpLeave(); toMenu('main');
+    },
+    /** a new player's first race is the guided one: nothing raced yet and the tutorial neither played nor skipped */
+    tutorialDue() { return !tutorialDone() && progress.races === 0 && !/[?&]notutorial\b/.test(location.search); },
+    onTutorial: startTutorial,
+    onTutorialSkip: leaveTutorial,
     onLeaderboard() { if (ONLINE && !mp.active) toMenu('boards', { trackId: game.track ? game.boardId || game.track.id : undefined }); },
     onMpHost({ playerName, carId }) { mpEnter(net.host({ name: playerName || 'Host', meta: mpMeta(carId), auth: mpAuth() })); },
     onMpQuick({ playerName, carId, mode }) {
@@ -1719,6 +1739,27 @@ if (presence) {
   mpReady.then(follow);
 }
 
+// ---------------------------------------------------------------- the guided first race (src/core/tutorial.js)
+const TUTORIAL_KEY = 'toyz-race:tutorial';
+function tutorialDone() { try { return localStorage.getItem(TUTORIAL_KEY) === '1'; } catch (e) { return true; } }
+function setTutorialDone() { try { localStorage.setItem(TUTORIAL_KEY, '1'); } catch (e) { /* private mode: it shows again next time */ } }
+function padConnected() {
+  const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const p of pads) if (p && p.connected) return true;
+  return false;
+}
+function startTutorial() {
+  if (mp.active) return;
+  startRace({ ...TUTORIAL_RACE, carId: CARS[0].id, tutorial: true }); // the first rookie car: easy to drive, always unlocked
+}
+/** the tutorial is skipped or left: it does not come back by itself, and the menu opens as from the title */
+function leaveTutorial() {
+  setTutorialDone();
+  toMenu('title');
+  ui.enterMain();
+}
+window.addEventListener('toyz:tutorial-skip', () => { if (game.config && game.config.tutorial && game.race) leaveTutorial(); });
+
 // ---------------------------------------------------------------- photo mode (from the pause menu, single player)
 let photoMode = null;
 function openPhoto() {
@@ -1733,7 +1774,7 @@ function openPhoto() {
         if (game.state !== 'photo') return;
         game.state = 'paused';
         ui.showHUD();
-        ui.showPause();
+        ui.showPause({ tutorial: !!(game.config && game.config.tutorial) });
       },
     });
   }
@@ -2082,6 +2123,7 @@ function frame(now) {
       }
     }
     if (game.state === 'racing') {
+      if (game.tutorial && !game.overlay) game.tutorial.update(simDt);
       if (game.recorder) game.recorder.record(race.time, race.cars);
       if (race.state === 'racing') game.topSpeed = Math.max(game.topSpeed || 0, Math.abs(race.player.speed));
     }

@@ -116,9 +116,11 @@ export function createOverlays({ handlers, bump }) {
     visible: false,
     shownAt: 0,
     multi: false,
-    /** opts.multiplayer: the race keeps running for everybody, so no "Paused" and no Restart. */
+    tutorial: false,
+    /** opts.multiplayer: the race keeps running for everybody, so no "Paused" and no Restart. opts.tutorial: the guided race. */
     show(opts) {
       pause.multi = !!(opts && opts.multiplayer);
+      pause.tutorial = !!(opts && opts.tutorial);
       pause.visible = true;
       pause.shownAt = performance.now();
       pause.nav.reset(0);
@@ -190,7 +192,8 @@ export function Pause({ pause, kit }) {
   const items = [
     kit.button('resume', 'Resume', null, pause.call('onResume')),
     kit.button('restart', 'Restart race', null, pause.call('onRestart'), null, { hidden: multi }),
-    kit.button('photo', 'Photo mode', null, pause.call('onPhoto'), null, { hidden: multi }),
+    kit.button('photo', 'Photo mode', null, pause.call('onPhoto'), null, { hidden: multi || pause.tutorial }),
+    kit.button('skip', 'Skip tutorial', null, pause.call('onTutorialSkip'), null, { hidden: !pause.tutorial }),
     kit.button('quit', multi ? 'Leave race' : 'Quit to menu', null, pause.call('onQuit')),
   ];
   useLayoutEffect(() => {

@@ -83,6 +83,13 @@ export function createHUD(node, fx) {
   const ultiEl = fx.querySelector('.tr-ulti');
   const replayEl = fx.querySelector('.tr-replay');
   const podlEl = fx.querySelector('.tr-podl');
+  const coachEl = fx.querySelector('.tr-coach');
+  if (coachEl) {
+    coachEl.querySelector('.tr-coach-skip').addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.dispatchEvent(new CustomEvent('toyz:tutorial-skip'));
+    });
+  }
   const tickerEl = q('.tr-h-ticker');
   const boostLabelEl = q('.tr-h-boost');
   const uwarnEl = fx.querySelector('.tr-uwarn');
@@ -691,6 +698,24 @@ export function createHUD(node, fx) {
     replayEl.querySelector('b').textContent = String(caption);
     retrigger(replayEl, 'on');
   }
+  /** the tutorial's coach panel: { n, total, title, text, keys: string[] | null, done }; null hides it */
+  function coach(view) {
+    if (!coachEl) return;
+    if (!view) { coachEl.classList.remove('on', 'done'); return; }
+    coachEl.querySelector('.tr-coach-n').textContent = view.n + ' / ' + view.total;
+    coachEl.querySelector('b').textContent = String(view.title);
+    coachEl.querySelector('p').textContent = String(view.text);
+    const keys = coachEl.querySelector('.tr-coach-keys');
+    keys.textContent = '';
+    for (const k of view.keys || []) {
+      const el = document.createElement('i');
+      el.className = 'tr-key';
+      el.textContent = k;
+      keys.appendChild(el);
+    }
+    coachEl.classList.toggle('done', !!view.done);
+    if (!view.done) retrigger(coachEl, 'on'); else coachEl.classList.add('on');
+  }
   /** the names under the podium: [{ name, isPlayer }] for 1st, 2nd, 3rd; null hides them */
   function podiumLabel(list) {
     if (!podlEl) return;
@@ -770,6 +795,7 @@ export function createHUD(node, fx) {
     ticker,
     replayLabel,
     podiumLabel,
+    coach,
     powerEl,
     show() {
       if (visible) return;

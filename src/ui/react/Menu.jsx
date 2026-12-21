@@ -610,7 +610,11 @@ const TOUCH_ROWS = [
 
 function Controls({ m, kit }) {
   const back = kit.button('back', 'Got it', null, () => m.backs.controls(), 'tr-small');
-  useItems(m, [back]);
+  const tut = kit.button('tutorial', 'Play the tutorial', null, () => m.playTutorial(), 'tr-small');
+  // the two buttons sit side by side: left / right move between them as well as up / down
+  back.right = () => { m.nav.move(1); return true; };
+  tut.left = () => { m.nav.move(-1); return true; };
+  useItems(m, [back, tut]);
   const keyRows = (rows) => rows.map(([k, t]) => [
     k ? <K key={t + 'k'} keys={k} /> : <span className="k" key={t + 'k'}><em>Tip</em></span>,
     <span key={t}>{t}</span>,
@@ -634,9 +638,9 @@ function Controls({ m, kit }) {
           </div></div>
         </div>
         {MULTIPLAYER ? <div className="tr-note"><b>Multiplayer:</b> host a room and share the code or link; empty seats are bots.</div> : null}
-        <div className="tr-foot-row"><Item it={back} i={0} nav={m.nav} /></div>
+        <div className="tr-foot-row"><Item it={back} i={0} nav={m.nav} /><Item it={tut} i={1} nav={m.nav} /></div>
       </div>
-      <Hints list={[[['ENTER'], 'Back'], [['ESC'], 'Back']]} />
+      <Hints list={[[['←', '→'], 'Select'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />
     </Screen>
   );
 }

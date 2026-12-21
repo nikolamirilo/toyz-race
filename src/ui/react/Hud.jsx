@@ -102,6 +102,15 @@ export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ funct
         <div className="tr-umarks">{times(8, (i) => <i key={i} />)}</div>
         <div className="tr-ulti"><span className="tr-ulti-ic" /><span className="tr-ulti-tx"><small>Ultimate</small><b /></span></div>
         <div className="tr-replay"><span className="tr-replay-tag"><i />Replay</span><b /><small><span className="tr-if-keys"><span className="tr-key">ENTER</span>skip</span><span className="tr-if-touch">Tap to skip</span></small></div>
+        <div className="tr-coach">
+          <div className="tr-coach-box">
+            <span className="tr-coach-n" />
+            <div className="tr-coach-tx"><b /><p /></div>
+            <span className="tr-coach-keys" />
+            <span className="tr-coach-ok">✓</span>
+          </div>
+          <button className="tr-coach-skip" type="button">Skip tutorial</button>
+        </div>
         <div className="tr-podl">
           <span className="tr-podl-tag">Winner</span><b />
           <div><span><i>2nd</i><em /></span><span><i>3rd</i><em /></span></div>

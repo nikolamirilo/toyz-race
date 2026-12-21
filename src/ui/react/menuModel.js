@@ -275,10 +275,13 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     m.go('car', { index: 0 });
   };
   /** Leave the title screen. An online build asks a new player for a name first (onlineModel.js). */
-  m.start = () => {
+  m.start = (afterTutorial) => {
+    // a new player's first race is the guided one (skippable); the menu comes after it
+    if (!afterTutorial && h.tutorialDue && h.tutorialDue()) { h.onTutorial(); return; }
     if (m.askName && m.askName('main')) return;
     m.go('main');
   };
+  m.playTutorial = () => { if (h.onTutorial) h.onTutorial(); };
   m.openMp = () => {
     mp.msg = '';
     const at = { index: m.mpFirstIndex() };

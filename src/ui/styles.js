@@ -545,6 +545,22 @@ html.tr-touch .tr-h-ticker{bottom:auto; top:calc(var(--tb) + 9.6em + var(--sat))
 .tr-replay small{display:flex; align-items:center; gap:.4em; font-family:var(--ui); font-weight:600; font-size:.85em; color:var(--muted); text-shadow:0 .06em .2em rgba(0,0,0,.8)}
 .tr-replay small > span{display:inline-flex; align-items:center; gap:.4em}
 /* cinema bars while the replay plays */
+.tr-coach{position:absolute; left:0; right:0; margin:0 auto; top:calc(17% + var(--sat)); display:none; flex-direction:column; align-items:center; gap:.5em; width:36em; max-width:calc(100% - 2em); pointer-events:none}
+.tr-coach.on{display:flex; animation:tr-rowin .35s ease-out both}
+.tr-coach-box{display:flex; align-items:center; gap:.9em; width:100%; padding:.7em 1em; background:rgba(14,19,44,.94); border:.07em solid var(--line); border-left:.3em solid var(--orange); border-radius:.8em; box-shadow:0 .5em 1.4em rgba(0,0,0,.35)}
+.tr-coach-n{flex:0 0 auto; font-family:var(--ui); font-weight:800; font-size:.85em; color:var(--muted); letter-spacing:.06em}
+.tr-coach-tx{flex:1; min-width:0}
+.tr-coach-tx b{display:block; font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:1.25em; color:#fff}
+.tr-coach-tx p{margin:.15em 0 0; font-family:var(--ui); font-weight:600; font-size:1em; line-height:1.3; color:var(--cream)}
+.tr-coach-keys{flex:0 0 auto; display:flex; gap:.3em}
+.tr-coach-keys .tr-key{font-size:1em}
+.tr-coach-ok{display:none; flex:0 0 auto; width:2em; height:2em; border-radius:50%; background:var(--green); color:#0b2a12; font-weight:900; font-size:1.1em; place-items:center}
+.tr-coach.done .tr-coach-box{border-left-color:var(--green)}
+.tr-coach.done .tr-coach-keys{display:none}
+.tr-coach.done .tr-coach-ok{display:grid; animation:tr-rowin .25s ease-out both}
+.tr-coach-skip{pointer-events:auto; cursor:pointer; min-height:2.2em; padding:.3em 1em; border-radius:.6em; border:.07em solid rgba(255,255,255,.18); background:rgba(14,19,44,.8); color:var(--muted); font:inherit; font-family:var(--ui); font-weight:700; font-size:.85em}
+.tr-coach-skip:hover{color:#fff; border-color:rgba(255,255,255,.4)}
+html.tr-touch .tr-coach-skip{min-height:40px}
 .tr-podl{position:absolute; left:0; right:0; bottom:calc(5% + var(--sab)); display:none; flex-direction:column; align-items:center; gap:.3em; pointer-events:none; text-align:center}
 .tr-podl.on{display:flex}
 .tr-podl.on > *{animation:tr-rowin .45s ease-out both}
@@ -1294,6 +1310,9 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
 
 /* ================================================================== compact: phone landscape (stage up to 520px high) */
 @container stage (max-height:520px){
+  .tr-coach{top:calc(19% + var(--sat)); width:30em; gap:.3em}
+  .tr-coach-box{padding:.45em .8em; gap:.6em}
+  .tr-coach-tx b{font-size:1.05em} .tr-coach-tx p{font-size:.92em}
   .tr-ph-top b{font-size:1.2em} .tr-ph-hint{display:none}
   .tr-ph-panel{width:auto; right:calc(11.5em + var(--sar)); max-width:none; padding:.45em}
   .tr-ph-body{min-height:0; gap:.35em}

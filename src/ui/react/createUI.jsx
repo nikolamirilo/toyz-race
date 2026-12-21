@@ -228,6 +228,13 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     ticker(parts) { hud.ticker(parts); },
     replayLabel(caption) { hud.replayLabel(caption); },
     podiumLabel(list) { hud.podiumLabel(list); },
+    /** the tutorial's coach panel (src/core/tutorial.js); null hides it */
+    coach(view) { hud.coach(view); },
+    /** from the title into the game, as "Press start" does (an online build asks a new player for a name first) */
+    enterMain() {
+      sync(() => { pause.hide(); results.hide(); menu.show('title'); menu.start(true); });
+      syncTouch();
+    },
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */
     showPause(opts) {
       if (!pause.visible) sync(() => pause.show(opts));
