@@ -227,6 +227,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     ultiMarks(list) { hud.ultiMarks(list); },
     ticker(parts) { hud.ticker(parts); },
     replayLabel(caption) { hud.replayLabel(caption); },
+    podiumLabel(list) { hud.podiumLabel(list); },
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */
     showPause(opts) {
       if (!pause.visible) sync(() => pause.show(opts));

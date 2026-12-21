@@ -27,6 +27,9 @@ import { powerFor, colorOf, powerById } from './race/powers.js';
 import { powerIconSvg, ITEM_COLOR } from './ui/gameIcons.js';
 import { itemArtSvg } from './ui/itemArt.js';
 import { createReplay } from './core/replay.js';
+import { createPodium, PODIUM_SECONDS } from './core/podium.js';
+import { createPhotoMode } from './ui/photo.js';
+import { createShowroom } from './core/showroom.js';
 import { createPerf } from './core/perf.js';
 import { createFrameCap } from './core/framecap.js';
 import { createSkidMarks } from './core/skidmarks.js';
@@ -76,6 +79,8 @@ const trails = createTrails(scene);
 const speedLines = createSpeedLines(scene, camera);
 // every car's wheels in a few instanced draw calls (see cars/wheelbatch.js)
 const wheelBatch = createWheelBatch(scene);
+const podium = createPodium(scene);
+const showroom = createShowroom(scene);
 const haptics = createHaptics();
 const ghosts = createGhosts(scene);
 const progress = createProgress({ cars: CARS, tracks: TRACKS });
@@ -118,6 +123,7 @@ const game = {
   preview: { screen: 'title', carId: CARS[0].id, trackId: TRACKS[0].id },
   previewCar: null,
   previewCarId: null,
+  previewLook: null,
   flyT: 0,
   muted: false,
   lastResume: 0,
@@ -237,6 +243,7 @@ function clearPreviewCar() {
     game.previewCar = null;
     game.previewCarId = null;
   }
+  showroom.hide();
 }
 
 /**
@@ -255,7 +262,14 @@ const mpAuth = () => (ONLINE && online ? online.authToken || undefined : undefin
 function ensurePreviewCar(carId, paintId, build) {
   const key = carId + ':' + (paintId || '') + ':' + (build ? JSON.stringify(build) : '');
   if (game.previewCarId === key && game.previewCar) return;
-  clearPreviewCar();
+  // what changed since the car that stood here: another car revs, another colour gets a puff of spray
+  const was = game.previewCar ? game.previewLook : null;
+  const turning = showroom.active;
+  if (game.previewCar) {
+    scene.remove(game.previewCar);
+    if (game.previewCar.userData.dispose) game.previewCar.userData.dispose();
+    game.previewCar = null;
+  }
   const paint = paintId ? progress.paintFor(carId, paintId) : null;
   const custom = build && build.paint;
   const mesh = custom
@@ -268,6 +282,15 @@ function ensurePreviewCar(carId, paintId, build) {
   scene.add(mesh);
   game.previewCar = mesh;
   game.previewCarId = key;
+  const color = custom ? custom.color : paint && paint.id !== 'stock' ? paint.color : (CARS.find((c) => c.id === carId) || {}).color;
+  const look = { carId, color: String(color), finish: custom ? String(custom.finish || '') : '' };
+  showroom.place(slot.pos, slot.heading);
+  if (was && turning) {
+    if (was.carId !== carId) { showroom.rev(); play('rev'); }
+    else if (was.color !== look.color || was.finish !== look.finish) { showroom.spray(color); play('spray'); }
+  }
+  game.previewLook = look;
+  showroom.update(0, mesh);
 }
 
 function onPreview(p) {
@@ -296,6 +319,8 @@ function isCarScreen() {
 // ---------------------------------------------------------------- race flow
 function endRace() {
   if (game.replay) endReplay(true);
+  endPodium(true);
+  if (photoMode && photoMode.active) { game.state = 'paused'; photoMode.close(); }
   game.recorder = null;
   nameTags.clear();
   ui.setSpectating(null);
@@ -1049,8 +1074,61 @@ function onRaceOver(standings) {
       setTimeout(() => play(prog.rewards.some((r) => r.kind !== 'medal') ? 'unlock' : 'medal', { tier }), 700);
     }
   };
-  // the race's best moment first, when it had one
-  if (!startReplay(show)) show();
+  // the race's best moment first, when it had one; then the top three on the podium; then the results
+  const present = () => { if (!startPodium(standings, show)) show(); };
+  if (!startReplay(present)) present();
+}
+
+/**
+ * The top three cars on the podium at the start line: a few seconds on their own (a tap or a key skips), then
+ * `done()` shows the results over it. Returns false (and shows nothing) for a race without three cars.
+ */
+function startPodium(standings, done) {
+  const race = game.race;
+  if (!race || game.state !== 'results' || game.mode === 'timetrial') return false;
+  const top = standings.slice(0, 3).map((s) => s.car).filter((c) => c && c.mesh);
+  const boxes = race.pickups ? [race.pickups.boxes, race.pickups.rings] : [];
+  if (top.length < 3 || !podium.show(game.track, race.cars, top, boxes)) return false;
+  const onPointer = () => endPodiumIntro();
+  window.addEventListener('pointerdown', onPointer, true);
+  game.podium = { done, onPointer, padHeld: true, intro: true };
+  ui.podiumLabel(standings.slice(0, 3).map((s) => ({ name: s.name, isPlayer: !!s.isPlayer })));
+  play('podium');
+  return true;
+}
+/** the podium's own seconds are over (or skipped): the results come up, the podium stays behind them */
+function endPodiumIntro() {
+  const p = game.podium;
+  if (!p || !p.intro) return;
+  p.intro = false;
+  window.removeEventListener('pointerdown', p.onPointer, true);
+  ui.podiumLabel(null);
+  if (p.done) p.done();
+}
+/** takes the podium down (the race is over or thrown away) */
+function endPodium(quiet = false) {
+  const p = game.podium;
+  if (!p) { podium.hide(); return; }
+  game.podium = null;
+  window.removeEventListener('pointerdown', p.onPointer, true);
+  ui.podiumLabel(null);
+  podium.hide();
+  if (!quiet && p.intro && p.done) p.done();
+}
+function stepPodium(dt, padFire) {
+  const p = game.podium;
+  if (p.intro) {
+    if (!padFire) p.padHeld = false;
+    else if (!p.padHeld) { endPodiumIntro(); }
+    // a Quick race / Ranked room starts its next race on a timer: the results and the vote get the last 10 s
+    const q = MULTIPLAYER && mp.active && isPublic() ? quickUi() : null;
+    const left = q && q.startsAt ? q.startsAt - Date.now() : 0;
+    if (podium.time >= PODIUM_SECONDS || (left > 0 && left < 10000)) endPodiumIntro();
+  }
+  const top = game.race.player;
+  focusSun(top.mesh ? top.mesh.position : top.pos);
+  camera.clearViewOffset();
+  podium.update(dt, camera);
 }
 
 function startChampionshipRound() {
@@ -1516,6 +1594,7 @@ const ui = createUI(document.getElementById('ui-root'), {
       play('ui-select');
     },
     onResume: resume,
+    onPhoto: openPhoto,
     onRestart() {
       if (!game.config || mp.active) return;
       if (game.championship) startChampionshipRound();
@@ -1640,9 +1719,44 @@ if (presence) {
   mpReady.then(follow);
 }
 
+// ---------------------------------------------------------------- photo mode (from the pause menu, single player)
+let photoMode = null;
+function openPhoto() {
+  const race = game.race;
+  if (game.state !== 'paused' || mp.active || !race) return;
+  const host = document.querySelector('#ui-root .tr-root');
+  if (!host) return;
+  if (!photoMode) {
+    photoMode = createPhotoMode({
+      host: /** @type {HTMLElement} */ (host), canvas: renderer.domElement, camera, play,
+      onClose() {
+        if (game.state !== 'photo') return;
+        game.state = 'paused';
+        ui.showHUD();
+        ui.showPause();
+      },
+    });
+  }
+  const shown = race.cars.filter((c) => c.mesh && c.mesh.visible !== false);
+  const cars = [race.player, ...shown.filter((c) => c !== race.player)].filter((c) => c && c.mesh);
+  if (!cars.length) return;
+  const d = new Date();
+  const carDef = CARS.find((c) => c.id === game.config.carId);
+  game.state = 'photo';
+  ui.hidePause();
+  ui.hideHUD();
+  photoMode.open({
+    targets: cars.map((c) => ({ name: c === race.player ? 'You' : String(c.name || 'Car'), pos: () => c.mesh.position })),
+    caption: game.track.name,
+    sub: [carDef ? carDef.name : '', d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })].filter(Boolean).join(' · '),
+    mirror: !!game.mirror,
+  });
+}
+
 input.onPress((code) => {
   audio.unlock();
   if (game.replay && (code === 'Enter' || code === 'NumpadEnter' || code === 'Space' || code === 'Escape')) { endReplay(); return; }
+  if (game.podium && game.podium.intro && (code === 'Enter' || code === 'NumpadEnter' || code === 'Space' || code === 'Escape')) { endPodiumIntro(); return; }
   if (code === 'KeyM') {
     game.muted = !game.muted;
     audio.setMuted(game.muted);
@@ -1945,7 +2059,7 @@ function frame(now) {
       controls.throttle = 0; controls.steer = 0; controls.handbrake = false; controls.fire = false; controls.special = false;
     }
     // the replay: a single-player world holds still underneath it
-    const frozen = !!game.replay && !mp.active && !(game.config && game.config.net);
+    const frozen = (!!game.replay || !!game.podium) && !mp.active && !(game.config && game.config.net);
     // time effects: hit-stop (a few frames almost frozen) and slow motion (eases back to full speed)
     let scale = 1;
     if (timeFx.hitStop > 0) { timeFx.hitStop -= dt; scale = 0.05; }
@@ -1975,7 +2089,12 @@ function frame(now) {
     if (track.setHazardTime) track.setHazardTime(race.clock != null ? race.clock : race.time);
     track.update(simDt, time);
     const car = race.player;
-    if (!game.replay) {
+    if (game.podium && !game.replay) {
+      // the cars stand on the podium: no tyre marks or trails from where the race has them
+      for (const c of race.cars) { skids.track(c, 0); trails.emit(c, 0, 0, dt); }
+      skids.update(dt);
+      trails.update(dt);
+    } else if (!game.replay) {
       focusSun(car.pos);
       camera.clearViewOffset();
       updateCarFx(race, dt);
@@ -2013,6 +2132,10 @@ function frame(now) {
       const dark = game.darkUntil > performance.now() ? 1 : 0;
       game.darkVis = (game.darkVis || 0) + (dark - (game.darkVis || 0)) * (1 - Math.exp(-(dark ? 7 : 3) * dt));
       renderer.toneMappingExposure = 1.05 * (1 - 0.6 * game.darkVis);
+    } else if (game.podium) {
+      stepPodium(dt, padFire);
+      speedLines.update(0, 0, dt);
+      gfx.setSpeed(0);
     } else {
       gameCam.orbit(car.pos, dt, { radius: 7.5, height: 2.6, speed: 0.35 });
       speedLines.update(0, 0, dt);
@@ -2020,6 +2143,10 @@ function frame(now) {
     }
   } else if (game.state === 'paused') {
     // world frozen, keep rendering
+  } else if (game.state === 'photo') {
+    // world frozen; the photo camera looks around
+    if (photoMode) photoMode.update(dt);
+    camera.clearViewOffset();
   } else if (track) {
     // menu / attract mode
     track.update(dt, time);
@@ -2038,9 +2165,11 @@ function frame(now) {
         setDirt(w8.mesh, { mud: w8.from.mud * k, sand: w8.from.sand * k, soot: w8.from.soot * k });
         if (k <= 0) game.washing = null;
       }
+      // the showroom: the car turns on its plate, the camera only sways in front of it
+      showroom.update(dt, game.previewCar);
       const p = game.previewCar.position;
       focusSun(p);
-      gameCam.orbit(p, dt, { radius: 5.6, height: 1.7, speed: 0.6, lookY: 0.45 });
+      gameCam.showroom(p, dt, game.track.startGrid[0].heading + 0.55 + Math.sin(time * 0.23) * 0.22, { radius: 5.6, height: 1.7, lookY: 0.5 });
       camera.setViewOffset(w, h, -w * 0.2, -h * 0.04, w, h);
     } else {
       clearPreviewCar();
@@ -2054,9 +2183,10 @@ function frame(now) {
     }
   }
 
-  nameTags.update(camera, !!game.race && game.state !== 'menu' && !game.replay);
+  nameTags.update(camera, !!game.race && game.state !== 'menu' && game.state !== 'photo' && !game.replay && !game.podium);
   wheelBatch.update();
   gfx.render(dt);
+  if (photoMode && photoMode.active) photoMode.afterRender(); // a photo is copied off this frame's picture
 }
 
 // A hidden tab gets no animation frames; keep a network race alive so other players are not frozen.
@@ -2178,6 +2308,7 @@ renderer.init().then(boot, (e) => {
 window.__game = {
   game, net, mp, gfx, perf, frameCap, wheelBatch, progress, ghosts, online, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera,
   startRace, toMenu, TRACKS, CARS, ITEMS, dirt: { setDirt, addDirt, getDirt },
+  podium, pause, openPhoto, get photo() { return photoMode; },
   // the glTF model loader (core/models.ts), as a lazy chunk until the game itself places models
   loadModels: () => import('./core/models.ts'),
 };

@@ -190,6 +190,7 @@ export function Pause({ pause, kit }) {
   const items = [
     kit.button('resume', 'Resume', null, pause.call('onResume')),
     kit.button('restart', 'Restart race', null, pause.call('onRestart'), null, { hidden: multi }),
+    kit.button('photo', 'Photo mode', null, pause.call('onPhoto'), null, { hidden: multi }),
     kit.button('quit', multi ? 'Leave race' : 'Quit to menu', null, pause.call('onQuit')),
   ];
   useLayoutEffect(() => {

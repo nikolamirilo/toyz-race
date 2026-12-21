@@ -82,6 +82,7 @@ export function createHUD(node, fx) {
   };
   const ultiEl = fx.querySelector('.tr-ulti');
   const replayEl = fx.querySelector('.tr-replay');
+  const podlEl = fx.querySelector('.tr-podl');
   const tickerEl = q('.tr-h-ticker');
   const boostLabelEl = q('.tr-h-boost');
   const uwarnEl = fx.querySelector('.tr-uwarn');
@@ -690,6 +691,19 @@ export function createHUD(node, fx) {
     replayEl.querySelector('b').textContent = String(caption);
     retrigger(replayEl, 'on');
   }
+  /** the names under the podium: [{ name, isPlayer }] for 1st, 2nd, 3rd; null hides them */
+  function podiumLabel(list) {
+    if (!podlEl) return;
+    if (!list || list.length < 3) { podlEl.classList.remove('on'); return; }
+    const b = podlEl.querySelector('b');
+    b.textContent = String(list[0].name);
+    b.classList.toggle('me', !!list[0].isPlayer);
+    podlEl.querySelectorAll('em').forEach((el, i) => {
+      el.textContent = String(list[i + 1].name);
+      el.classList.toggle('me', !!list[i + 1].isPlayer);
+    });
+    retrigger(podlEl, 'on');
+  }
   function screenFx(name, ms) {
     const n = sfx[name];
     if (!n) return;
@@ -755,6 +769,7 @@ export function createHUD(node, fx) {
     ultiMarks,
     ticker,
     replayLabel,
+    podiumLabel,
     powerEl,
     show() {
       if (visible) return;

@@ -545,6 +545,65 @@ html.tr-touch .tr-h-ticker{bottom:auto; top:calc(var(--tb) + 9.6em + var(--sat))
 .tr-replay small{display:flex; align-items:center; gap:.4em; font-family:var(--ui); font-weight:600; font-size:.85em; color:var(--muted); text-shadow:0 .06em .2em rgba(0,0,0,.8)}
 .tr-replay small > span{display:inline-flex; align-items:center; gap:.4em}
 /* cinema bars while the replay plays */
+.tr-podl{position:absolute; left:0; right:0; bottom:calc(5% + var(--sab)); display:none; flex-direction:column; align-items:center; gap:.3em; pointer-events:none; text-align:center}
+.tr-podl.on{display:flex}
+.tr-podl.on > *{animation:tr-rowin .45s ease-out both}
+.tr-podl.on > b{animation-delay:.1s} .tr-podl.on > div{animation-delay:.25s} .tr-podl.on > small{animation-delay:.6s}
+.tr-podl-tag{padding:.28em .9em .24em; border-radius:.4em; background:var(--yellow); color:#1a1300; font-family:var(--ui); font-weight:800; font-size:.9em; letter-spacing:.24em; text-transform:uppercase}
+.tr-podl > b{font-family:var(--display); font-weight:900; font-style:italic; font-size:3em; line-height:1.05; color:#fff; text-shadow:0 .06em .3em rgba(0,0,0,.85); max-width:14em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tr-podl > div{display:flex; gap:1.6em; font-family:var(--ui); font-weight:700; font-size:1.15em; color:#fff; text-shadow:0 .06em .25em rgba(0,0,0,.85)}
+.tr-podl > div span{display:inline-flex; align-items:baseline; gap:.45em}
+.tr-podl > div i{font-style:normal; font-size:.8em; letter-spacing:.12em; text-transform:uppercase; color:var(--muted)}
+.tr-podl > div em{font-style:normal; max-width:11em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tr-podl .me{color:var(--yellow)}
+.tr-podl small{display:flex; align-items:center; gap:.4em; margin-top:.3em; font-family:var(--ui); font-weight:600; font-size:.85em; color:var(--muted); text-shadow:0 .06em .2em rgba(0,0,0,.8)}
+.tr-podl small > span{display:inline-flex; align-items:center; gap:.4em}
+/* photo mode (src/ui/photo.js): the picture stays clear; the controls sit in the corners */
+.tr-photo{position:absolute; inset:0; display:none; z-index:40; font-family:var(--ui)}
+.tr-photo.on{display:block}
+.tr-ph-decor{position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
+.tr-ph-stage{position:absolute; inset:0; pointer-events:auto; touch-action:none; cursor:grab}
+.tr-ph-stage:active{cursor:grabbing}
+.tr-ph-ui{position:absolute; inset:0; pointer-events:none; transition:opacity .2s}
+.tr-photo.bare .tr-ph-ui{opacity:0; visibility:hidden}
+.tr-ph-top{position:absolute; left:calc(1em + var(--sal)); top:calc(1em + var(--sat)); display:flex; align-items:center; gap:.8em}
+.tr-ph-top b{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.5em; text-transform:uppercase; color:#fff; text-shadow:0 .06em .3em rgba(0,0,0,.8)}
+.tr-ph-hint{font-size:.85em; font-weight:600; color:#fff; opacity:.85; text-shadow:0 .06em .25em rgba(0,0,0,.9)}
+.tr-ph-b{pointer-events:auto; cursor:pointer; min-height:2.6em; padding:.5em 1.1em; border-radius:.7em; border:.07em solid rgba(255,255,255,.16); background:rgba(22,27,46,.96); color:#fff; font:inherit; font-weight:700; font-size:1em; box-shadow:0 .3em .9em rgba(0,0,0,.3)}
+.tr-ph-b:hover{border-color:rgba(255,255,255,.35)}
+.tr-ph-b.go{background:var(--orange); border-color:transparent; color:#111522; font-weight:800}
+.tr-ph-b.go:hover{background:#ff8434}
+.tr-ph-panel{position:absolute; left:calc(1em + var(--sal)); bottom:calc(1em + var(--sab)); width:34em; max-width:calc(100% - 17em - var(--sal) - var(--sar)); pointer-events:auto; background:rgba(14,19,44,.94); border:.07em solid var(--line); border-radius:.9em; padding:.6em; box-shadow:0 .5em 1.4em rgba(0,0,0,.35)}
+.tr-ph-tabs{display:flex; gap:.35em; margin-bottom:.55em}
+.tr-ph-tab{flex:1; cursor:pointer; min-height:2.3em; border-radius:.6em; border:.07em solid transparent; background:rgba(255,255,255,.06); color:var(--muted); font:inherit; font-weight:700; font-size:.95em}
+.tr-ph-tab.on{background:rgba(255,107,26,.16); border-color:var(--orange); color:#fff}
+.tr-ph-body{display:flex; flex-direction:column; gap:.5em; min-height:5.2em}
+.tr-ph-row{display:flex; flex-wrap:wrap; gap:.4em; align-items:center}
+.tr-ph-row.tray{flex-wrap:nowrap; overflow-x:auto; padding-bottom:.2em; scrollbar-width:thin}
+.tr-ph-chip{cursor:pointer; min-height:2.2em; padding:.35em .9em; border-radius:.6em; border:.07em solid rgba(255,255,255,.16); background:rgba(255,255,255,.05); color:#fff; font:inherit; font-weight:600; font-size:.92em}
+.tr-ph-chip:hover{border-color:rgba(255,255,255,.35)}
+.tr-ph-chip.on{background:var(--orange); border-color:transparent; color:#111522; font-weight:800}
+.tr-ph-chip.off{opacity:.4; pointer-events:none}
+.tr-ph-st{flex:0 0 auto; cursor:pointer; width:3.3em; height:3.3em; padding:.15em; border-radius:.6em; border:.07em solid rgba(255,255,255,.14); background:rgba(255,255,255,.05)}
+.tr-ph-st:hover{border-color:var(--orange)}
+.tr-ph-st img{width:100%; height:100%; display:block; pointer-events:none}
+.tr-ph-sl{display:flex; align-items:center; gap:.8em; font-weight:600; font-size:.92em; color:var(--muted)}
+.tr-ph-sl span{width:3.2em}
+.tr-ph-sl input{flex:1; accent-color:var(--orange); height:1.6em; cursor:pointer}
+.tr-ph-note{color:var(--muted); font-size:.82em; font-weight:500}
+.tr-ph-actions{position:absolute; right:calc(1em + var(--sar)); bottom:calc(1em + var(--sab)); display:flex; flex-direction:column; align-items:stretch; gap:.5em}
+.tr-ph-actions .go{font-size:1.2em; min-height:3em; padding:.5em 1.4em}
+.tr-ph-flash{position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none}
+.tr-ph-flash.on{animation:tr-ph-flash .45s ease-out}
+@keyframes tr-ph-flash{0%{opacity:.85} 100%{opacity:0}}
+.tr-ph-result{position:absolute; inset:0; display:none; place-items:center; background:rgba(8,11,28,.72); pointer-events:auto}
+.tr-ph-result.on{display:grid; animation:tr-fade .25s ease-out}
+.tr-ph-card{display:flex; flex-direction:column; align-items:center; gap:.8em; max-width:calc(100% - 2em); padding:.9em; background:rgba(14,19,44,.97); border:.07em solid var(--line); border-radius:1em; box-shadow:0 1em 3em rgba(0,0,0,.5)}
+.tr-ph-card img{display:block; max-width:min(46em,100%); max-height:56cqh; border-radius:.5em; background:#000}
+.tr-ph-card small{min-height:1.2em; color:var(--muted); font-weight:600; font-size:.9em}
+.tr-ph-card .tr-ph-row{justify-content:center}
+html.tr-touch .tr-ph-b{min-height:44px} html.tr-touch .tr-ph-chip, html.tr-touch .tr-ph-tab{min-height:40px}
+html.tr-touch .tr-ph-st{width:44px; height:44px}
 .tr-replay.on::before, .tr-replay.on::after{content:""; position:absolute; left:0; right:0; height:7%; background:#000}
 .tr-replay.on::before{top:0} .tr-replay.on::after{bottom:0}
 @keyframes tr-uwarn{0%{opacity:0}10%{opacity:1}25%{opacity:.55}40%{opacity:1}80%{opacity:1}100%{opacity:0}}
@@ -1235,6 +1294,13 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
 
 /* ================================================================== compact: phone landscape (stage up to 520px high) */
 @container stage (max-height:520px){
+  .tr-ph-top b{font-size:1.2em} .tr-ph-hint{display:none}
+  .tr-ph-panel{width:auto; right:calc(11.5em + var(--sar)); max-width:none; padding:.45em}
+  .tr-ph-body{min-height:0; gap:.35em}
+  .tr-ph-row{flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none}
+  .tr-ph-chip{white-space:nowrap; flex:0 0 auto}
+  .tr-ph-note{display:none}
+  .tr-ph-card img{max-height:60cqh}
   .tr-cr-head{left:calc(1.6em + var(--sal)); top:calc(.6em + var(--sat)); font-size:.85em}
   .tr-cr-grid{left:calc(1.6em + var(--sal)); right:calc(1.6em + var(--sar)); top:calc(3.6em + var(--sat)); bottom:calc(3.6em + var(--sab)); gap:.5em; font-size:.82em; grid-template-rows:max-content max-content; align-content:start; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain}
   html.tr-touch .tr-cr-grid{bottom:calc(.6em + var(--sab))}

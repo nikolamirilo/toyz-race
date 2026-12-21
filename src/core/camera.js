@@ -219,6 +219,17 @@ export class GameCamera {
     this._init = false;
   }
 
+  /** A still view from `angle` (radians round the point): the showroom, where the car turns instead of the camera. */
+  showroom(center, dt, angle, { radius = 6, height = 1.8, lookY = 0.5 } = {}) {
+    const cam = this.camera;
+    cam.position.set(center.x + Math.sin(angle) * radius, center.y + height, center.z + Math.cos(angle) * radius);
+    this._look.set(center.x, center.y + lookY, center.z);
+    cam.lookAt(this._look);
+    cam.fov += (45 - cam.fov) * ease(4, dt);
+    cam.updateProjectionMatrix();
+    this._init = false;
+  }
+
   /** Fly along the track centreline (attract mode / track preview). */
   flyover(track, t, dt, { height = 7, back = 12, ahead = 0.03 } = {}) {
     const cam = this.camera;

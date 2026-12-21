@@ -393,6 +393,37 @@ export const SOUNDS = {
     [64, 71].forEach((m) => brass(ctx, out, t + 0.52, m, 0.6, 0.1 * v));
   } },
   // mud on the windscreen: a heavy wet double splat
+  // the podium: a crowd swell with claps under a short brass call
+  podium: { gap: 1, fn(ctx, out, nb, t, v) {
+    noise(ctx, out, nb, { t, dur: 2.6, vol: 0.13 * v, f: 900, f2: 1700, q: 0.5, attack: 0.5 });
+    noise(ctx, out, nb, { t: t + 0.2, dur: 2.2, vol: 0.06 * v, type: 'highpass', f: 3200, attack: 0.6 });
+    for (let i = 0; i < 14; i++) noise(ctx, out, nb, { t: t + 0.25 + i * 0.15 + Math.random() * 0.05, dur: 0.05, vol: 0.07 * v, f: 1900, q: 1.5 });
+    [[67, 0, 0.12], [72, 0.13, 0.12], [76, 0.26, 0.12], [79, 0.39, 0.5]].forEach(([m, d, len]) => brass(ctx, out, t + d, m, len, 0.14 * v));
+  } },
+  // a car picked in the showroom: two blips of the throttle
+  rev: { gap: 0.35, fn(ctx, out, nb, t, v) {
+    [[0, 0.26, 70, 210], [0.24, 0.5, 80, 300]].forEach(([d, len, f1, f2]) => {
+      const o = tone(ctx, out, { type: 'sawtooth', f: f1, t: t + d, dur: len, vol: 0.2 * v, attack: 0.03, lp: 1500 });
+      o.frequency.exponentialRampToValueAtTime(f2, t + d + len * 0.45);
+      o.frequency.exponentialRampToValueAtTime(f1 * 1.1, t + d + len);
+      const o2 = tone(ctx, out, { type: 'square', f: f1 * 0.5, t: t + d, dur: len, vol: 0.1 * v, attack: 0.03, lp: 700 });
+      o2.frequency.exponentialRampToValueAtTime(f2 * 0.5, t + d + len * 0.45);
+      o2.frequency.exponentialRampToValueAtTime(f1 * 0.55, t + d + len);
+      noise(ctx, out, nb, { t: t + d, dur: len, vol: 0.05 * v, type: 'lowpass', f: 500, f2: 1400, q: 0.7, attack: 0.04 });
+    });
+  } },
+  // a new coat of paint: the hiss of a spray can
+  spray: { gap: 0.25, fn(ctx, out, nb, t, v) {
+    noise(ctx, out, nb, { t, dur: 0.55, vol: 0.16 * v, type: 'highpass', f: 4200, attack: 0.03 });
+    noise(ctx, out, nb, { t, dur: 0.5, vol: 0.07 * v, f: 2400, f2: 3400, q: 1.2, attack: 0.03 });
+    tone(ctx, out, { type: 'sine', f: 1900, t, dur: 0.03, vol: 0.05 * v });
+  } },
+  // photo mode: a camera shutter
+  shutter: { gap: 0.2, fn(ctx, out, nb, t, v) {
+    noise(ctx, out, nb, { t, dur: 0.035, vol: 0.3 * v, type: 'highpass', f: 2500 });
+    noise(ctx, out, nb, { t: t + 0.07, dur: 0.05, vol: 0.24 * v, f: 1400, q: 1.4 });
+    tone(ctx, out, { type: 'square', f: 180, t, dur: 0.03, vol: 0.08 * v, lp: 900 });
+  } },
   mud: { gap: 0.12, fn(ctx, out, nb, t, v) {
     noise(ctx, out, nb, { t, dur: 0.32, vol: 0.34 * v, type: 'lowpass', f: 950, f2: 160, q: 3 });
     tone(ctx, out, { type: 'sine', f: 230, f2: 55, t, dur: 0.22, vol: 0.28 * v });
