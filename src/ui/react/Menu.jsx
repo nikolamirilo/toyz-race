@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { fmtTime, isTouch } from '../util.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
 import { MIRROR_SUFFIX } from '../../tracks/rules.js';
+import { CONDITION_CHOICES } from '../../core/weather.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, QUICK_CARS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { powerIconSvg } from '../gameIcons.js';
 import { itemArtSvg } from '../itemArt.js';
@@ -428,6 +429,7 @@ function TrackSelect({ m, kit }) {
     kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); }, hidden: !need.laps }),
     kit.selector('opp', 'Opponents', { options: () => range(1, MAX_OPPONENTS), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: !need.opponents }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: !need.difficulty, cls: 'tr-diff' }),
+    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => sel.conditions || 'random', set: (v) => { sel.conditions = v; m.store.saveSel(); } }),
     // mirror mode: every turn goes the other way (own leaderboards); locked until driver level 10
     kit.selector('mirror', 'Mirror', {
       options: () => (mirror.open ? [{ value: false, label: 'Off' }, { value: true, label: 'On' }] : [{ value: false, label: 'Locked' }]),
@@ -786,6 +788,7 @@ function Lobby({ m, kit }) {
     kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => mp.lobby.settings.trackId, set: (v) => m.lobbyChange('trackId', v), wrap: true }),
     kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: () => mp.lobby.settings.laps, set: (v) => m.lobbyChange('laps', v) }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => mp.lobby.settings.difficulty, set: (v) => m.lobbyChange('difficulty', v) }),
+    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => mp.lobby.settings.conditions || 'random', set: (v) => m.lobbyChange('conditions', v) }),
     // mirror: the host's choice, for everybody in the room (only offered once the host has it unlocked)
     kit.selector('mirror', 'Mirror', {
       options: () => (m.mirrorState().open ? [{ value: false, label: 'Off' }, { value: true, label: 'On' }] : [{ value: false, label: 'Locked' }]),
@@ -887,6 +890,7 @@ function Lobby({ m, kit }) {
               <div className="tr-meta"><small>Track</small><b>{pub && vote ? 'By vote' : trackName}</b></div>
               <div className="tr-meta"><small>Laps</small><b>{String(st.laps)}</b></div>
               {st.mirror && !pub ? <div className="tr-meta"><small>Mirror</small><b>On</b></div> : null}
+              {!pub && st.conditions && st.conditions !== 'random' ? <div className="tr-meta"><small>Conditions</small><b>{(CONDITION_CHOICES.find((c) => c.value === st.conditions) || { label: '' }).label}</b></div> : null}
               <div className="tr-meta"><small>Difficulty</small><b>{diffLabel}</b></div>
               <div className="tr-meta"><small>Bots</small><b>{pub ? 'Fill to ' + QUICK_CARS : st.bots ? 'Up to ' + st.bots : 'None'}</b></div>
             </div>

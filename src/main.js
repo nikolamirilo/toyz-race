@@ -19,6 +19,7 @@ import { looksOnly } from './cars/tuning.js';
 import { createNameTags } from './core/nametags.js';
 import { setTextMirror } from './tracks/util.js';
 import { boardIdOf } from './tracks/rules.js';
+import { createConditions, rollCondition, CONDITIONS } from './core/conditions.js';
 import { REACTIONS, reactionKey } from './ui/reactions.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
@@ -68,6 +69,8 @@ const gfx = createGraphics(renderer, scene, camera);
 // VITE_RELAY_URL: relay on another origin (e.g. game on Vercel, relay on Cloudflare); unset = this page's origin.
 const net = MULTIPLAYER ? createNet({ url: import.meta.env.VITE_RELAY_URL || undefined }) : null;
 const nameTags = createNameTags(scene);
+// night and rain (looks only; phones and Low quality get the light version)
+const conditions = createConditions(scene, { lite: () => stage.isTouch || !renderer.shadowMap.enabled });
 const skids = createSkidMarks(scene);
 const trails = createTrails(scene);
 const speedLines = createSpeedLines(scene, camera);
@@ -108,6 +111,7 @@ const game = {
   track: null,
   race: null,
   config: null,
+  conditions: 'day', // day | night | rain (core/conditions.js)
   mirror: false, // mirror mode: the view flipped on screen and the steering swapped (applyMirror)
   boardId: null, // the track id for laps, records and ghosts ('garden', or 'garden-m' in mirror mode)
   championship: null, // { round, order: [trackId], points: Map(name -> {points,isPlayer}) }
@@ -302,6 +306,8 @@ function endRace() {
   renderer.toneMappingExposure = 1.05;
   setTimeScale(1);
   timeFx.hitStop = 0; timeFx.slow = 0;
+  conditions.clear();
+  game.conditions = 'day';
   if (game.race) {
     try { game.race.dispose(); } catch (e) { console.warn(e); }
     game.race = null;
@@ -353,6 +359,9 @@ function startRace(config) {
   });
   game.race = race;
   game.mode = mode;
+  // night / rain: 'random' is rolled here (a multiplayer host rolls it once and sends the result)
+  game.conditions = CONDITIONS.includes(config.rolledConditions) ? config.rolledConditions : rollCondition(config.conditions, track.id);
+  conditions.apply(track, game.conditions, race);
   // what the player did this race, for the day's challenges (sent with the race's claim)
   game.stats = { tricks: 0, hits: 0, ults: 0, items: 0, drifts: 0 };
   game.topSpeed = 0;
@@ -1160,6 +1169,7 @@ function mpStart(settings) {
   const cfg = {
     mode: 'race', trackId: mp.settings.trackId, laps: mp.settings.laps, difficulty: mp.settings.difficulty,
     mirror: !isPublic() && !!mp.settings.mirror, // (a private room's choice; public rooms race the normal tracks)
+    conditions: rollCondition(isPublic() ? 'random' : mp.settings.conditions || 'random', mp.settings.trackId), // rolled once, sent to all
     carId: (me.meta && me.meta.carId) || CARS[0].id, playerName: me.name || 'Host', opponents,
     net: { role: 'host', localId: net.id, remotes },
   };
@@ -1174,7 +1184,7 @@ function mpStart(settings) {
 /** host: the 'start' message for the running race. Somebody who is not in its roster spectates it. */
 function startMsg() {
   const cfg = game.config;
-  return { trackId: cfg.trackId, laps: cfg.laps, difficulty: cfg.difficulty, mirror: !!cfg.mirror, roster: game.race.getRoster() };
+  return { trackId: cfg.trackId, laps: cfg.laps, difficulty: cfg.difficulty, mirror: !!cfg.mirror, conditions: game.conditions, roster: game.race.getRoster() };
 }
 
 // ---- Quick race (public rooms) and the vote for the next track
@@ -1331,7 +1341,8 @@ if (MULTIPLAYER) {
       const mine = data.roster.find((r) => r.netId === net.id);
       if (!mine && game.state !== 'menu') return; // already racing / on the results: a stray copy
       startRace({
-        mode: 'race', trackId: data.trackId, laps: data.laps, difficulty: data.difficulty, mirror: data.mirror === true, carId: mine ? mine.carId : CARS[0].id,
+        mode: 'race', trackId: data.trackId, laps: data.laps, difficulty: data.difficulty, mirror: data.mirror === true,
+        conditions: ['day', 'night', 'rain'].includes(data.conditions) ? data.conditions : 'day', carId: mine ? mine.carId : CARS[0].id,
         playerName: mine ? mine.name : 'Spectator', opponents: data.roster.length - 1,
         net: { role: 'client', localId: net.id, roster: data.roster },
       });
@@ -1508,7 +1519,7 @@ const ui = createUI(document.getElementById('ui-root'), {
     onRestart() {
       if (!game.config || mp.active) return;
       if (game.championship) startChampionshipRound();
-      else startRace(game.config);
+      else startRace({ ...game.config, rolledConditions: game.conditions }); // (the same weather again)
     },
     onQuit() { mpLeave(); toMenu('main'); },
     onLeaderboard() { if (ONLINE && !mp.active) toMenu('boards', { trackId: game.track ? game.boardId || game.track.id : undefined }); },
@@ -1969,6 +1980,7 @@ function frame(now) {
       camera.clearViewOffset();
       updateCarFx(race, dt);
     }
+    conditions.update(dt, camera, race.cars);
     if (game.replay) {
       stepReplay(dt, padFire);
       speedLines.update(0, 0, dt);

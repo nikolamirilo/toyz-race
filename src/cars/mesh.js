@@ -238,6 +238,8 @@ function mats() {
   };
   return MATS;
 }
+/** headlamp glow for every car (night races turn it up; 1.5 is the daytime value) */
+export function setHeadGlow(k) { mats().head.emissiveIntensity = k; }
 /** tail-lamp glow at rest and with the brakes on (Car eases between them) */
 export const TAIL_IDLE = 0.9;
 export const TAIL_BRAKE = 3.2;

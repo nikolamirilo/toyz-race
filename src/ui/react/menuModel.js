@@ -86,6 +86,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   if (!DIFFICULTIES.some((d) => d.value === sel.difficulty)) sel.difficulty = DEFAULT_DIFFICULTY;
   if (!sel.paints || typeof sel.paints !== 'object') sel.paints = {};
   sel.mirror = sel.mirror === true;
+  if (!['random', 'day', 'night', 'rain'].includes(sel.conditions)) sel.conditions = 'random';
 
   // ---- progression (all optional: without `progress` nothing is locked and there are no medals)
   const pg = progress || null;
@@ -334,6 +335,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       difficulty: sel.difficulty,
       playerName: settings.playerName,
       mirror: mode !== 'championship' && m.mirrorOn(),
+      conditions: sel.conditions || 'random',
     };
   };
   /** mirror mode: { open, hint } from the game (driver level), and whether the player picked it */
