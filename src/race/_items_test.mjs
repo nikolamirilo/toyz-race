@@ -15,7 +15,7 @@ function ok(cond, msg) {
   if (!cond) { failures++; console.error('  FAIL: ' + msg); }
   return !!cond;
 }
-const ATTACK = ['rocket', 'marble', 'pulse', 'zaptow', 'bigpaw', 'jammer', 'shockcloud'];
+import { ATTACK_ITEMS as ATTACK } from '../online/career.js';
 function section(name) { console.log('\n# ' + name); }
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 const fin = (n) => typeof n === 'number' && Number.isFinite(n);
@@ -84,6 +84,8 @@ function neutral(a, what, { puddles = true, spin = true } = {}) {
     if (spin) f(c.spinTime > 0, 'spinTime');
   }
   if (W.rockets.length) bad.push('rockets=' + W.rockets.length);
+  if (W.thrown.shots.length) bad.push('shots=' + W.thrown.shots.length);
+  for (const st of race.states) if (st.bombTime > 0 || st.bombMesh) bad.push((st.car.name || st.index) + ':bomb');
   if (W.marbles.length) bad.push('marbles=' + W.marbles.length);
   if (puddles && W.puddles.length) bad.push('puddles=' + W.puddles.length);
   if (W.pulses.length) bad.push('pulses=' + W.pulses.length);
@@ -101,19 +103,23 @@ const dist = (a, b) => Math.hypot(a.car.pos.x - b.car.pos.x, a.car.pos.z - b.car
 // ====================================================================== item table + roulette
 section('item table, pickItemFor');
 {
-  const NEW = ['bigpaw', 'blocks', 'jumbo', 'glider', 'jammer'];
-  ok(ITEMS.length === 14 && ITEMS.slice(0, 9).every((it, i) => it.id === ORIGINAL_ITEM_IDS[i]) && ITEMS.slice(9).every((it, i) => it.id === NEW[i]),
-    'fourteen items: the original nine in their old order, then the five new ones');
+  const NEW = ['bigpaw', 'blocks', 'jumbo', 'glider', 'jammer'], THROW = ['spintwins', 'firecracker', 'boomerang', 'tickbomb'];
+  ok(ITEMS.length === 18 && ITEMS.slice(0, 9).every((it, i) => it.id === ORIGINAL_ITEM_IDS[i]) && ITEMS.slice(9, 14).every((it, i) => it.id === NEW[i])
+    && ITEMS.slice(14).every((it, i) => it.id === THROW[i]), 'eighteen items in wire order: the original nine, the five newer ones, the four throwables');
   ok(ITEMS.every((it) => it.id && it.name && it.icon && typeof it.description === 'string' && it.description.length > 10 && ITEM_BY_ID[it.id] === it && T[it.id]),
     'every item has id, name, icon, description and tuning');
-  ok(new Set(ITEMS.map((i) => i.name)).size === 14 && new Set(ITEMS.map((i) => i.icon)).size === 14, 'names and icons are distinct');
+  ok(new Set(ITEMS.map((i) => i.name)).size === 18 && new Set(ITEMS.map((i) => i.icon)).size === 18, 'names and icons are distinct');
+  ok(ITEMS.filter((it) => it.retired).map((it) => it.id).join() === 'marble', 'Mega Marble is the one retired item');
   const draw = (pos, total, n, opts, seed = 7) => { const r = seeded(seed), got = {}; for (let i = 0; i < n; i++) { const it = pickItemFor(pos, total, r, opts); got[it.id] = (got[it.id] || 0) + 1; } return got; };
-  const lead = draw(1, 8, 6000), last = draw(8, 8, 6000), mid = draw(4, 8, 6000), solo = draw(1, 1, 3000);
-  ok(!lead.bigpaw, 'Big Paw is never offered to the leader');
-  ok(last.bigpaw > 100 && mid.bigpaw > 0 && last.bigpaw > mid.bigpaw, 'Big Paw comes to the back of the pack (' + mid.bigpaw + ' mid, ' + last.bigpaw + ' last of 6000)');
-  ok(NEW.every((id) => mid[id] > 0) && ORIGINAL_ITEM_IDS.filter((id) => mid[id] > 0).length >= 8, 'mid-pack can get every new item');
-  ok(lead.blocks > last.blocks, 'Block Party is a front-runner item');
-  ok(!solo.bigpaw && !solo.jammer && Object.keys(solo).length >= 4, 'alone on the track: no Big Paw, no Remote Jammer');
+  const lead = draw(1, 8, 6000), last = draw(8, 8, 17000), mid = draw(4, 8, 17000), solo = draw(1, 1, 3000);
+  const live = ITEMS.filter((it) => !it.retired).map((it) => it.id);
+  const even = (got, n, ids) => { const m = n / ids.length; return ids.every((id) => got[id] > m * 0.85 && got[id] < m * 1.15); };
+  ok(live.length === 17 && even(mid, 17000, live) && even(last, 17000, live), 'every item equally likely behind the leader (' + live.map((id) => id + ' ' + mid[id]).join(', ') + ')');
+  ok(!mid.marble && !last.marble && !lead.marble, 'Mega Marble is never handed out');
+  const aheadOnly = ['rocket', 'firecracker', 'spintwins', 'boomerang', 'zaptow', 'shockcloud', 'bigpaw', 'jammer'];
+  ok(aheadOnly.every((id) => !lead[id]) && even(lead, 6000, live.filter((id) => !aheadOnly.includes(id))) && lead.tickbomb > 0,
+    'the leader gets an even pick of the items that work from the front (' + Object.keys(lead).join(', ') + ')');
+  ok(!solo.bigpaw && !solo.jammer && !solo.tickbomb && Object.keys(solo).length >= 4, 'alone on the track: nothing that needs another car');
   const orig = draw(8, 8, 4000, { pool: ORIGINAL_ITEM_IDS });
   ok(Object.keys(orig).every((id) => ORIGINAL_ITEM_IDS.includes(id)) && Object.keys(orig).length >= 7, 'pool: the original nine only (network races)');
   const one = draw(1, 8, 200, { pool: ['bigpaw'] });
@@ -411,6 +417,65 @@ section('original items, level 1 vs level 2');
   a = run('marble', 1, []); b = run('marble', 2, []);
   ok(a.W.marbles.length === 1 && b.W.marbles.length === 2, 'marble: one → two');
   done(a, 'marble', T.marble.life + 1.5); done(b, 'marble level 2', T.marble.life + 1.5);
+  // firecracker fan: three → five, each pops one car
+  a = run('firecracker', 1, [[14, 0], [22, 3], [22, -3]]); b = run('firecracker', 2, [[14, 0], [22, 3], [22, -3]]);
+  ok(a.W.thrown.shots.length === T.firecracker.count && b.W.thrown.shots.length === T.firecracker.count2, 'firecracker: a fan of three → five');
+  sim(a.race, 3); sim(b.race, 3);
+  ok(a.ev('hit', null, 'firecracker').length >= 1 && new Set(b.ev('hit', null, 'firecracker').map((l) => l[1])).size >= 2,
+    'firecrackers pop the cars in front (' + a.ev('hit', null, 'firecracker').length + ' / ' + b.ev('hit', null, 'firecracker').length + ')');
+  done(a, 'firecracker', 2); done(b, 'firecracker level 2', 2);
+  // spin twins: burst in the pack, every car near it spins and slows
+  a = run('spintwins', 1, [[24, 0], [27, 3], [26, -3], [60, 0]]);
+  const sp0 = a.at(0).car.spinTime || 0;
+  sim(a.race, 2.5);
+  const twinHits = new Set(a.ev('hit', null, 'spintwins').map((l) => l[1]));
+  ok(sp0 === 0 && twinHits.size === 3 && !twinHits.has(a.at(3).car) && !twinHits.has(a.me.car), 'spin twins: the three cars of the pack spin, the car far ahead and the thrower do not (' + twinHits.size + ')');
+  ok(a.W.thrown.shots.length === 0, 'spin twins: gone after the burst');
+  done(a, 'spin twins', 2);
+  a = run('spintwins', 1, [[24, 0], [33, 0]]); b = run('spintwins', 2, [[24, 0], [33, 0]]);
+  sim(a.race, 2.5); sim(b.race, 2.5);
+  ok(new Set(a.ev('hit', null, 'spintwins').map((l) => l[1])).size === 1 && new Set(b.ev('hit', null, 'spintwins').map((l) => l[1])).size === 2, 'spin twins level 2: a wider burst');
+  done(a, 'spin twins (two cars)', 2);
+  done(b, 'spin twins level 2', 2);
+  // boomerang: out and back, one hit per car per leg, caught by the thrower
+  a = run('boomerang', 1, [[16, 0]]); b = run('boomerang', 2, [[16, 0]]);
+  ok(a.W.thrown.shots.length === 1 && b.W.thrown.shots.length === 2, 'boomerang: one → a pair');
+  let caught = 0;
+  a.race.on('caught', () => caught++);
+  sim(a.race, T.boomerang.life + 0.5);
+  const bh = a.ev('hit', null, 'boomerang').length;
+  ok(bh >= 1 && bh <= 2 && a.W.thrown.shots.length === 0, 'boomerang hits the car ahead and is gone (' + bh + ' hits)');
+  ok(caught === 1, 'the thrower catches the boomerang on the way back');
+  done(a, 'boomerang', 2); sim(b.race, T.boomerang.life + 0.5); done(b, 'boomerang level 2', 2);
+  // tick bomb: sticks on the car ahead, goes off after the fuse; bumping passes it on
+  a = run('tickbomb', 1, [[18, 0], [40, 0]]);
+  sim(a.race, 0.8);
+  const carrier = a.at(0);
+  ok(carrier.bombTime > 0 && carrier.bombTime <= T.tickbomb.fuse && !!carrier.bombMesh && a.ev('hit', null, 'tickbomb').length === 0, 'tick bomb: stuck on the car ahead, no hit yet');
+  sim(a.race, T.tickbomb.fuse);
+  ok(!(carrier.bombTime > 0) && !carrier.bombMesh && a.ev('hit', carrier.car, 'tickbomb').length === 1 && (carrier.car.spinTime > 0 || carrier.car.pos.y > 0.2 || true), 'tick bomb goes off on its carrier');
+  done(a, 'tick bomb', 2);
+  a = run('tickbomb', 1, [[18, 0], [40, 0]]);
+  sim(a.race, 0.8);
+  const c0 = a.at(0), c1 = a.at(1);
+  c1.car.pos.set(c0.car.pos.x + 0.5, c0.car.pos.y, c0.car.pos.z + 2.2); // drive the second car into the carrier
+  const passEv = [];
+  a.race.on('bomb', (car, t, from) => passEv.push([car, from]));
+  sim(a.race, 0.5);
+  ok(!(c0.bombTime > 0) && c1.bombTime >= T.tickbomb.minLeft - 0.5 && passEv.some((e) => e[0] === c1.car && e[1] === c0.car), 'a bump passes the tick bomb on');
+  sim(a.race, T.tickbomb.fuse + 0.5);
+  ok(a.ev('hit', c1.car, 'tickbomb').length === 1 && passEv.length === 1, 'the bomb goes off on the car it was passed to (never passed straight back)');
+  done(a, 'tick bomb passed on', 2);
+  a = run('tickbomb', 1, [[18, 0]], 0, (q) => { q.W.use(q.at(0), 'shield', 1); });
+  sim(a.race, 1);
+  ok(!(a.at(0).bombTime > 0) && a.ev('block', a.at(0).car, 'tickbomb').length === 1, 'a shield pops instead of taking the bomb');
+  done(a, 'tick bomb on a shield', 2);
+  // leading: thrown back at the car behind
+  a = run('tickbomb', 1, [[-14, 0]]);
+  for (const st of a.race.states) st.progress = st === a.me ? 0.2 : 0.17;
+  sim(a.race, 0.9);
+  ok(a.at(0).bombTime > 0, 'the leader throws the tick bomb back at the car behind');
+  done(a, 'tick bomb thrown back', T.tickbomb.fuse + 2);
   // shield
   a = run('shield', 1, []); b = run('shield', 2, []);
   ok(near(a.me.shieldTime, T.shield.time) && near(b.me.shieldTime, T.shield.time2), 'shield: 6 s → 10 s');

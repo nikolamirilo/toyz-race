@@ -4,7 +4,8 @@
 //   [0] x  [1] y  [2] z  [3] heading  [4] vx  [5] vy  [6] vz  [7] yawRate  [8] steer
 //   [9] flags (bit0 onGround, bit1 drifting, bit2 handbrake, bits 4-7 teleport counter 0..15,
 //              bits 8-12 strongest wall hit since the previous packet, 0..31 — for sparks,
-//              bits 13-14 drift charge tier 0..3 — for the tier-coloured sparks; optional, 0 from older peers)
+//              bits 13-14 drift charge tier 0..3 — for the tier-coloured sparks; optional, 0 from older peers,
+//              bits 15-16 nitro level 0..3 — for the flame colour; optional, 0 from older peers)
 //   [10] spinTime  [11] boostTime        (host snapshots append [12] progress)
 
 const TAU = Math.PI * 2;
@@ -28,7 +29,8 @@ export function encodeCar(car, tp, wallHit) {
   const c = car.controls || {};
   const wh = wallHit > 0 ? (wallHit > 31 ? 31 : Math.round(wallHit)) : 0;
   const tier = car.puppet ? 0 : car.driftTier > 0 ? (car.driftTier > 3 ? 3 : car.driftTier | 0) : 0;
-  const flags = (car.onGround !== false ? 1 : 0) | (car.drifting ? 2 : 0) | (c.handbrake ? 4 : 0) | ((tp & 15) << 4) | (wh << 8) | (tier << 13);
+  const lvl = car.boostTime > 0 && car.boostLevel > 0 ? (car.boostLevel > 3 ? 3 : car.boostLevel | 0) : 0;
+  const flags = (car.onGround !== false ? 1 : 0) | (car.drifting ? 2 : 0) | (c.handbrake ? 4 : 0) | ((tp & 15) << 4) | (wh << 8) | (tier << 13) | (lvl << 15);
   const v = car.vel;
   return [
     r2(car.pos.x), r2(car.pos.y), r2(car.pos.z), r3(wrapAngle(car.heading)),
@@ -166,12 +168,15 @@ export class PuppetTrack {
       this._wh = 0;
       const lag = e > 0 ? e : 0;
       const spin = Math.max(0, s[10] - lag), boost = Math.max(0, s[11] - lag);
+      const lvl = (s[9] >> 15) & 3;
       if (this.hold > 0) {
         car.spinTime = Math.max(car.spinTime || 0, spin);
         car.boostTime = Math.max(car.boostTime || 0, boost);
+        if (lvl > (car.boostLevel | 0)) car.boostLevel = lvl;
       } else {
         car.spinTime = spin;
         car.boostTime = boost;
+        car.boostLevel = boost > 0 ? lvl : 0;
       }
     }
   }

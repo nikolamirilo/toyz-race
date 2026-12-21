@@ -303,6 +303,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-h-item.pop .tr-h-itemic{animation:tr-pop .4s cubic-bezier(.2,1.6,.4,1)}
 @keyframes tr-wiggle{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}
 .tr-h-itemic svg,.tr-h-pwic svg,.tr-item-ic svg,.tr-cd-pwic svg{width:66%; height:66%; display:block}
+.tr-h-itemic svg.tr-art,.tr-item-ic svg.tr-art{width:92%; height:92%}
 .tr-h-power.ready .tr-h-pwic{color:#fff}
 .tr-h-itemt{display:flex; flex-direction:column; gap:.2em; line-height:1}
 .tr-h-itemt b{font-size:1em; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap}
@@ -321,6 +322,10 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-h-kmh small{font-size:.8em; letter-spacing:.2em; color:var(--yellow); -webkit-text-stroke:.22em var(--ink); paint-order:stroke fill}
 .tr-h-boost{position:absolute; left:50%; bottom:.5em; transform:translateX(-50%) skewX(-10deg); padding:.14em .8em .1em; border-radius:.4em; border:.14em solid var(--ink); background:rgba(11,15,34,.72); color:rgba(255,255,255,.3); font-size:.85em; letter-spacing:.2em; white-space:nowrap}
 .tr-h-speed.boost .tr-h-boost{background:var(--pink); color:#fff; box-shadow:0 0 1.2em rgba(255,61,119,.8); animation:tr-flick .12s steps(2) infinite}
+.tr-h-speed.boost.n2 .tr-h-arc{stroke:#b050ff; filter:drop-shadow(0 0 4px #b050ff)}
+.tr-h-speed.boost.n2 .tr-h-boost{background:#9b3cff; box-shadow:0 0 1.4em rgba(176,80,255,.9)}
+.tr-h-speed.boost.n3 .tr-h-arc{stroke:#fff0b0; filter:drop-shadow(0 0 6px #ffd84a)}
+.tr-h-speed.boost.n3 .tr-h-boost{background:linear-gradient(90deg,#fff6d0,#ffd84a); color:var(--ink); box-shadow:0 0 1.8em rgba(255,216,74,.95)}
 @keyframes tr-flick{50%{filter:brightness(1.35)}}
 .tr-h-map{position:absolute; left:calc(1.4em + var(--sal)); bottom:calc(1.2em + var(--sab)); width:14.5em; height:14.5em; background:rgba(11,15,34,.6); border:.14em solid var(--ink); border-radius:1.1em; overflow:hidden}
 .tr-h-map canvas{position:absolute; inset:0; width:100%; height:100%; display:block; will-change:transform}
@@ -486,7 +491,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tick b.me{color:var(--yellow)}
 .tr-tick span{color:var(--muted); font-weight:600}
 .tr-tick em{display:inline-flex; align-items:center; gap:.25em; font-style:normal; font-weight:800; font-size:.9em; letter-spacing:.05em; text-transform:uppercase; color:var(--tc,#9fd8ff)}
-.tr-tick em i{display:inline-grid; width:1.15em; height:1.15em}
+.tr-tick em i{display:inline-grid; width:1.4em; height:1.4em}
 .tr-tick em i svg{width:100%; height:100%}
 @keyframes tr-tick{0%{opacity:0; transform:translateX(.8em)}6%{opacity:1; transform:none}82%{opacity:1}100%{opacity:0}}
 html.tr-touch .tr-h-ticker{bottom:auto; top:calc(var(--tb) + 9.6em + var(--sat))}
@@ -1100,9 +1105,10 @@ html.tr-touch .tr-react-row button{min-height:40px}
 .tr-tc-drift svg{width:2.7em; height:2.7em}
 .tr-tc-drift b{font-size:.68em}
 .tr-tc-drift.on{background:radial-gradient(circle at 50% 35%,rgba(255,214,120,.98),rgba(255,140,20,.95) 75%); color:var(--ink)}
-.tr-tc-item{right:calc(2em + var(--sar)); bottom:calc(13.6em + var(--sab)); width:6.4em; height:6.4em; border-radius:50%; gap:.05em; background:radial-gradient(circle at 50% 35%,rgba(255,232,130,.96),rgba(255,190,30,.94)); border-color:var(--ink); color:var(--ink); --glow:rgba(255,208,46,.9)}
-.tr-tc-item i{font-style:normal; font-size:2.5em; line-height:1.1}
-.tr-tc-item small{font-size:.6em}
+.tr-tc-item{right:calc(2em + var(--sar)); bottom:calc(13.6em + var(--sab)); width:6.4em; height:6.4em; border-radius:50%; gap:0; background:radial-gradient(circle at 50% 32%,rgba(52,62,112,.95),rgba(11,15,34,.92) 78%); border-color:var(--ic,#ffd23f); border-width:.22em; color:#fff; --glow:var(--ic,#ffd23f)}
+.tr-tc-item i{font-style:normal; font-size:2.5em; line-height:1}
+.tr-tc-item i svg{display:block; width:1.5em; height:1.5em; filter:drop-shadow(0 .06em .1em rgba(0,0,0,.5))}
+.tr-tc-item small{font-size:.58em; color:rgba(255,246,224,.85); margin-top:-.1em}
 .tr-tc-item.empty{background:rgba(11,15,34,.3); border-color:rgba(255,246,224,.28); color:rgba(255,246,224,.5); box-shadow:none}
 .tr-tc-item.empty i{display:none}
 .tr-tc-item.empty small{font-size:.8em}
@@ -1111,6 +1117,7 @@ html.tr-touch .tr-react-row button{min-height:40px}
   background:rgba(11,15,34,.34); border-color:rgba(255,246,224,.28); color:rgba(255,246,224,.5); box-shadow:none}
 .tr-tc.has-power .tr-tc-power{display:flex}
 .tr-tc-power i{font-style:normal; font-size:1.9em; line-height:1.15; filter:grayscale(.9); opacity:.6}
+.tr-tc-power i svg{display:block; width:1.25em; height:1.25em}
 .tr-tc-power.ready{background:radial-gradient(circle at 50% 35%,rgba(255,140,175,.98),rgba(255,61,119,.95) 75%); border-color:var(--ink); color:#fff; animation:tr-glow .7s ease-in-out infinite}
 .tr-tc-power.ready i{filter:none; opacity:1}
 .tr-tc.auto .tr-tc-power{right:calc(10.7em + var(--sar)); bottom:calc(9.6em + var(--sab))}

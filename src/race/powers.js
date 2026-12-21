@@ -313,7 +313,8 @@ export class Powers {
     if (s) { s.boosted = true; s.gripped = !!P.grip; }
     if (visual) return; // a puppet: its owner boosts the real car
     car.boostMul = P.boostMul;
-    if (!(car.boostTime >= P.time)) car.boostTime = P.time;
+    if (typeof car.addBoost === 'function') car.addBoost(P.time); // on a running nitro: the next level
+    else if (!(car.boostTime >= P.time)) car.boostTime = P.time;
     if (P.grip) car.gripMul = P.grip;
   }
 

@@ -3,12 +3,13 @@
 //   Fizz Rocket   a spiralling fizz trail, a red lock-on marker under its target, confetti when it pops
 //   Turbo / boost blue-white exhaust flames while a car boosts (a power's colour while a power runs, else the
 //                 car's flame cosmetic: car.lookFlame)
-//   Goo Blob      bubbles on the puddle; a car that drove through drips goo for a second
+//   Oil Slick     glints on the puddle; a car that drove through drips oil and lays black tyre marks
 //   Zap Ring      a lightning arc from the user to every car it hits
 //   Mega Marble   a sparkle of glass on every bounce
 //   Magna Tug     sparks at both ends of the beam
 //   Grumble Cloud lightning strikes from the cloud onto each shrunk car
 //   Remote Jammer sparks crackling off the victim's antenna
+import { NITRO_COLORS } from '../cars/car.js';
 import * as THREE from 'three';
 
 const BOLT_PTS = 9;
@@ -66,6 +67,7 @@ export class ItemFx {
     } else if (id === 'glue') {
       this.drip.set(st, 1.2);
       this.dripMud.delete(st);
+      car._oily = 1.8; // main.js lays black tyre marks while this runs down
     } else if (id === 'mudfling') {
       this.drip.set(st, 1.6); // mud stuck to the car
       this.dripMud.add(st);
@@ -173,29 +175,39 @@ export class ItemFx {
         const p = car.pos, h = car.heading, fx_ = Math.sin(h), fz_ = Math.cos(h);
         // boost flames out of the back, in the running power's colour if there is one
         if (car.boostTime > 0) {
-          const pw = P && P.active ? P.active(st) : null;
-          const col = pw && P.colorOf ? P.colorOf(pw.id) : car.lookFlame || null; // a power's colour, or the player's flame
+          // nitro level 2 and 3: purple, then white-gold, longer and wider; otherwise a power's colour or the
+          // player's flame cosmetic, or plain nitro blue
+          const lvl = car.boostLevel | 0;
+          const pw = lvl >= 2 ? null : P && P.active ? P.active(st) : null;
+          const col = lvl >= 2 ? NITRO_COLORS[Math.min(3, lvl)] : pw && P.colorOf ? P.colorOf(pw.id) : car.lookFlame || null;
           const r_ = col ? ((col >> 16) & 255) / 255 : 0.25, g_ = col ? ((col >> 8) & 255) / 255 : 0.55, b_ = col ? (col & 255) / 255 : 1;
-          for (let k = 0; k < 2; k++) {
-            const side = (k ? 1 : -1) * 0.32;
+          const big = lvl >= 3 ? 1.55 : lvl === 2 ? 1.3 : 1;
+          for (let k = 0; k < (lvl >= 2 ? 3 : 2); k++) {
+            const side = (k === 2 ? 0 : k ? 1 : -1) * 0.32;
             fx.emit(p.x - fx_ * 1.25 + fz_ * side, p.y + 0.38, p.z - fz_ * 1.25 - fx_ * side,
-              -fx_ * 7 - car.vel.x * 0.2 + (rnd() - 0.5), 0.4, -fz_ * 7 - car.vel.z * 0.2 + (rnd() - 0.5),
-              0.16, 0.42, 0.06, r_, g_, b_, 0.85, 0, 2);
+              -fx_ * 7 * big - car.vel.x * 0.2 + (rnd() - 0.5), 0.4, -fz_ * 7 * big - car.vel.z * 0.2 + (rnd() - 0.5),
+              0.16 * big, 0.42 * big, 0.06, r_, g_, b_, 0.85, 0, 2);
           }
-          fx.emit(p.x - fx_ * 1.2, p.y + 0.4, p.z - fz_ * 1.2, -fx_ * 5, 0.2, -fz_ * 5, 0.08, 0.22, 0.04, 0.85, 0.92, 1, 0.9, 0, 2);
+          fx.emit(p.x - fx_ * 1.2, p.y + 0.4, p.z - fz_ * 1.2, -fx_ * 5, 0.2, -fz_ * 5, 0.08, 0.22 * big, 0.04, 0.85, 0.92, 1, 0.9, 0, 2);
+          if (lvl >= 3 && rnd() < 0.5) { // sparks off a level 3
+            fx.emit(p.x - fx_ * 1.3, p.y + 0.45, p.z - fz_ * 1.3, -fx_ * 9 + (rnd() - 0.5) * 6, 1 + rnd() * 3, -fz_ * 9 + (rnd() - 0.5) * 6,
+              0.3, 0.16, 0.03, 1, 0.95, 0.7, 1, 10, 0.5);
+          }
         }
-        // goo drips
+        // oil (or mud) drips
         const d = this.drip.get(st);
         if (d > 0) {
           if (this.dripMud.has(st)) fx.emit(p.x + (rnd() - 0.5) * 1.4, p.y + 0.5, p.z + (rnd() - 0.5) * 1.8, 0, -0.5, 0, 0.5, 0.3, 0.14, 0.36, 0.22, 0.1, 1, 14, 0.5);
-          else fx.emit(p.x + (rnd() - 0.5) * 1.4, p.y + 0.5, p.z + (rnd() - 0.5) * 1.8, 0, -0.5, 0, 0.5, 0.22, 0.1, 0.5, 1, 0.25, 1, 14, 0.5);
+          else fx.emit(p.x + (rnd() - 0.5) * 1.4, p.y + 0.5, p.z + (rnd() - 0.5) * 1.8, 0, -0.5, 0, 0.5, 0.22, 0.1, 0.04, 0.04, 0.06, 1, 14, 0.5);
           this.drip.set(st, d - 1 / 40);
         } else if (d !== undefined) { this.drip.delete(st); this.dripMud.delete(st); }
         // tow beam: sparks at both ends
         if (st.towTarget && st.towTarget.car) {
           const q = st.towTarget.car.pos;
-          fx.emit(p.x + fx_ * 1.1, p.y + 0.6, p.z + fz_ * 1.1, (rnd() - 0.5) * 4, rnd() * 3, (rnd() - 0.5) * 4, 0.25, 0.2, 0.03, 1, 0.5, 0.95, 1, 9, 1);
-          fx.emit(q.x, q.y + 0.6, q.z, (rnd() - 0.5) * 4, rnd() * 3, (rnd() - 0.5) * 4, 0.25, 0.2, 0.03, 1, 0.5, 0.95, 1, 9, 1);
+          const red = rnd() < 0.5; // magnet sparks: red and blue, at the poles and on the pulled car
+          fx.emit(p.x + fx_ * 0.6, p.y + 1.2, p.z + fz_ * 0.6, (rnd() - 0.5) * 4, rnd() * 3, (rnd() - 0.5) * 4, 0.25, 0.2, 0.03, red ? 1 : 0.3, red ? 0.3 : 0.6, red ? 0.3 : 1, 1, 9, 1);
+          fx.emit(q.x, q.y + 0.6, q.z, (rnd() - 0.5) * 4, rnd() * 3, (rnd() - 0.5) * 4, 0.25, 0.2, 0.03, red ? 0.3 : 1, red ? 0.6 : 0.3, red ? 1 : 0.3, 1, 9, 1);
+          if (rnd() < 0.06) this.bolt(p.x + fx_ * 0.6, p.y + 1.2, p.z + fz_ * 0.6, q.x, q.y + 0.6, q.z, 0x9cc4ff, 0.12);
         }
         // jammer: static off the antenna
         if (st.jamTime > 0 && rnd() < 0.6) {
@@ -207,11 +219,13 @@ export class ItemFx {
           this.bolt(c.x + (rnd() - 0.5) * 0.6, c.y, c.z + (rnd() - 0.5) * 0.6, p.x + (rnd() - 0.5) * 0.6, p.y + 0.4, p.z + (rnd() - 0.5) * 0.6, 0xfff3a0, 0.16);
         }
       }
-      // goo puddles bubble
+      // oil slicks glint: small rainbow sparkles that come and go on the surface
       for (const q of (W && W.puddles) || []) {
-        if (q.dying || rnd() > 0.35) continue;
-        const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * (q.radius || 2) * 0.8;
-        fx.emit(q.x + Math.cos(a) * rr, q.y + 0.08, q.z + Math.sin(a) * rr, 0, 0.9, 0, 0.5, 0.12, 0.3, 0.55, 1, 0.3, 0.9, 0, 1);
+        if (q.dying || rnd() > 0.3) continue;
+        const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * (q.radius || 2) * 0.75;
+        const h = rnd() * 6, k = h | 0, f = h - k; // a quick hue wheel
+        const cr = [1, 1 - f, 0, 0, f, 1][k], cg = [f, 1, 1, 1 - f, 0, 0][k], cb = [0, 0, f, 1, 1, 1 - f][k];
+        fx.emit(q.x + Math.cos(a) * rr, q.y + 0.1, q.z + Math.sin(a) * rr, 0, 0.15, 0, 0.45, 0.05, 0.32, 0.4 + cr * 0.6, 0.4 + cg * 0.6, 0.4 + cb * 0.6, 0.85, 0, 1);
       }
     }
 

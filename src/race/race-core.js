@@ -1696,7 +1696,7 @@ export class RaceCore {
       this.fx.burst(p.x, p.y + 0.6, p.z, 10, 5, 0.35, 0.4, 0.08, 0.5, 0.75, 1.0, 1, 0, 2, 0.5, this.random);
       return;
     }
-    this.fx.burst(p.x, p.y + 0.6, p.z, 20, 9, 0.5, 0.5, 0.08, c ? 1.0 : 0.5, c ? 0.9 : 1.0, c ? 0.4 : 0.3, 1, 10, 1, 0.7, this.random);
+    this.fx.burst(p.x, p.y + 0.6, p.z, 20, 9, 0.5, 0.5, 0.08, c ? 1.0 : 0.05, c ? 0.9 : 0.05, c ? 0.4 : 0.07, 1, 10, 1, 0.7, this.random); // oil: black
   }
 
   /** Nearest car ahead on the road within `maxFrac` of a lap (lapped cars count), or null. */

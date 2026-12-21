@@ -2,7 +2,8 @@
 // and the minimap canvas is redrawn at most ~20 times per second.
 
 import { clamp, fmtTime, ordinalSuffix, retrigger } from './util.js';
-import { itemIconSvg, powerIconSvg, ITEM_COLOR } from './gameIcons.js';
+import { powerIconSvg, ITEM_COLOR } from './gameIcons.js';
+import { itemArtSvg } from './itemArt.js';
 
 const MAP_INTERVAL_MS = 50;
 const SPEED_SCALE = 3.6; // units/s -> "km/h" style number
@@ -80,6 +81,7 @@ export function createHUD(node, fx) {
   const ultiEl = fx.querySelector('.tr-ulti');
   const replayEl = fx.querySelector('.tr-replay');
   const tickerEl = q('.tr-h-ticker');
+  const boostLabelEl = q('.tr-h-boost');
   const uwarnEl = fx.querySelector('.tr-uwarn');
   const mudBlobs = Array.from(sfx.mud.children);
   /** class toggle behind a cached value */
@@ -346,6 +348,14 @@ export function createHUD(node, fx) {
       last.boost = boost;
       speedEl.classList.toggle('boost', boost);
     }
+    // nitro level: BOOST → NITRO x2 (purple) → NITRO x3 (white-gold)
+    const nitro = boost ? Math.min(3, d.nitro | 0) : 0;
+    if (last.nitro !== nitro) {
+      last.nitro = nitro;
+      speedEl.classList.toggle('n2', nitro === 2);
+      speedEl.classList.toggle('n3', nitro === 3);
+      if (boostLabelEl) boostLabelEl.textContent = nitro >= 2 ? 'NITRO x' + nitro : 'BOOST';
+    }
 
     if (d.position != null) {
       const total = d.total || 0;
@@ -379,7 +389,7 @@ export function createHUD(node, fx) {
       if (last.item !== id) {
         last.item = id;
         if (d.item) {
-          setIcon(itemIcEl, itemIconSvg(d.item.id), d.item.icon || '?');
+          setIcon(itemIcEl, itemArtSvg(d.item.id), d.item.icon || '?');
           itemEl.style.setProperty('--ic', ITEM_COLOR[d.item.id] || '#ffd23f');
           text.itemn.data = d.item.name || 'ITEM';
           itemEl.classList.add('has');

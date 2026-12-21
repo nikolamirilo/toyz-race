@@ -54,7 +54,7 @@ export function powerIconSvg(id) {
 
 /** the accent colour of an item, for its HUD slot */
 export const ITEM_COLOR = {
-  rocket: '#ff4d5e', turbo: '#5ec8ff', glue: '#7ee04a', pulse: '#b79bff', marble: '#62b6ff', shield: '#19e68c',
+  rocket: '#ff4d5e', turbo: '#5ec8ff', glue: '#9b7bff', pulse: '#b79bff', marble: '#62b6ff', shield: '#19e68c',
   zaptow: '#ff6ad5', shockcloud: '#ffd84a', pogo: '#ffa23a', bigpaw: '#ff8f6b', blocks: '#ffc23a', jumbo: '#ff7ac8',
-  glider: '#e8f0ff', jammer: '#ff4dff',
+  glider: '#e8f0ff', jammer: '#ff4dff', spintwins: '#48c8ff', firecracker: '#ff5a3a', boomerang: '#18d6c0', tickbomb: '#ff8a2a',
 };

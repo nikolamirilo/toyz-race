@@ -3,6 +3,7 @@ import { TRACKS, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh, setCarDetail, setCarShadows, refreshCarMaterials } from './cars/index.js';
 import { createWheelBatch } from './cars/wheelbatch.js';
+import { NITRO_COLORS } from './cars/car.js';
 import { ITEMS, Race } from './race/index.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
@@ -19,7 +20,8 @@ import { REACTIONS, reactionKey } from './ui/reactions.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
 import { powerFor, colorOf, powerById } from './race/powers.js';
-import { powerIconSvg, itemIconSvg, ITEM_COLOR } from './ui/gameIcons.js';
+import { powerIconSvg, ITEM_COLOR } from './ui/gameIcons.js';
+import { itemArtSvg } from './ui/itemArt.js';
 import { createReplay } from './core/replay.js';
 import { createPerf } from './core/perf.js';
 import { createFrameCap } from './core/framecap.js';
@@ -35,6 +37,8 @@ const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 const MAX_STEP = 1 / 60;
 const DRIFT_TIERS = carsModule.DRIFT_TIERS || [0.6, 1.3, 2.2];
 const TIER_COLORS = [TRAIL_COLORS.boost, TRAIL_COLORS.tier1, TRAIL_COLORS.tier2, TRAIL_COLORS.tier3];
+/** camera kick for the player when they launch something (item id -> punch strength) */
+const THROWN_KICK = { rocket: 0.55, firecracker: 0.45, spintwins: 0.4, boomerang: 0.3, tickbomb: 0.35 };
 // every car shows its signature power on the select screen
 for (const c of CARS) c.power = powerFor(c.id);
 // 3D portraits for the car-select tiles (made when a tile first needs one)
@@ -538,7 +542,11 @@ function wireRace(race) {
       popup(`${it ? it.name.toUpperCase() : 'ITEM'} x2`, { kind: 'bonus' });
     }
   });
-  race.on('fire', (car) => { const v = distVolume(car); if (v > 0.05) audio.play('fire', { volume: v }); });
+  race.on('fire', (car, item) => {
+    const v = distVolume(car);
+    if (v > 0.05) audio.play('fire', { volume: v });
+    if (car === race.player && THROWN_KICK[item]) { gameCam.punch(THROWN_KICK[item] * 0.5); gameCam.addShake(THROWN_KICK[item] * 0.5); } // a kick on launch
+  });
   race.on('hit', (car, itemId) => {
     const v = distVolume(car);
     if (v > 0.05) audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: v });
@@ -600,7 +608,7 @@ function wireMoments(race) {
   const who = (car) => ({ t: nameOf(car), cls: you(car) ? 'me' : 'n' });
   const what = (id) => {
     const it = ITEMS.find((x) => x.id === id);
-    if (it) return { t: it.name, cls: 'x', color: ITEM_COLOR[id], icon: itemIconSvg(id) };
+    if (it) return { t: it.name, cls: 'x', color: ITEM_COLOR[id], icon: itemArtSvg(id) };
     const p = powerById(id);
     return { t: p ? p.name : 'Power', cls: 'x', color: hexCss(colorOf(id)), icon: powerIconSvg(id) };
   };
@@ -1424,7 +1432,7 @@ function resume() {
 const ui = createUI(document.getElementById('ui-root'), {
   tracks: TRACKS,
   cars: CARS,
-  items: ITEMS,
+  items: ITEMS.filter((it) => !it.retired),
   progress,
   online,
   presence,
@@ -1621,6 +1629,17 @@ function skidColorFor(surface) {
   }
   return c;
 }
+/** a car's nitro went up a level (2 or 3): the player hears and feels it */
+function nitroUp(c, lvl) {
+  const race = game.race;
+  if (!race || c !== race.player) return;
+  popup('NITRO x' + lvl, { kind: 'boost' });
+  audio.play('drift-boost', { tier: lvl });
+  gameCam.punch(lvl >= 3 ? 1.1 : 0.8);
+  gameCam.addShake(lvl >= 3 ? 0.35 : 0.2);
+  haptics.pulse(lvl >= 3 ? 0.7 : 0.5, 90);
+}
+
 function updateCarFx(race, dt) {
   for (const c of race.cars) {
     if (c.mesh && c.mesh.visible === false) { skids.track(c, 0); trails.emit(c, 0, 0, dt); continue; }
@@ -1632,11 +1651,20 @@ function updateCarFx(race, dt) {
       else if (slip > 3.5) mark = Math.min(1, (slip - 3.5) / 6);
       else if (c.surface && c.surface.kind === 'sand') mark = 0.35; // ruts even without sliding
     }
-    skids.track(c, mark, skidColorFor(c.surface));
+    let markCol = skidColorFor(c.surface);
+    if (c._oily > 0) { // drove through an Oil Slick: black tyre marks for a moment
+      c._oily -= dt;
+      if (c.onGround && Math.abs(c.speed) > 2) { mark = Math.max(mark, 0.5 + 0.5 * Math.min(1, c._oily)); markCol = 0x060607; }
+    }
+    skids.track(c, mark, markCol);
     let str = 0, col = c.lookTrail || TRAIL_COLORS.boost;
+    const lvl = c.boostTime > 0 ? c.boostLevel | 0 : 0;
+    if (lvl >= 2 && lvl > (c._nitroSeen | 0)) nitroUp(c, lvl); // a nitro on a nitro: the next level
+    c._nitroSeen = lvl;
     if (c.boostTime > 0) {
       str = Math.min(1, 0.55 + c.boostTime * 0.6) * Math.min(1, Math.abs(c.speed) / (top * 0.5));
       if (c._trailColor) col = c._trailColor;
+      if (lvl >= 2) { col = NITRO_COLORS[Math.min(3, lvl)]; str = Math.min(1, str * 1.2 + 0.15); }
     } else {
       c._trailColor = 0;
       const tier = c.driftTier | 0;
@@ -1672,6 +1700,7 @@ function updateHUD() {
   hud.item = info.item;
   hud.wrongWay = info.wrongWay;
   hud.boost = car.boostTime > 0;
+  hud.nitro = car.boostLevel | 0;
   // game-feel upgrade fields (absent / null hides the widget)
   hud.itemLevel = info.itemLevel || 1;
   hud.meter = info.meter != null ? info.meter : null;
