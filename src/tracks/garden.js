@@ -18,7 +18,7 @@ export const garden = {
   startFrac: 0.45,
   waypoints: [[-110, -60, 0], [110, -60, 0], [130, 20, 1.5], [60, 70, 3.5], [0, 30, 1], [-60, 75, 2.5], [-130, 25, 0.5]],
   humps: [{ at: 0.6, h: 1.3, len: 30 }],
-  road: { style: 'paving', fallback: 0x8d8983, roughness: 0.92 },
+  road: { style: 'asphalt', fallback: 0x4a4c52, roughness: 0.88 },
   kerb: [0xe53a2f, 0xf7f3ea],
   wall: { height: 1.0, palette: [0xb5834a, 0xa87440, 0xc08f55], top: [0xdcae6c, 0xd1a05e, 0xe3b877], skirt: 0x7a5a36, block: 3.4 },
   chevronCurvature: 1 / 40,

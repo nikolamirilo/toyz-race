@@ -789,7 +789,7 @@ export class TrackContext {
   }
   /** Big textured ground plane at y = 0. */
   ground(texture, fallback, size, repeat, matOpts = {}) {
-    if (texture) texture.repeat.set(repeat, repeat);
+    if (texture) { texture.repeat.set(repeat, repeat); texture.anisotropy = 16; } // (sharp at grazing angles, no shimmer)
     const mat = new THREE.MeshStandardMaterial({ map: texture, color: texture ? 0xffffff : fallback, roughness: 0.95, metalness: 0, ...matOpts });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
     m.rotation.x = -Math.PI / 2;
@@ -804,12 +804,15 @@ export class TrackContext {
 // Common track furniture
 // ---------------------------------------------------------------------------------------------
 
+const ROAD_LIFT = 0.02, BRANCH_LIFT = 0.012;
+
 function buildRoad(ctx) {
   const { def, line } = ctx;
   const style = def.road.style;
   const tiles = Math.max(1, Math.round(line.L / 20));
-  const tex = ctx.tex(512, 1024, TX.drawRoad(style));
-  const geo = ribbonGeo(line, 0, line.N, (i) => -line.hw[i], (i) => line.hw[i], 0, 1, tiles);
+  const tex = ctx.tex(512, 1024, TX.drawRoad(style, def.road), { aniso: 16 });
+  // the road sits a little above the ground plane (2 cm; branches 1.2 cm) so the two never fight in the depth test
+  const geo = ribbonGeo(line, 0, line.N, (i) => -line.hw[i], (i) => line.hw[i], ROAD_LIFT, 1, tiles);
   const mat = new THREE.MeshStandardMaterial({
     map: tex, color: tex ? 0xffffff : def.road.fallback, roughness: def.road.roughness ?? 0.9, metalness: def.road.metalness ?? 0,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
@@ -830,14 +833,13 @@ function buildRoad(ctx) {
     const R = { ...def.road, ...(B.def.road || {}) };
     let bm = mats[R.style];
     if (!bm) {
-      const btex = R.style === style ? tex : ctx.tex(512, 1024, TX.drawRoad(R.style));
+      const btex = R.style === style ? tex : ctx.tex(512, 1024, TX.drawRoad(R.style, R), { aniso: 16 });
       bm = mats[R.style] = new THREE.MeshStandardMaterial({
         map: btex, color: btex ? 0xffffff : R.fallback ?? def.road.fallback, roughness: R.roughness ?? 0.9, metalness: R.metalness ?? 0,
-        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       });
       if (R.emissive && btex) { bm.emissiveMap = btex; bm.emissive = new THREE.Color(0xffffff); bm.emissiveIntensity = R.emissive; }
     }
-    const bgeo = ribbonGeo(B, 0, B.N - 1, (i) => -B.hw[i], (i) => B.hw[i], 0, 1, Math.max(1, Math.round(B.L / 20)));
+    const bgeo = ribbonGeo(B, 0, B.N - 1, (i) => -B.hw[i], (i) => B.hw[i], BRANCH_LIFT, 1, Math.max(1, Math.round(B.L / 20)));
     const bmesh = new THREE.Mesh(bgeo, bm);
     bmesh.receiveShadow = true;
     bmesh.name = 'road';
@@ -847,7 +849,7 @@ function buildRoad(ctx) {
   // start / finish checker
   const ck = ctx.tex(64, 64, TX.drawChecker(), { aniso: 4 });
   const hw0 = line.hw[0];
-  const sGeo = ribbonGeo(line, -2, 4, (i) => -line.hw[i], (i) => line.hw[i], 0.035, Math.round((hw0 * 2) / (line.seg * 4)), 1);
+  const sGeo = ribbonGeo(line, -2, 4, (i) => -line.hw[i], (i) => line.hw[i], 0.045, Math.round((hw0 * 2) / (line.seg * 4)), 1);
   const sMat = new THREE.MeshLambertMaterial({ map: ck, color: ck ? 0xffffff : 0xdddddd, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const sMesh = new THREE.Mesh(sGeo, sMat);
   sMesh.receiveShadow = true;
@@ -1505,7 +1507,7 @@ function buildSurfaces(ctx) {
       const wob = atKerb ? 0 : 0.28 * Math.sin(k * 0.9 + side * 1.3) + 0.16 * Math.sin(k * 2.3 + side);
       return atKerb ? side * hw[i] : mid + side * (half + wob * f);
     };
-    const geo = ribbonGeo(ln, i0, count, (i) => edge(i, -1), (i) => edge(i, 1), 0.028, 1, Math.max(1, Math.round((count * seg) / Math.max(2, lat1 - lat0))));
+    const geo = ribbonGeo(ln, i0, count, (i) => edge(i, -1), (i) => edge(i, 1), 0.034, 1, Math.max(1, Math.round((count * seg) / Math.max(2, lat1 - lat0))));
     let mat = mats[d.kind];
     if (!mat) {
       const tex = ctx.tex(128, 128, TX.drawSurface(d.kind), { aniso: 4 });

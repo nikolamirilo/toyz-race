@@ -19,7 +19,7 @@ export const snow = {
   startFrac: 0.45,
   waypoints: [[-120, -50, 0], [20, -70, 0], [120, -40, 2], [125, 40, 4], [40, 60, 2], [10, 10, 0.5], [-50, 70, 3], [-125, 30, 1]],
   humps: [{ at: 0.3, h: 1.6, len: 34 }, { at: 0.835, h: 1.2, len: 26 }],
-  road: { style: 'ice', fallback: 0x8fb0cc, roughness: 0.6 },
+  road: { style: 'asphalt', extra: 'frost', base: '#4f555e', edge: '#ffffff', dash: '#ffffff', fallback: 0x4f555e, roughness: 0.62 },
   kerb: [0x2b7de9, 0xffffff],
   wall: { height: 1.1, palette: [0xd9e4ef, 0xc9d7e6, 0xe2ebf4], top: [0xf4f8fc, 0xe8f0f8, 0xf4f8fc], skirt: 0x95abc3, block: 3.2 },
   chevronCurvature: 1 / 34,

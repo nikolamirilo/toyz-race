@@ -19,7 +19,7 @@ export const blocky = {
   startFrac: 0.45,
   waypoints: [[-115, -62, 0], [105, -63.5, 0], [105, 0, 2], [42, 0, 4], [42, 62, 4], [-62, 62, 2.5], [-62, 12, 1], [-115, 12, 0.5]],
   humps: [{ at: 0.63, h: 1.2, len: 24 }],
-  road: { style: 'pixel', fallback: 0x8a8a8a, roughness: 0.95 },
+  road: { style: 'asphalt', extra: 'pixel', base: '#4b4d50', edge: '#f2f2f2', dash: '#f2d23a', fallback: 0x4b4d50, roughness: 0.9 },
   kerb: [0x3a3a3a, 0xf2d23a],
   wall: { height: 1.2, block: 2.4, palette: [0x8a8a8a, 0x7a7a7a, 0x9a9a9a], top: GRASS, skirt: 0x6b4a2e },
   chevronCurvature: 1 / 26,
@@ -71,7 +71,7 @@ function drawBoulder(b) {
 
 /** Pixel grass: a coarse grid of greens. */
 const drawPixelGrass = () => (g, w, h) => {
-  const n = 32, cw = w / n, ch = h / n;
+  const n = 16, cw = w / n, ch = h / n;
   const tones = ['#5fae3c', '#67b843', '#57a235', '#6dbf48', '#4f9a30', '#74c44e'];
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     g.fillStyle = tones[(x * 5 + y * 11 + ((x * y) % 7)) % tones.length];
@@ -86,9 +86,10 @@ function decorate(ctx) {
   ctx.fog = new THREE.Fog(0xa8d4ff, 260, 1000);
   ctx.lights({ hemi: [0xdff0ff, 0x5a8a3a, 1.1], sun: { color: 0xfff6dc, intensity: 2.4, dir: [0.4, 0.85, 0.35] } });
   ctx.skyDome([[0, 0xcfe8ff], [0.15, 0x9fd0ff], [0.5, 0x6ab2f2], [1, 0x3f8ee0]]);
-  const gt = ctx.tex(256, 256, drawPixelGrass());
-  if (gt) { gt.magFilter = THREE.NearestFilter; gt.minFilter = THREE.NearestMipmapNearestFilter; }
-  ctx.ground(gt, 0x5fae3c, 1700, 120);
+  // grass blocks of ~1.8 m: crisp up close (nearest), smoothly blended far away (trilinear + anisotropic: no shimmer)
+  const gt = ctx.tex(256, 256, drawPixelGrass(), { aniso: 16 });
+  if (gt) { gt.magFilter = THREE.NearestFilter; gt.minFilter = THREE.LinearMipmapLinearFilter; }
+  ctx.ground(gt, 0x5fae3c, 1700, 60);
 
   const cube = (x, y, z, s, c, key = 'matte') => b.box(key, s, s, s, x, y, z, c);
 

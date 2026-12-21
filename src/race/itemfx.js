@@ -205,9 +205,9 @@ export class ItemFx {
         if (st.towTarget && st.towTarget.car) {
           const q = st.towTarget.car.pos;
           const red = rnd() < 0.5; // magnet sparks: red and blue, at the poles and on the pulled car
-          fx.emit(p.x + fx_ * 0.6, p.y + 1.2, p.z + fz_ * 0.6, (rnd() - 0.5) * 4, rnd() * 3, (rnd() - 0.5) * 4, 0.25, 0.2, 0.03, red ? 1 : 0.3, red ? 0.3 : 0.6, red ? 0.3 : 1, 1, 9, 1);
+          fx.emit(p.x + fx_ * 0.6, p.y + 1.35, p.z + fz_ * 0.6, (rnd() - 0.5) * 4, rnd() * 3, (rnd() - 0.5) * 4, 0.25, 0.2, 0.03, red ? 1 : 0.3, red ? 0.3 : 0.6, red ? 0.3 : 1, 1, 9, 1);
           fx.emit(q.x, q.y + 0.6, q.z, (rnd() - 0.5) * 4, rnd() * 3, (rnd() - 0.5) * 4, 0.25, 0.2, 0.03, red ? 0.3 : 1, red ? 0.6 : 0.3, red ? 1 : 0.3, 1, 9, 1);
-          if (rnd() < 0.06) this.bolt(p.x + fx_ * 0.6, p.y + 1.2, p.z + fz_ * 0.6, q.x, q.y + 0.6, q.z, 0x9cc4ff, 0.12);
+          if (rnd() < 0.06) this.bolt(p.x + fx_ * 0.6, p.y + 1.35, p.z + fz_ * 0.6, q.x, q.y + 0.6, q.z, 0x9cc4ff, 0.12);
         }
         // jammer: static off the antenna
         if (st.jamTime > 0 && rnd() < 0.6) {

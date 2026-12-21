@@ -21,8 +21,299 @@ function roundRect(g, x, y, w, h, r) {
   g.closePath();
 }
 
-/** Road: u across (canvas x), v along (canvas y). styles: paving | mat | neon | planks | ice | gravel | dirt | felt | tiles | snow | sand | lake */
-export const drawRoad = (style) => (g, w, h) => {
+// ---------------------------------------------------------------------------------------------
+// Main roads: asphalt, floorboards, boardwalk, neon asphalt. Drawn to tile along v (canvas y): anything that crosses
+// the top or bottom edge is drawn again one tile up or down. No hard 1 px noise: soft, low-contrast grain stays calm
+// at a distance (mipmaps + anisotropic filtering do the rest).
+
+/** a small seeded generator: the same board drawn twice (once wrapped) comes out the same */
+function prng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** draw `fn(dy)` at dy = 0 and, when [y0, y1] crosses an edge, one tile up / down too */
+function wrapV(h, y0, y1, fn) {
+  fn(0);
+  if (y0 < 0) fn(h);
+  if (y1 > h) fn(-h);
+}
+
+/** soft round grain: `n` dots of radius r0..r1 */
+function grain(g, w, h, n, colors, r0, r1, alpha) {
+  g.globalAlpha = alpha;
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = colors[(Math.random() * colors.length) | 0];
+    const r = r0 + Math.random() * (r1 - r0), x = Math.random() * w, y = Math.random() * h;
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+/** big soft patches (wear, repairs, damp) */
+function patches(g, w, h, n, colors, r0, r1, alpha) {
+  for (let i = 0; i < n; i++) {
+    const x = Math.random() * w, y = Math.random() * h, r = r0 + Math.random() * (r1 - r0);
+    const c = colors[i % colors.length], ry = r * (0.5 + Math.random() * 0.6), rot = Math.random() * 3;
+    wrapV(h, y - r, y + r, (dy) => {
+      const grd = g.createRadialGradient(x, y + dy, 0, x, y + dy, r);
+      grd.addColorStop(0, c); grd.addColorStop(1, 'rgba(0,0,0,0)');
+      g.globalAlpha = alpha;
+      g.fillStyle = grd;
+      g.beginPath(); g.ellipse(x, y + dy, r, ry, rot, 0, 7); g.fill();
+    });
+  }
+  g.globalAlpha = 1;
+}
+
+/** painted lines: solid edges and centre dashes (2 per tile); `glow` for neon */
+function laneLines(g, w, h, edge, dash, glow = 0, worn = 0) {
+  if (glow) { g.shadowColor = edge; g.shadowBlur = glow; }
+  g.fillStyle = edge;
+  g.fillRect(w * 0.035, 0, w * 0.022, h);
+  g.fillRect(w * 0.943, 0, w * 0.022, h);
+  if (dash) {
+    if (glow) g.shadowColor = dash;
+    g.fillStyle = dash;
+    g.fillRect(w * 0.489, h * 0.06, w * 0.022, h * 0.26);
+    g.fillRect(w * 0.489, h * 0.56, w * 0.022, h * 0.26);
+  }
+  g.shadowBlur = 0;
+  if (worn > 0) {
+    // scuffs in the paint
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 260; i++) {
+      g.globalAlpha = worn * (0.2 + Math.random() * 0.5);
+      g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 0.8 + Math.random() * 2.2, 0, 7); g.fill();
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+  }
+}
+
+/** asphalt: dark aggregate, worn lanes, a few sealed cracks; extra = frost | sand | leaves | pixel */
+function drawAsphalt(g, w, h, R) {
+  const base = R.base || '#4a4c52';
+  g.fillStyle = base;
+  g.fillRect(0, 0, w, h);
+  patches(g, w, h, 22, ['rgba(120,122,128,1)', 'rgba(20,20,24,1)', 'rgba(95,92,88,1)'], 40, 130, 0.1);
+  grain(g, w, h, 26000, ['#6a6c72', '#2f3034', '#7a7c80', '#3b3c41', '#56585e'], 0.6, 1.5, 0.32);
+  grain(g, w, h, 900, ['#8c8e93', '#25262a'], 1.4, 2.6, 0.25); // a few bigger stones
+  // worn wheel paths: a smoother, darker band in each lane
+  for (const x of [0.27, 0.39, 0.61, 0.73]) {
+    const grd = g.createLinearGradient(x * w - 22, 0, x * w + 22, 0);
+    grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(0.5, 'rgba(10,10,14,0.1)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd;
+    g.fillRect(x * w - 22, 0, 44, h);
+  }
+  // sealed cracks: thin, dark, wandering
+  g.strokeStyle = 'rgba(18,18,22,0.55)';
+  g.lineCap = 'round';
+  for (let k = 0; k < 5; k++) {
+    let x = w * (0.12 + Math.random() * 0.76), y = Math.random() * h * 0.8;
+    g.lineWidth = 1.5 + Math.random() * 1.5;
+    g.beginPath(); g.moveTo(x, y);
+    for (let j = 0; j < 7; j++) { x += (Math.random() - 0.5) * 50; y += 10 + Math.random() * 24; g.lineTo(x, y); }
+    g.stroke();
+  }
+  if (R.extra === 'pixel') {
+    // block-world asphalt: square patch repairs in slightly different greys
+    const cs = w / 16;
+    for (let k = 0; k < 18; k++) {
+      const x = Math.floor(Math.random() * 14 + 1) * cs, y = Math.floor(Math.random() * 30) * cs, n = 1 + ((Math.random() * 3) | 0);
+      g.globalAlpha = 0.22;
+      g.fillStyle = k % 2 ? '#5b5d62' : '#3d3f44';
+      g.fillRect(x, y, cs * n, cs * (1 + ((Math.random() * 2) | 0)));
+      g.globalAlpha = 0.3;
+      g.strokeStyle = '#2a2b2f';
+      g.lineWidth = 2;
+      g.strokeRect(x, y, cs * n, cs);
+    }
+    g.globalAlpha = 1;
+  }
+  laneLines(g, w, h, R.edge || '#f4f1e8', R.dash === undefined ? '#ffd23a' : R.dash, 0, 0.6);
+  if (R.extra === 'frost') {
+    // salt and frost: white crust along both edges, a light dusting elsewhere
+    for (const side of [0, 1]) {
+      const grd = g.createLinearGradient(side ? w : 0, 0, side ? w * 0.8 : w * 0.2, 0);
+      grd.addColorStop(0, 'rgba(240,246,252,0.85)'); grd.addColorStop(1, 'rgba(240,246,252,0)');
+      g.fillStyle = grd;
+      g.fillRect(side ? w * 0.8 : 0, 0, w * 0.2, h);
+    }
+    grain(g, w, h, 2600, ['#e8f0f8', '#ffffff', '#cfdceb'], 0.9, 2, 0.25);
+    patches(g, w, h, 10, ['rgba(235,242,250,1)'], 30, 80, 0.22);
+  } else if (R.extra === 'sand') {
+    // sand blown across from the dunes
+    for (const side of [0, 1]) {
+      const grd = g.createLinearGradient(side ? w : 0, 0, side ? w * 0.74 : w * 0.26, 0);
+      grd.addColorStop(0, 'rgba(226,196,142,0.9)'); grd.addColorStop(1, 'rgba(226,196,142,0)');
+      g.fillStyle = grd;
+      g.fillRect(side ? w * 0.74 : 0, 0, w * 0.26, h);
+    }
+    patches(g, w, h, 9, ['rgba(226,196,142,1)'], 40, 110, 0.35);
+    grain(g, w, h, 4000, ['#e2c48e', '#f0dcae', '#c9a468'], 0.8, 1.8, 0.45);
+  } else if (R.extra === 'leaves') {
+    // fallen leaves and moss at the edges
+    for (const side of [0, 1]) {
+      const grd = g.createLinearGradient(side ? w : 0, 0, side ? w * 0.82 : w * 0.18, 0);
+      grd.addColorStop(0, 'rgba(70,92,44,0.8)'); grd.addColorStop(1, 'rgba(70,92,44,0)');
+      g.fillStyle = grd;
+      g.fillRect(side ? w * 0.82 : 0, 0, w * 0.18, h);
+    }
+    const cols = ['#c8642a', '#e09a2e', '#9a3f1e', '#b8862a', '#6f7d2a'];
+    for (let i = 0; i < 70; i++) {
+      const edgeBias = Math.random() < 0.7;
+      const x = edgeBias ? (Math.random() < 0.5 ? Math.random() * w * 0.16 : w - Math.random() * w * 0.16) : Math.random() * w;
+      const y = Math.random() * h, r = 5 + Math.random() * 6, a = Math.random() * 6;
+      wrapV(h, y - r, y + r, (dy) => {
+        g.fillStyle = cols[i % cols.length];
+        g.globalAlpha = 0.85;
+        g.beginPath(); g.ellipse(x, y + dy, r, r * 0.5, a, 0, 7); g.fill();
+        g.strokeStyle = 'rgba(60,30,10,0.5)'; g.lineWidth = 1;
+        g.beginPath(); g.moveTo(x - Math.cos(a) * r, y + dy - Math.sin(a) * r); g.lineTo(x + Math.cos(a) * r, y + dy + Math.sin(a) * r); g.stroke();
+      });
+    }
+    g.globalAlpha = 1;
+  }
+}
+
+/** floorboards along the road in mixed woods, varnished; tape lane lines */
+function drawFloorboards(g, w, h, R) {
+  const tones = R.tones || ['#c8955c', '#a86d3e', '#dcb07a', '#8a5530', '#b98048', '#e0bd8c', '#9b6238'];
+  const n = 8, bw = w / n;
+  g.fillStyle = '#3a2614';
+  g.fillRect(0, 0, w, h);
+  let t = (Math.random() * tones.length) | 0;
+  for (let c = 0; c < n; c++) {
+    const x0 = c * bw;
+    let y = Math.random() * h;
+    const end = y + h;
+    while (y < end - 1) {
+      let len = 260 + Math.random() * 420;
+      if (end - (y + len) < 160) len = end - y; // the last board meets the first one's start
+      const tone = tones[(t += 1 + ((Math.random() * 3) | 0)) % tones.length];
+      const y0 = y, y1 = y + len, seed = (Math.random() * 1e9) | 0;
+      wrapV(h, y0, y1, (dy) => {
+        const yy = y0 + dy, rnd = prng(seed);
+        g.fillStyle = tone;
+        g.fillRect(x0 + 1.5, yy + 1.5, bw - 3, len - 3);
+        // grain: long faint lines that wander a little
+        g.globalAlpha = 0.13;
+        for (let k = 0; k < 14; k++) {
+          g.strokeStyle = k % 2 ? '#4a2c12' : '#f2d2a0';
+          g.lineWidth = 1 + rnd() * 1.6;
+          const gx = x0 + 5 + rnd() * (bw - 10), ph = rnd() * 6;
+          g.beginPath(); g.moveTo(gx, yy + 3);
+          for (let v = 0; v <= len - 6; v += 24) g.lineTo(gx + Math.sin(v / 70 + ph) * 3, yy + 3 + v);
+          g.stroke();
+        }
+        // a knot now and then
+        if (rnd() < 0.35) {
+          const kx = x0 + bw * (0.3 + rnd() * 0.4), ky = yy + len * (0.2 + rnd() * 0.6);
+          g.globalAlpha = 0.35;
+          g.fillStyle = '#4a2a12';
+          g.beginPath(); g.ellipse(kx, ky, 5, 11, 0, 0, 7); g.fill();
+          g.globalAlpha = 0.2;
+          g.strokeStyle = '#4a2a12';
+          g.beginPath(); g.ellipse(kx, ky, 9, 19, 0, 0, 7); g.stroke();
+        }
+        // varnish sheen along the board
+        g.globalAlpha = 0.08;
+        g.fillStyle = '#fff4dc';
+        g.fillRect(x0 + bw * 0.2, yy + 2, bw * 0.18, len - 4);
+        g.globalAlpha = 1;
+      });
+      y = y1;
+    }
+  }
+  // tape: white edges, coloured dashes, slightly see-through
+  g.globalAlpha = 0.92;
+  laneLines(g, w, h, R.edge || '#fbfbf6', R.dash === undefined ? '#ff5a3a' : R.dash);
+  g.globalAlpha = 1;
+}
+
+/** beach boardwalk: weathered planks across the road, dark gaps, nails, sand on the edges and trim boards */
+function drawBoardwalk(g, w, h) {
+  const tones = ['#b9a68a', '#a8957a', '#c6b597', '#9c8a6f', '#b2a084', '#c0ad8e'];
+  const rows = 14, ph = h / rows;
+  g.fillStyle = '#2a2118';
+  g.fillRect(0, 0, w, h);
+  for (let i = 0; i < rows; i++) {
+    const y = i * ph;
+    // some rows are two planks with a joint
+    const split = Math.random() < 0.45 ? w * (0.3 + Math.random() * 0.4) : -1;
+    const parts = split > 0 ? [[0, split], [split, w]] : [[0, w]];
+    for (const [a, b] of parts) {
+      g.fillStyle = tones[((i * 5 + a) | 0) % tones.length];
+      g.fillRect(a + (a ? 3 : 0), y + 3, b - a - (a ? 3 : 0), ph - 6);
+      g.globalAlpha = 0.16;
+      for (let k = 0; k < 18; k++) {
+        g.fillStyle = k % 2 ? '#5f5040' : '#e8dcc6';
+        g.fillRect(a + Math.random() * (b - a - 60), y + 6 + Math.random() * (ph - 12), 30 + Math.random() * 160, 1.6);
+      }
+      g.globalAlpha = 1;
+    }
+    // shadow under the leading edge
+    g.fillStyle = 'rgba(0,0,0,0.18)';
+    g.fillRect(0, y + ph - 6, w, 3);
+    g.fillStyle = '#3a3128';
+    for (const x of [0.12, 0.5, 0.88]) for (const yy of [0.3, 0.7]) { g.beginPath(); g.arc(x * w, y + ph * yy, 2.6, 0, 7); g.fill(); }
+  }
+  // trim boards along both edges
+  for (const x of [0, w - 26]) {
+    g.fillStyle = '#7d6b54';
+    g.fillRect(x, 0, 26, h);
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    g.fillRect(x === 0 ? 24 : x, 0, 2, h);
+  }
+  // sand dusting, heavier near the edges
+  for (const side of [0, 1]) {
+    const grd = g.createLinearGradient(side ? w : 0, 0, side ? w * 0.78 : w * 0.22, 0);
+    grd.addColorStop(0, 'rgba(236,210,154,0.75)'); grd.addColorStop(1, 'rgba(236,210,154,0)');
+    g.fillStyle = grd;
+    g.fillRect(side ? w * 0.78 : 0, 0, w * 0.22, h);
+  }
+  grain(g, w, h, 3000, ['#ecd29a', '#f8e6b8', '#d8b678'], 0.8, 1.8, 0.4);
+}
+
+/** dark glossy asphalt with glowing lane lines (toy shop, galaxy) */
+function drawNeonAsphalt(g, w, h, R) {
+  g.fillStyle = R.base || '#15161e';
+  g.fillRect(0, 0, w, h);
+  patches(g, w, h, 16, ['rgba(60,70,120,1)', 'rgba(0,0,0,1)'], 50, 140, 0.18);
+  grain(g, w, h, 22000, ['#24263a', '#0b0c12', '#2e3048', '#1a1b28'], 0.6, 1.4, 0.4);
+  const edge = R.edge || '#27f0ff', dash = R.dash || '#ff3fd0';
+  // a soft colour wash inside each edge line
+  for (const side of [0, 1]) {
+    const x = side ? w * 0.943 : w * 0.057;
+    const grd = g.createLinearGradient(x, 0, side ? x - w * 0.12 : x + w * 0.12, 0);
+    grd.addColorStop(0, edge); grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalAlpha = 0.14;
+    g.fillStyle = grd;
+    g.fillRect(side ? x - w * 0.12 : x, 0, w * 0.12, h);
+  }
+  g.globalAlpha = 1;
+  laneLines(g, w, h, edge, dash, 16);
+  // a white-hot core in the edge lines
+  g.fillStyle = 'rgba(255,255,255,0.55)';
+  g.fillRect(w * 0.0425, 0, w * 0.007, h);
+  g.fillRect(w * 0.9505, 0, w * 0.007, h);
+}
+
+/** Road: u across (canvas x), v along (canvas y). Main-road styles: asphalt | floorboards | boardwalk | neon.
+ *  Older styles (shortcuts and other branches): paving | mat | planks | ice | gravel | dirt | felt | tiles | snow | sand | lake |
+ *  flagstone | pixel | moss. `R` is the road definition (base / edge / dash / tones / extra). */
+export const drawRoad = (style, R = {}) => (g, w, h) => {
+  if (style === 'asphalt') return drawAsphalt(g, w, h, R);
+  if (style === 'floorboards') return drawFloorboards(g, w, h, R);
+  if (style === 'boardwalk') return drawBoardwalk(g, w, h);
+  if (style === 'neon') return drawNeonAsphalt(g, w, h, R);
   const S = {
     paving: { base: '#8d8983', sp: ['#7c7872', '#9d9992', '#a8a39b', '#6f6b66'], edge: '#f6f1e4', dash: '#ffd84a' },
     mat: { base: '#3a3e4b', sp: ['#333743', '#444958', '#2d303b'], edge: '#ffd23c', dash: '#f4f4f4' },

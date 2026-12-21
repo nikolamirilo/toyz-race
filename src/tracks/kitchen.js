@@ -18,7 +18,7 @@ export const kitchen = {
   startFrac: 0.45,
   waypoints: [[-110, -70], [100, -70], [120, -10], [60, 20], [70, 75], [-20, 80], [-40, 20], [-110, 40]],
   humps: [{ at: 0.475, h: 3.4, len: 40 }, { at: 0.8, h: 1.6, len: 24 }],
-  road: { style: 'mat', fallback: 0x3a3e4b, roughness: 0.95 },
+  road: { style: 'floorboards', tones: ['#d9b27c', '#c49461', '#e6c592', '#b7834f', '#cfa26c', '#a9774a', '#e0b985'], edge: '#ffffff', dash: '#ff5a3a', fallback: 0xc99a62, roughness: 0.5 },
   kerb: [0x2b7de9, 0xf7f3ea],
   wall: {
     height: 1.25, block: 3.0,

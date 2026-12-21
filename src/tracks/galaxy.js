@@ -18,7 +18,7 @@ export const galaxy = {
   startFrac: 0.45,
   waypoints: [[-130, -55, 0], [92, -56.5, 0], [134, -3, 2], [104, 56, 5], [30, 72, 6], [-18, 32, 3], [-72, 72, 4.5], [-136, 24, 1]],
   humps: [{ at: 0.42, h: 1.6, len: 28 }],
-  road: { style: 'neon', fallback: 0x0f1228, roughness: 0.5, metalness: 0.2 },
+  road: { style: 'neon', base: '#12111c', edge: '#b45cff', dash: '#38e8ff', fallback: 0x12111c, roughness: 0.28, metalness: 0.25, emissive: 0.7 },
   kerb: [0x27f0ff, 0xff3fd0],
   wall: { height: 1.1, block: 3.2, palette: [0x2a2f4a, 0x23283f, 0x30365a], top: [0x27f0ff, 0x7a5cff, 0xff3fd0], skirt: 0x14172a },
   chevronCurvature: 1 / 30,

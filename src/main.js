@@ -59,7 +59,7 @@ const canvas = document.getElementById('game');
 const renderer = createRenderer(canvas);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1500);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.2, 1500); // (near 0.2: more depth precision far away)
 const gameCam = new GameCamera(camera);
 const gfx = createGraphics(renderer, scene, camera);
 // VITE_RELAY_URL: relay on another origin (e.g. game on Vercel, relay on Cloudflare); unset = this page's origin.

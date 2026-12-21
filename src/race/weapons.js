@@ -143,7 +143,7 @@ export class Weapons {
         const blobs = [[0.38, 0.42, 0.34, 0], [0.62, 0.58, 0.28, 120], [0.5, 0.3, 0.22, 230], [0.36, 0.66, 0.2, 300]];
         for (const [bx, by, br, h0] of blobs) {
           for (let k = 0; k < 7; k++) {
-            ctx.strokeStyle = `hsla(${(h0 + k * 42) % 360},95%,60%,0.16)`;
+            ctx.strokeStyle = `hsla(${(h0 + k * 42) % 360},95%,60%,0.12)`;
             ctx.lineWidth = S * 0.028;
             ctx.beginPath();
             ctx.ellipse(bx * S, by * S, br * S * (1 - k * 0.11), br * S * (0.62 - k * 0.06), h0 * 0.01 + k * 0.25, 0, TAU);
@@ -412,6 +412,7 @@ export class Weapons {
     };
     g.position.copy(r.pos);
     g.rotation.y = ang;
+    g.scale.setScalar(1.3);
     this.race.root.add(g);
     this.rockets.push(r);
     return r;
@@ -571,7 +572,8 @@ export class Weapons {
     p1.position.x = 0.34; p2.position.x = -0.34;
     body.castShadow = true;
     shoe.add(body, p1, p2);
-    shoe.scale.setScalar(1.35);
+    shoe.scale.setScalar(1.6);
+    shoe.rotation.order = 'YXZ'; // yaw, then the tilt that shows its face to the chase camera
     g.add(beam, shoe);
     const dots = [];
     for (let k = 0; k < 20; k++) {
@@ -590,13 +592,13 @@ export class Weapons {
     const m = st.towMesh, car = st.car, a = car.pos, b = st.towTarget.car.pos;
     const u = m.userData, h = car.heading, sh = Math.sin(h), ch = Math.cos(h), sy = st.sclY || 1;
     // the magnet rides on the roof and turns to face the car it pulls
-    const mx = a.x + sh * 0.1, my = a.y + 1.2 * sy, mz = a.z + ch * 0.1;
+    const mx = a.x + sh * 0.1, my = a.y + 1.35 * sy, mz = a.z + ch * 0.1;
     const dx = b.x - mx, dy = b.y + 0.6 - my, dz = b.z - mz;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (!(d > 0.2)) { m.visible = false; return d; }
     m.visible = true;
     u.shoe.position.set(mx, my + Math.sin(time * 9) * 0.04, mz);
-    u.shoe.rotation.set(0, Math.atan2(dx, dz), Math.sin(time * 31) * 0.06);
+    u.shoe.rotation.set(0.7, Math.atan2(dx, dz), Math.sin(time * 31) * 0.06);
     const ax = mx + (dx / d) * 0.6, ay = my + (dy / d) * 0.6, az = mz + (dz / d) * 0.6; // from the poles
     u.beam.position.set(ax, ay, az);
     u.beam.lookAt(b.x, b.y + 0.6, b.z);
