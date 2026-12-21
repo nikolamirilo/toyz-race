@@ -1615,7 +1615,7 @@ export class RaceCore {
       if (launchVy > 0) car.launch(launchVy);
     }
     this._hitFx(st, itemId);
-    this._emit('hit', car, itemId);
+    this._emit('hit', car, itemId, by && by !== st ? by.car : null);
     this._credit(st, itemId, by);
     return 1;
   }
@@ -1644,7 +1644,7 @@ export class RaceCore {
     // remote human's car: the owner applies the cap to the real thing
     if (st.pup && this._net) this._net.effect(st, itemId, 0, 0, 0, 0, 0, 0, time, st.slowFactor, 0);
     this._hitFx(st, itemId);
-    this._emit('hit', car, itemId);
+    this._emit('hit', car, itemId, by && by !== st ? by.car : null);
     this._credit(st, itemId, by);
     return 1;
   }

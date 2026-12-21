@@ -488,12 +488,12 @@ export class Powers {
           race.smoke.emit(p.x - fx_ * 0.9 + fz_ * side, p.y + 0.25, p.z - fz_ * 0.9 - fx_ * side,
             car.vel.x * 0.4 + bx * sp, 3 + rnd() * 5, car.vel.z * 0.4 + bz * sp, 0.55 + rnd() * 0.35, 0.3, 0.7, tr, tg, tb, 0.95, 12, 0.4);
         }
-        if (mr() < dt * 26) { // heavy clumps in the wave
+        for (let c = 0, nc = (dt * 70) | 0 || (mr() < dt * 70 ? 1 : 0); c < nc; c++) { // heavy clumps in the wave
           const side = mr() < 0.5 ? -0.5 : 0.5, sp = 8 + mr() * 8, a = (mr() - 0.5) * 0.8, b = 0.28 + mr() * 0.12;
           const bx = -(fx_ * Math.cos(a) + fz_ * Math.sin(a)), bz = -(fz_ * Math.cos(a) - fx_ * Math.sin(a));
           const tr = P.tint ? b * P.tint[0] : b, tg = P.tint ? b * P.tint[1] : b * 0.62, tb = P.tint ? Math.min(1, b * P.tint[2]) : b * 0.3;
-          race.fx.emit(p.x - fx_ * 0.9 + fz_ * side, p.y + 0.4, p.z - fz_ * 0.9 - fx_ * side, car.vel.x * 0.4 + bx * sp, 4 + mr() * 4, car.vel.z * 0.4 + bz * sp,
-            0.8, 0.5, 0.35, tr, tg, tb, 1, 18, 0.2);
+          race.fx.emit(p.x - fx_ * 0.9 + fz_ * side, p.y + 0.4, p.z - fz_ * 0.9 - fx_ * side, car.vel.x * 0.4 + bx * sp, 4 + mr() * 5, car.vel.z * 0.4 + bz * sp,
+            0.9, 0.8, 0.5, tr, tg, tb, 1, 18, 0.2);
         }
         s.tick -= dt;
         if (s.tick <= 0) {
@@ -508,6 +508,7 @@ export class Powers {
             if (race._powerSlow(st, o, s.id, P.slowTime, P.slow, P.splat !== false) === 1) {
               if (P.grey) race.smoke.burst(cp.x, cp.y + 0.7, cp.z, 14, 5, 0.6, 0.5, 1.2, P.grey, P.grey, P.grey, 0.8, 8, 1, 0.5, rnd);
               else race.smoke.burst(cp.x, cp.y + 0.7, cp.z, 14, 5, 0.6, 0.5, 1.2, 0.36, 0.22, 0.1, 0.95, 8, 1, 0.5, rnd);
+              if (race.weapons && race.weapons.shockRing) race.weapons.shockRing(cp.x, cp.y + 0.2, cp.z, 3, P.color || 0x9a6a35, 0.35); // splat
             }
           }
         }
@@ -711,7 +712,11 @@ export class Powers {
     const m = this.props.vortex();
     m.position.set(x, y + 0.08, z);
     m.scale.setScalar(0.01);
-    this.zones.push({ kind: 'hole', owner: st, id: 'blackhole', x, y, z, r: P.radius, life: P.life, max: P.life, tick: 0, mesh: m, hit: new Set() });
+    this.zones.push({ kind: 'hole', owner: st, id: 'blackhole', x, y, z, r: P.radius, life: P.life, max: P.life, tick: 0, mesh: m, hit: new Set(), pulse: 0 });
+    // it opens with a bang that shows from far away: a flash, a ring across the road
+    const W = race.weapons, fx = race.fx;
+    fx.burst(x, y + 0.8, z, 30, 12, 0.5, 1.2, 0.2, 0.75, 0.5, 1, 1, 0, 3, 0.6, mr);
+    if (W && W.shockRing) { W.shockRing(x, y + 0.25, z, P.radius * 1.5, 0xb98bff, 0.5); W.shockRing(x, y + 0.3, z, P.radius, 0xffffff, 0.3); }
   }
 
   _updateZones(dt, time) {
@@ -754,11 +759,21 @@ export class Powers {
         d0.rim.rotation.y += dt * 2;
         d0.core.scale.setScalar(0.22 * (1 + 0.15 * Math.sin(time * 11)));
         d0.core.position.y = 0.25;
-        if (mr() < dt * 60) { // light spiralling into the core
-          const a = mr() * Math.PI * 2, R = z.r * grow * (0.7 + mr() * 0.3), w = 7;
+        let nl = dt * 140; // light spiralling into the core (lots of it: it has to read from a distance)
+        while (nl > 0 && (nl >= 1 || mr() < nl)) {
+          nl -= 1;
+          const a = mr() * Math.PI * 2, R = z.r * grow * (0.6 + mr() * 0.45), w = 8;
           const ca = Math.cos(a), sa = Math.sin(a);
-          fx.emit(z.x + ca * R, z.y + 0.3 + mr() * 0.6, z.z + sa * R, (-ca * 0.8 - sa * 0.6) * w, 0.4, (-sa * 0.8 + ca * 0.6) * w,
-            0.55, 0.3, 0.04, 0.7, 0.45, 1, 1, 0, 0);
+          fx.emit(z.x + ca * R, z.y + 0.3 + mr() * 0.8, z.z + sa * R, (-ca * 0.8 - sa * 0.6) * w, 0.4, (-sa * 0.8 + ca * 0.6) * w,
+            0.6, 0.45, 0.06, 0.75, 0.5, 1, 1, 0, 0);
+        }
+        if (mr() < dt * 45) { // a column of violet light over the core
+          fx.emit(z.x + (mr() - 0.5) * 0.8, z.y + 0.5, z.z + (mr() - 0.5) * 0.8, 0, 7 + mr() * 6, 0, 0.9, 1.1 * fade, 0.2, 0.7, 0.45, 1, 1, -2, 0.3);
+        }
+        z.pulse -= dt;
+        if (z.pulse <= 0 && fade > 0.5 && race.weapons && race.weapons.shockRing) {
+          z.pulse = 0.7;
+          race.weapons.shockRing(z.x, z.y + 0.25, z.z, z.r * 1.15, 0x9b5bff, 0.45);
         }
         for (let j = 0; j < S.length; j++) {
           const o = S[j];
@@ -773,6 +788,7 @@ export class Powers {
           if (!z.hit.has(o)) {
             z.hit.add(o);
             race._powerSlow(owner, o, z.id, P.slowTime, P.slow, false);
+            fx.burst(cp.x, cp.y + 0.7, cp.z, 18, 6, 0.5, 0.7, 0.1, 0.75, 0.5, 1, 1, 0, 2, 0.5, mr); // caught: a violet flare on the car
           }
         }
       }
@@ -1235,11 +1251,14 @@ export class Powers {
         fx.emit(pa.x + (rnd() - 0.5) * P.radius * 1.4, pa.y + 0.15, pa.z + (rnd() - 0.5) * P.radius * 1.4, (rnd() - 0.5), 2.5 + rnd() * 3, (rnd() - 0.5),
           0.35 + rnd() * 0.25, 0.7 * fade, 0.1, 1.0, 0.35 + hot * 0.5, 0.08, 1, -2, 0.5);
       }
-      if (mr() < dt * 14) { // a wall of flame: tall licks and embers drifting up
-        fx.emit(pa.x + (mr() - 0.5) * P.radius, pa.y + 0.3, pa.z + (mr() - 0.5) * P.radius, (mr() - 0.5) * 0.5, 5 + mr() * 3, (mr() - 0.5) * 0.5,
-          0.45, 0.9 * fade, 0.2, 1, 0.55 + mr() * 0.3, 0.12, 0.9, -3, 0.8);
-        fx.emit(pa.x, pa.y + 0.8, pa.z, (mr() - 0.5) * 3, 3 + mr() * 3, (mr() - 0.5) * 3, 1.1, 0.12, 0.05, 1, 0.6, 0.2, 1, -1, 0.3);
+      let nf = dt * 36; // a wall of flame: tall licks, embers drifting up, a little smoke
+      while (nf > 0 && (nf >= 1 || mr() < nf)) {
+        nf -= 1;
+        fx.emit(pa.x + (mr() - 0.5) * P.radius * 1.2, pa.y + 0.3, pa.z + (mr() - 0.5) * P.radius * 1.2, (mr() - 0.5) * 0.5, 6 + mr() * 4, (mr() - 0.5) * 0.5,
+          0.5, 1.35 * fade, 0.25, 1, 0.5 + mr() * 0.35, 0.1, 0.95, -3, 0.8);
+        if (mr() < 0.4) fx.emit(pa.x, pa.y + 0.8, pa.z, (mr() - 0.5) * 3, 3 + mr() * 4, (mr() - 0.5) * 3, 1.2, 0.14, 0.05, 1, 0.7, 0.25, 1, -1, 0.3);
       }
+      if (mr() < dt * 5) race.smoke.emit(pa.x, pa.y + 1.6, pa.z, 0, 2, 0, 1.4, 0.8, 2.2, 0.2, 0.17, 0.15, 0.4 * fade, -1, 1);
       for (let j = 0; j < S.length; j++) {
         const o = S[j];
         if (o === pa.owner || o.hitImmune > 0 || o.car.onGround === false || o.car.noCollide === true) continue;

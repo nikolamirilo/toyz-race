@@ -55,9 +55,11 @@ const itemIndex = (item) => (item ? ITEMS.indexOf(item) : -1);
 const itemIdIndex = (id) => ITEMS.findIndex((it) => it.id === id);
 const POWER_IDS = new Set(Object.keys(POWERS).map((k) => POWERS[k].id).concat(['surge']));
 /** 'h' / 'b' events: the item index, plus the power id when a signature power did it */
-const hitEvent = (kind, st, id) => {
+const hitEvent = (kind, st, id, by = -1) => {
   const i = itemIdIndex(id);
-  return i < 0 && POWER_IDS.has(id) ? [kind, st.index, i, id] : [kind, st.index, i];
+  const e = i < 0 && POWER_IDS.has(id) ? [kind, st.index, i, id] : [kind, st.index, i];
+  if (by >= 0) { if (e.length === 3) e.push(0); e.push(by); } // who did it (optional, appended: older clients ignore it)
+  return e;
 };
 
 // ======================================================================================================== host
@@ -111,7 +113,7 @@ export class HostNet {
       case 'finish': { const st = r._byCar.get(a); if (st) this._event(['f', st.index, b | 0, tnum(st.finishTime)]); break; }
       case 'pickup': { const st = r._byCar.get(a); if (st) this._event(['p', st.index, itemIndex(b)]); break; }
       case 'fire': { const st = r._byCar.get(a); if (st) this._event(['u', st.index, itemIndex(b)]); break; }
-      case 'hit': { const st = r._byCar.get(a); if (st) this._event(hitEvent('h', st, b)); break; }
+      case 'hit': { const st = r._byCar.get(a), bs = c ? r._byCar.get(c) : null; if (st) this._event(hitEvent('h', st, b, bs ? bs.index : -1)); break; }
       case 'block': { const st = r._byCar.get(a); if (st) this._event(hitEvent('b', st, b)); break; }
       case 'special': { const st = r._byCar.get(a); if (st) this._event(['k', st.index]); break; }
       case 'explode': if (a) this._event(['e', r2(a.x), r2(a.y), r2(a.z)]); break;
@@ -608,7 +610,8 @@ export class ClientNet {
         else if (id === 'tickbomb' && st.bombMesh) r.weapons.thrown.bombOff(st, true); // the bomb on this car went off
         r._hitFx(st, id);
         r._emit('hit', car, id);
-        r._emit('hitBy', car, id, null); // the ticker: the host does not say who threw it
+        const bi = e[5], bySt = Number.isInteger(bi) && bi >= 0 && bi !== st.index ? r.states[bi] : null;
+        r._emit('hitBy', car, id, bySt ? bySt.car : null); // who did it, when the host says (the ticker, the ultimate's result)
         break;
       }
       case 'b': {

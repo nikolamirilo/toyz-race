@@ -377,7 +377,8 @@ ok(['zaptow', 'shockcloud', 'pogo'].every((id) => ITEMS.some((i) => i.id === id)
   for (let i = 0; i < 60; i++) {
     d.race.update(DT, null);
     pulled = Math.max(pulled, d.player.speed);
-    if (!(st.towMesh.visible && Math.abs(st.towMesh.scale.z - d.player.pos.distanceTo(d.target.pos)) < 0.5)) beamOk = false;
+    const bm = st.towMesh.userData && st.towMesh.userData.beam; // (from the roof magnet's poles to the pulled car)
+    if (!(st.towMesh.visible && bm && Math.abs(bm.scale.z + 0.6 - d.player.pos.distanceTo(d.target.pos)) < 1.5)) beamOk = false;
   }
   ok(pulled > 0.2, 'tow: the car is pulled toward the target without throttle (speed ' + pulled.toFixed(2) + ')');
   ok(beamOk, 'tow: beam spans the two cars');

@@ -484,6 +484,28 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-uwarn span{position:absolute; top:9%; left:50%; transform:translateX(-50%); display:flex; gap:.5em; align-items:baseline; padding:.3em .9em; border-radius:.5em; background:rgba(9,11,20,.82); border:1px solid var(--uc); white-space:nowrap}
 .tr-uwarn b{font-family:var(--ui); font-weight:700; font-size:.95em; color:#fff}
 .tr-uwarn em{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.2em; color:var(--uc); letter-spacing:.03em}
+.tr-uwarn i{display:none; font-style:normal; font-family:var(--ui); font-weight:700; font-size:.78em; letter-spacing:.16em; text-transform:uppercase; color:var(--muted)}
+.tr-uwarn.hit i{display:inline}
+.tr-uwarn.hit{box-shadow:inset 0 0 7em var(--uc)}
+.tr-uwarn.hit::before{content:''; position:absolute; inset:0; background:var(--uc); animation:tr-uhit .45s ease-out both}
+.tr-uwarn.hit span{transform:translateX(-50%) scale(1.12); top:11%}
+@keyframes tr-uhit{0%{opacity:.42}100%{opacity:0}}
+/* what the player's ultimate did, under its banner */
+.tr-ures{position:absolute; left:0; right:0; top:calc(17% + 4.6em); display:none; justify-content:center; pointer-events:none; --uc:#ffd23f}
+.tr-ures.run{display:flex}
+.tr-ures span{display:flex; align-items:center; gap:.55em; padding:.32em 1.1em .32em .45em; border-radius:.55em; background:rgba(9,11,20,.86); border:1px solid var(--uc); box-shadow:0 0 1.2em color-mix(in srgb,var(--uc) 45%,transparent); white-space:nowrap; animation:tr-ures var(--d,2600ms) ease-out both}
+.tr-ures i{width:1.7em; height:1.7em; border-radius:.4em; background:var(--uc); color:#10131f; display:grid; place-items:center}
+.tr-ures i svg{width:70%; height:70%}
+.tr-ures em{font-family:var(--display); font-weight:900; font-style:italic; font-size:1.05em; color:var(--uc); letter-spacing:.03em}
+.tr-ures b{font-family:var(--ui); font-weight:700; font-size:1em; color:#fff}
+@keyframes tr-ures{0%{opacity:0; transform:translateY(-.5em) scale(.92)}7%{opacity:1; transform:none}88%{opacity:1}100%{opacity:0}}
+/* markers on the cars an ultimate hit (a bobbing chevron), arrows at the edge for the ones off screen */
+.tr-umarks{position:absolute; inset:0; pointer-events:none}
+.tr-umarks i{position:absolute; display:none; width:1.5em; height:1.1em; margin:-1.1em 0 0 -.75em; --uc:#ffd23f; background:var(--uc);
+  clip-path:polygon(0 0,50% 55%,100% 0,100% 40%,50% 100%,0 40%); filter:drop-shadow(0 0 .35em var(--uc)); animation:tr-umark .7s ease-in-out infinite alternate}
+.tr-umarks i.edge{width:1.4em; height:1.4em; margin:-.7em 0 0 -.7em; clip-path:polygon(0 15%,100% 50%,0 85%,22% 50%); transform:rotate(var(--a,0rad)); animation:tr-umarke .6s ease-in-out infinite alternate}
+@keyframes tr-umark{0%{transform:translateY(-.3em)}100%{transform:translateY(.15em)}}
+@keyframes tr-umarke{0%{opacity:.65}100%{opacity:1}}
 /* event ticker (top right, under the times): hits, ultimates, the winner, knockouts */
 .tr-h-ticker{position:absolute; right:calc(1.4em + var(--sar)); bottom:calc(13.2em + var(--sab)); display:flex; flex-direction:column; justify-content:flex-end; align-items:flex-end; gap:.25em; pointer-events:none; max-width:min(28em, 45%)}
 .tr-tick{display:flex; align-items:center; gap:.42em; padding:.24em .65em .22em; border-radius:.45em; background:rgba(9,11,20,.74); border-right:.2em solid rgba(255,255,255,.22); font-family:var(--ui); font-size:.84em; white-space:nowrap; max-width:100%; overflow:hidden; animation:tr-tick var(--d,4200ms) ease-out both}
