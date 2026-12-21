@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { flipTexX } from '../tracks/util.js';
 
 // Floating name labels above the other cars. Human players get a highlighted tag.
 function makeTexture(name, human, frame = null) {
@@ -26,6 +27,7 @@ function makeTexture(name, human, frame = null) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  flipTexX(tex); // mirror mode: the 3D view is flipped on screen
   return { tex, aspect: canvas.width / canvas.height };
 }
 
@@ -58,6 +60,7 @@ function bubbleTexture(text, color) {
   ctx.fillText(t, canvas.width / 2, H / 2 + 2);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  flipTexX(tex); // mirror mode: the 3D view is flipped on screen
   return { tex, aspect: canvas.width / canvas.height };
 }
 

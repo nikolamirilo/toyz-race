@@ -1,6 +1,7 @@
 // Item crates: one InstancedMesh for the spinning boxes + one for the glowing ground rings.
 import * as THREE from 'three';
 import { canvasTexture } from './particles.js';
+import { flipTexX } from '../tracks/util.js';
 
 const RESPAWN = 6;
 const COLLECT_R = 2.5;
@@ -44,6 +45,7 @@ export class PickupField {
       ctx.shadowBlur = 8;
       ctx.fillText('?', S / 2, S / 2 + 6);
     }));
+    flipTexX(tex); // mirror mode: the 3D view is flipped on screen, the ? reads right
 
     this.boxGeo = new THREE.BoxGeometry(1.3, 1.3, 1.3);
     this.boxMat = new THREE.MeshStandardMaterial({

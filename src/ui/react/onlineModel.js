@@ -10,6 +10,7 @@ import { cleanName, DEFAULT_SETTINGS } from '../storage.js';
 import { PARTS, SLOTS, PAINT_COLORS, PAINT_PRICE, POWER_PRICE, FINISH_IDS, buyCheck, ownsPart, buildFor, stockBuild } from '../../cars/tuning.js';
 import { COSMETICS, COSMETIC_BY_ID, EVENT_LAPS } from '../../online/career.js';
 import { savedDirt, dirtAmount } from '../../cars/dirt.js';
+import { boardIdOf, baseTrackId, isMirrorBoard } from '../../tracks/rules.js';
 
 /** navigator.onLine is false only with no network at all (same test as the multiplayer screens). */
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -37,6 +38,7 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
   /** leaderboard screen */
   const ob = m.ob = {
     trackId: sel.trackId,
+    mirror: false, // the track's mirror board (its own times)
     cls: '',
     row: 0, // highlighted row of the table
     board: null, // the answer being shown, for this track and class
@@ -73,7 +75,8 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
 
   m.loadBoard = async (fresh) => {
     const req = ++ob.req;
-    const { trackId, cls } = ob;
+    const { cls } = ob;
+    const trackId = m.boardId();
     if (isOffline()) {
       ob.loading = false;
       ob.board = null;
@@ -101,7 +104,19 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     bump();
   };
 
+  /** the board on screen: the track's id, or its mirror board ('garden-m') */
+  m.boardId = () => boardIdOf(ob.trackId, !!ob.mirror);
+  m.setBoardMirror = (on) => {
+    on = !!on;
+    if (on === !!ob.mirror) return;
+    ob.mirror = on;
+    ob.board = null;
+    ob.row = 0;
+    ob.msg = '';
+    m.loadBoard();
+  };
   m.openBoards = (trackId) => {
+    if (trackId) { ob.mirror = isMirrorBoard(trackId) && m.mirrorState().open; trackId = baseTrackId(trackId); }
     if (trackId && tracks.some((t) => t.id === trackId)) ob.trackId = trackId;
     else if (!tracks.some((t) => t.id === ob.trackId)) ob.trackId = sel.trackId;
     if (m.askName('boards')) return;
@@ -148,10 +163,10 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     ob.msg = `Loading ${row.you ? 'your' : row.name + "'s"} lap…`;
     ob.msgErr = false;
     bump();
-    const trackId = ob.trackId;
+    const trackId = ob.trackId, mirror = !!ob.mirror;
     const r = await online.ghost(row.lapId);
     ob.busy = false;
-    if (!m.visible || m.current !== 'boards' || ob.trackId !== trackId) { bump(); return; } // the player moved on
+    if (!m.visible || m.current !== 'boards' || ob.trackId !== trackId || !!ob.mirror !== mirror) { bump(); return; } // the player moved on
     if (!r.ok) {
       ob.msg = r.error === 'offline' ? "Can't reach the server. Try again." : r.message;
       ob.msgErr = true;
@@ -162,7 +177,7 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     sel.trackId = trackId;
     sel.mode = 'timetrial';
     store.saveSel();
-    if (h.onStart) h.onStart({ ...m.buildConfig('timetrial'), trackId, ghost: r.ghost });
+    if (h.onStart) h.onStart({ ...m.buildConfig('timetrial'), trackId, mirror: !!ob.mirror, ghost: r.ghost });
   };
 
   // ---------------------------------------------------------------- name

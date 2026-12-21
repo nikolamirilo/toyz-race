@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtTime, isTouch } from '../util.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
+import { MIRROR_SUFFIX } from '../../tracks/rules.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, QUICK_CARS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
 import { powerIconSvg } from '../gameIcons.js';
 import { itemArtSvg } from '../itemArt.js';
@@ -391,11 +392,11 @@ function TrackPicker({ m, tracks, ti, gb }) {
 }
 
 /** Little map of the track's centre line, start marked. */
-function TrackMap({ t }) {
+function TrackMap({ t, mirror = false }) {
   if (!t.outline) return null;
   const [sx, sy] = t.outlineStart || [0, 0];
   return (
-    <svg className="tr-td-map" viewBox="0 0 100 100" aria-hidden="true" key={t.id}>
+    <svg className={cx('tr-td-map', mirror && 'mirror')} viewBox="0 0 100 100" aria-hidden="true" key={t.id}>
       <path d={t.outline} className="o" />
       <path d={t.outline} className="f" />
       <path d={t.outline} className="d" />
@@ -412,6 +413,9 @@ function TrackSelect({ m, kit }) {
   const mode = MODE_ROWS[sel.mode] ? sel.mode : 'race';
   const need = MODE_ROWS[mode];
   const laps = m.curLaps();
+  const mirror = m.mirrorState();
+  const mOn = mirror.open && !!sel.mirror;
+  const bid = t ? (mOn ? t.id + MIRROR_SUFFIX : t.id) : null;
 
   const grid = {
     id: 'grid',
@@ -424,14 +428,19 @@ function TrackSelect({ m, kit }) {
     kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); }, hidden: !need.laps }),
     kit.selector('opp', 'Opponents', { options: () => range(1, MAX_OPPONENTS), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: !need.opponents }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: !need.difficulty, cls: 'tr-diff' }),
+    // mirror mode: every turn goes the other way (own leaderboards); locked until driver level 10
+    kit.selector('mirror', 'Mirror', {
+      options: () => (mirror.open ? [{ value: false, label: 'Off' }, { value: true, label: 'On' }] : [{ value: false, label: 'Locked' }]),
+      get: () => mirror.open && !!sel.mirror, set: (v) => { sel.mirror = !!v; m.store.saveSel(); }, cls: 'tr-mirror-row',
+    }),
   ];
   const go = kit.button('go', need.go, null, m.startRace, 'tr-go');
   const items = [grid, ...rows, go];
   useItems(m, items);
   const gb = m.nav.bind(grid, 0);
-  const bl = t ? records.getBestLap(t.id) : null;
-  const br = t ? records.getBestRace(t.id, laps) : null;
-  const md = t ? m.trackMedal(t.id) : { medal: null, targets: null, best: null };
+  const bl = t ? records.getBestLap(bid) : null;
+  const br = t ? records.getBestRace(bid, laps) : null;
+  const md = t ? m.trackMedal(bid) : { medal: null, targets: null, best: null };
   const feats = t && Array.isArray(t.features) ? t.features.filter((f) => typeof f === 'string' && f).slice(0, 6) : [];
   const fmtTarget = (v) => (v == null ? '—' : fmtTime(v));
   const note = mode === 'elimination' ? (sel.opponents + 1) + ' cars · every few seconds the car in last place is out' : '';
@@ -448,7 +457,7 @@ function TrackSelect({ m, kit }) {
         {t ? (
           <div className="tr-card tr-trkdetail">
             <div className="tr-td-top">
-              <TrackMap t={t} />
+              <TrackMap t={t} mirror={mOn} />
               <div className="tr-td-info">
                 <div className="tr-td-desc">{t.description || ''}</div>
                 {feats.length ? <div className="tr-td-feat">{feats.map((f) => <span className="tr-fchip" key={f}>{f}</span>)}</div> : null}
@@ -469,6 +478,8 @@ function TrackSelect({ m, kit }) {
               </div>
             ) : null}
             {note ? <div className="tr-td-note">{note}</div> : null}
+            {mOn ? <div className="tr-td-note">Mirror: every turn goes the other way. Mirror laps have their own records.</div> : null}
+            {!mirror.open && mode !== 'championship' ? <div className="tr-td-note">{'Mirror tracks: ' + mirror.hint}</div> : null}
           </div>
         ) : null}
         <div className="tr-bottom">
@@ -775,6 +786,11 @@ function Lobby({ m, kit }) {
     kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => mp.lobby.settings.trackId, set: (v) => m.lobbyChange('trackId', v), wrap: true }),
     kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: () => mp.lobby.settings.laps, set: (v) => m.lobbyChange('laps', v) }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => mp.lobby.settings.difficulty, set: (v) => m.lobbyChange('difficulty', v) }),
+    // mirror: the host's choice, for everybody in the room (only offered once the host has it unlocked)
+    kit.selector('mirror', 'Mirror', {
+      options: () => (m.mirrorState().open ? [{ value: false, label: 'Off' }, { value: true, label: 'On' }] : [{ value: false, label: 'Locked' }]),
+      get: () => !!mp.lobby.settings.mirror, set: (v) => m.lobbyChange('mirror', !!v),
+    }),
     kit.selector('bots', 'Bots', {
       options: () => range(0, MAX_SEATS - 1).map((o) => ({ value: o.value, label: o.value ? 'Up to ' + o.value : 'None' })),
       get: () => mp.lobby.settings.bots,
@@ -870,6 +886,7 @@ function Lobby({ m, kit }) {
             <div className="tr-td-meta">
               <div className="tr-meta"><small>Track</small><b>{pub && vote ? 'By vote' : trackName}</b></div>
               <div className="tr-meta"><small>Laps</small><b>{String(st.laps)}</b></div>
+              {st.mirror && !pub ? <div className="tr-meta"><small>Mirror</small><b>On</b></div> : null}
               <div className="tr-meta"><small>Difficulty</small><b>{diffLabel}</b></div>
               <div className="tr-meta"><small>Bots</small><b>{pub ? 'Fill to ' + QUICK_CARS : st.bots ? 'Up to ' + st.bots : 'None'}</b></div>
             </div>

@@ -343,6 +343,8 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 @keyframes tr-flick{50%{filter:brightness(1.35)}}
 .tr-h-map{position:absolute; left:calc(1.4em + var(--sal)); bottom:calc(1.2em + var(--sab)); width:14.5em; height:14.5em; background:rgba(11,15,34,.6); border:.14em solid var(--ink); border-radius:1.1em; overflow:hidden}
 .tr-h-map canvas{position:absolute; inset:0; width:100%; height:100%; display:block; will-change:transform}
+html.tr-mirror .tr-h-map{transform:scaleX(-1)}
+.tr-td-map.mirror{transform:scaleX(-1)} /* mirror mode: the map turns the same way as the flipped view */
 .tr-h-alerts{position:absolute; left:50%; top:31%; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:.6em}
 .tr-h-wrong,.tr-h-jam{transform:skewX(-8deg); display:none; align-items:center; gap:.5em; padding:.3em 1.1em .24em; background:var(--pink); color:#fff; border:.16em solid var(--ink); border-radius:.6em; box-shadow:0 .25em 0 var(--ink); font-size:2em; letter-spacing:.08em; white-space:nowrap}
 .tr-h-wrong.on{display:flex; animation:tr-blink .5s steps(1) infinite}

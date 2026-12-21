@@ -1,5 +1,6 @@
 // Canvas-drawn textures. Every function here is a draw callback factory: (g, w, h) => void.
 // They only run in the browser (see canvasTex in util.js).
+import { textOn } from './util.js';
 
 function speckle(g, w, h, n, colors, s0 = 1, s1 = 3, alpha = 1) {
   g.globalAlpha = alpha;
@@ -510,8 +511,8 @@ export const drawBanner = (text, bg, fg, accent) => (g, w, h) => {
   g.lineWidth = 10; g.strokeStyle = 'rgba(0,0,0,0.55)';
   let fs = h * 0.42;
   while (g.measureText(text).width > w * 0.9 && fs > 10) { fs -= 4; g.font = `900 ${Math.floor(fs)}px "Arial Black", Impact, sans-serif`; }
-  g.strokeText(text, w / 2, h / 2 + 2);
-  g.fillStyle = fg; g.fillText(text, w / 2, h / 2 + 2);
+  textOn(g, 'strokeText', text, w / 2, h / 2 + 2);
+  g.fillStyle = fg; textOn(g, 'fillText', text, w / 2, h / 2 + 2);
 };
 
 export const drawGrass = () => (g, w, h) => {
@@ -650,7 +651,7 @@ export const drawPackages = () => (g, w, h) => {
     g.font = `900 ${fs}px "Arial Black", Impact, sans-serif`;
     while (g.measureText(name).width > s * 0.8) { fs -= 2; g.font = `900 ${fs}px "Arial Black", Impact, sans-serif`; }
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#fff'; g.fillText(name, x + s * 0.5, y + s * 0.175);
+    g.fillStyle = '#fff'; textOn(g, 'fillText', name, x + s * 0.5, y + s * 0.175);
     // plain corner (used by box tops) — bottom-left of the cell in UV space
     g.fillStyle = bg; g.fillRect(x, y + s * 0.88, s * 0.12, s * 0.12);
     g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 4; g.strokeRect(x + 2, y + 2, s - 4, s - 4);
@@ -667,8 +668,8 @@ export const drawNeonText = (text, color) => (g, w, h) => {
   g.font = `900 ${fs}px "Arial Black", Impact, sans-serif`;
   while (g.measureText(text).width > w * 0.82) { fs -= 4; g.font = `900 ${fs}px "Arial Black", Impact, sans-serif`; }
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = color; g.fillText(text, w / 2, h / 2 + 4);
-  g.shadowBlur = 8; g.fillStyle = '#ffffff'; g.globalAlpha = 0.85; g.fillText(text, w / 2, h / 2 + 4);
+  g.fillStyle = color; textOn(g, 'fillText', text, w / 2, h / 2 + 4);
+  g.shadowBlur = 8; g.fillStyle = '#ffffff'; g.globalAlpha = 0.85; textOn(g, 'fillText', text, w / 2, h / 2 + 4);
   g.globalAlpha = 1; g.shadowBlur = 0;
 };
 
@@ -808,5 +809,5 @@ export const drawForkSign = (name, side, bg = '#1c2140', fg = '#ffffff', accent 
   while (g.measureText(text).width > half * 0.62 && fs > 10) { fs -= 2; g.font = `900 ${Math.floor(fs)}px "Arial Black", Impact, sans-serif`; }
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = fg;
-  g.fillText(text, brX + (side > 0 ? half * 0.16 : -half * 0.16), h / 2 + 2);
+  textOn(g, 'fillText', text, brX + (side > 0 ? half * 0.16 : -half * 0.16), h / 2 + 2);
 };

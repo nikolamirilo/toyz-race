@@ -85,6 +85,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   if (!(Number.isInteger(sel.opponents) && sel.opponents >= 1 && sel.opponents <= MAX_OPPONENTS)) sel.opponents = DEFAULT_OPPONENTS;
   if (!DIFFICULTIES.some((d) => d.value === sel.difficulty)) sel.difficulty = DEFAULT_DIFFICULTY;
   if (!sel.paints || typeof sel.paints !== 'object') sel.paints = {};
+  sel.mirror = sel.mirror === true;
 
   // ---- progression (all optional: without `progress` nothing is locked and there are no medals)
   const pg = progress || null;
@@ -332,8 +333,12 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       opponents: mode === 'timetrial' ? 0 : sel.opponents,
       difficulty: sel.difficulty,
       playerName: settings.playerName,
+      mirror: mode !== 'championship' && m.mirrorOn(),
     };
   };
+  /** mirror mode: { open, hint } from the game (driver level), and whether the player picked it */
+  m.mirrorState = () => (h.mirrorState ? h.mirrorState() : { open: false, hint: '' });
+  m.mirrorOn = () => !!sel.mirror && m.mirrorState().open;
 
   m.confirmCar = () => {
     if (carLocked(sel.carId)) {

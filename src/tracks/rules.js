@@ -27,5 +27,15 @@ export const TRACK_RULES = {
   forest: { ruleset: 1, length: 740, goldLap: 23.2 },
 };
 
+// Mirror mode (the same layout, shown flipped with the steering swapped) keeps its own boards and medals: the turns
+// feel new, so the times are not mixed with the normal ones. Each mirror board is the track id + MIRROR_SUFFIX.
+export const MIRROR_SUFFIX = '-m';
+for (const id of Object.keys(TRACK_RULES)) TRACK_RULES[id + MIRROR_SUFFIX] = { ...TRACK_RULES[id] };
+/** the board id of a track, in mirror mode or not */
+export const boardIdOf = (trackId, mirror) => (mirror ? trackId + MIRROR_SUFFIX : trackId);
+/** the track a board id belongs to ('garden-m' -> 'garden') */
+export const baseTrackId = (id) => (String(id).endsWith(MIRROR_SUFFIX) ? String(id).slice(0, -MIRROR_SUFFIX.length) : String(id));
+export const isMirrorBoard = (id) => String(id).endsWith(MIRROR_SUFFIX);
+
 /** Current ruleset of a track, or 0 for a track without an entry (its laps are not sent to a leaderboard). */
 export const rulesetOf = (trackId) => (Object.hasOwn(TRACK_RULES, trackId) ? TRACK_RULES[trackId].ruleset : 0);

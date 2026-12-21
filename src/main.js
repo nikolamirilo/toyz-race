@@ -17,6 +17,8 @@ import { createOnline } from './online/index.js';
 import { createPresence } from './online/presence.js';
 import { looksOnly } from './cars/tuning.js';
 import { createNameTags } from './core/nametags.js';
+import { setTextMirror } from './tracks/util.js';
+import { boardIdOf } from './tracks/rules.js';
 import { REACTIONS, reactionKey } from './ui/reactions.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
@@ -106,6 +108,8 @@ const game = {
   track: null,
   race: null,
   config: null,
+  mirror: false, // mirror mode: the view flipped on screen and the steering swapped (applyMirror)
+  boardId: null, // the track id for laps, records and ghosts ('garden', or 'garden-m' in mirror mode)
   championship: null, // { round, order: [trackId], points: Map(name -> {points,isPlayer}) }
   preview: { screen: 'title', carId: CARS[0].id, trackId: TRACKS[0].id },
   previewCar: null,
@@ -304,6 +308,19 @@ function endRace() {
   }
 }
 
+/**
+ * Mirror mode: the race runs on the normal track, but the 3D view is flipped on screen and the steering is swapped,
+ * so every turn goes the other way. Words on signs and labels are drawn pre-flipped (tracks/util.js setTextMirror).
+ */
+const MIRROR_LEVEL = 10, MIRROR_RACES = 25;
+function applyMirror(on) {
+  on = !!on;
+  game.mirror = on;
+  setTextMirror(on);
+  renderer.domElement.style.transform = on ? 'scaleX(-1)' : '';
+  document.documentElement.classList.toggle('tr-mirror', on);
+}
+
 function startRace(config) {
   clearTimeout(game.pendingTrackTimer);
   clearPreviewCar();
@@ -311,6 +328,8 @@ function startRace(config) {
   camera.clearViewOffset();
   game.config = config;
   const track = loadTrack(config.trackId);
+  applyMirror(!!config.mirror);
+  game.boardId = boardIdOf(track.id, game.mirror); // laps, records and ghosts of mirror races are kept apart
   const networked = !!config.net;
   const mode = !networked && ['timetrial', 'elimination'].includes(config.mode) ? config.mode : 'race';
   const timetrial = mode === 'timetrial';
@@ -350,7 +369,7 @@ function startRace(config) {
   skids.clear();
   trails.clear();
   // a lap picked on a leaderboard (config.ghost) is raced instead of the player's own best
-  ghosts.begin(track.id, timetrial && game.ghostOn !== false, timetrial ? config.ghost : null);
+  ghosts.begin(game.boardId, timetrial && game.ghostOn !== false, timetrial ? config.ghost : null);
   game.ghostDelta = null;
   game.darkUntil = 0;
   game.darkVis = 0;
@@ -485,7 +504,7 @@ function sideKick(car, amount) {
 }
 
 function wireRace(race) {
-  const trackId = game.track.id;
+  const trackId = game.boardId || game.track.id;
   const me = (car) => car === race.player;
   race.on('countdown', (n) => { ui.showCountdown(String(n)); audio.play('count'); });
   race.on('go', () => {
@@ -926,9 +945,9 @@ function onRaceOver(standings) {
   const me = standings.find((s) => s.isPlayer);
   let newRecord = !!game.newRecord;
   if (me && me.finished && me.finishTime > 0 && isFinite(me.finishTime) && cfg.mode !== 'championship' && !mp.active) {
-    const prev = ui.records.getBestRace(game.track.id, cfg.laps);
+    const prev = ui.records.getBestRace(game.boardId, cfg.laps);
     if (!prev || me.finishTime < prev) {
-      ui.records.setBestRace(game.track.id, cfg.laps, me.finishTime);
+      ui.records.setBestRace(game.boardId, cfg.laps, me.finishTime);
       newRecord = true;
     }
   }
@@ -956,7 +975,7 @@ function onRaceOver(standings) {
     score = me.score != null ? me.score : info.score != null ? info.score : null;
     try {
       prog = progress.record({
-        mode: game.mode, trackId: game.track.id, carId: cfg.carId, position: me.position, total: standings.length,
+        mode: game.mode, trackId: game.boardId, carId: cfg.carId, position: me.position, total: standings.length,
         finished: !!me.finished || game.mode === 'elimination', bestLap: info.bestLap, score: score || 0,
         championshipWon: !!(championship && championship.final && championship.table[0] && championship.table[0].isPlayer),
       });
@@ -1035,6 +1054,7 @@ function startChampionshipRound() {
 
 function toMenu(screen = 'title', opts) {
   endRace();
+  applyMirror(false);
   ui.setChat(null);
   game.overlay = false;
   game.championship = null;
@@ -1139,6 +1159,7 @@ function mpStart(settings) {
   const opponents = Math.min(11, remotes.length + Math.max(0, mp.settings.bots | 0)); // 12 cars at most (MAX_CARS in race-core)
   const cfg = {
     mode: 'race', trackId: mp.settings.trackId, laps: mp.settings.laps, difficulty: mp.settings.difficulty,
+    mirror: !isPublic() && !!mp.settings.mirror, // (a private room's choice; public rooms race the normal tracks)
     carId: (me.meta && me.meta.carId) || CARS[0].id, playerName: me.name || 'Host', opponents,
     net: { role: 'host', localId: net.id, remotes },
   };
@@ -1153,7 +1174,7 @@ function mpStart(settings) {
 /** host: the 'start' message for the running race. Somebody who is not in its roster spectates it. */
 function startMsg() {
   const cfg = game.config;
-  return { trackId: cfg.trackId, laps: cfg.laps, difficulty: cfg.difficulty, roster: game.race.getRoster() };
+  return { trackId: cfg.trackId, laps: cfg.laps, difficulty: cfg.difficulty, mirror: !!cfg.mirror, roster: game.race.getRoster() };
 }
 
 // ---- Quick race (public rooms) and the vote for the next track
@@ -1310,7 +1331,7 @@ if (MULTIPLAYER) {
       const mine = data.roster.find((r) => r.netId === net.id);
       if (!mine && game.state !== 'menu') return; // already racing / on the results: a stray copy
       startRace({
-        mode: 'race', trackId: data.trackId, laps: data.laps, difficulty: data.difficulty, carId: mine ? mine.carId : CARS[0].id,
+        mode: 'race', trackId: data.trackId, laps: data.laps, difficulty: data.difficulty, mirror: data.mirror === true, carId: mine ? mine.carId : CARS[0].id,
         playerName: mine ? mine.name : 'Spectator', opponents: data.roster.length - 1,
         net: { role: 'client', localId: net.id, roster: data.roster },
       });
@@ -1470,6 +1491,13 @@ const ui = createUI(document.getElementById('ui-root'), {
       }
     },
     onPreview,
+    /** mirror mode opens at driver level 10 (online), or after MIRROR_RACES single-player races without an account */
+    mirrorState() {
+      const c = ONLINE && online.profile ? online.careerInfo : null;
+      const level = c && c.level ? c.level.level | 0 : 0;
+      const open = progress.unlockAll || level >= MIRROR_LEVEL || (!c && progress.races >= MIRROR_RACES);
+      return { open, hint: c ? `Reach driver level ${MIRROR_LEVEL}` : `Finish ${MIRROR_RACES} races (${Math.min(progress.races, MIRROR_RACES)}/${MIRROR_RACES})` };
+    },
     /** the garage's Wash: the saved dirt goes, and the preview car is washed on screen */
     onWash(carId) {
       saveDirt(carId, null);
@@ -1483,7 +1511,7 @@ const ui = createUI(document.getElementById('ui-root'), {
       else startRace(game.config);
     },
     onQuit() { mpLeave(); toMenu('main'); },
-    onLeaderboard() { if (ONLINE && !mp.active) toMenu('boards', { trackId: game.track ? game.track.id : undefined }); },
+    onLeaderboard() { if (ONLINE && !mp.active) toMenu('boards', { trackId: game.track ? game.boardId || game.track.id : undefined }); },
     onMpHost({ playerName, carId }) { mpEnter(net.host({ name: playerName || 'Host', meta: mpMeta(carId), auth: mpAuth() })); },
     onMpQuick({ playerName, carId, mode }) {
       mpEnter(net.quick({ name: playerName || 'Player', meta: mpMeta(carId), auth: mpAuth(), mode }));
@@ -1551,7 +1579,7 @@ if (ONLINE) {
   let shownAt = 0;
   online.onChange(() => {
     if (game.state !== 'racing' || game.mode !== 'timetrial' || !game.track) return;
-    const r = online.lapResult(game.track.id);
+    const r = online.lapResult(game.boardId || game.track.id);
     if (!r || r.at === shownAt) return;
     shownAt = r.at;
     if ('rejected' in r || !r.kept || r.rank == null || r.bestMs !== r.lapMs) return;
@@ -1802,12 +1830,12 @@ function updateUltFx(race) {
     _um.set(p.x, p.y + 1.9, p.z).applyMatrix4(camera.matrixWorldInverse);
     if (_um.z > -0.5) {
       // behind the camera: an arrow on the bottom edge, left or right by where it is, pointing down that way
-      const ux = _um.x / (Math.abs(_um.x) + Math.abs(_um.z) + 1e-3);
+      const ux = (game.mirror ? -_um.x : _um.x) / (Math.abs(_um.x) + Math.abs(_um.z) + 1e-3);
       list.push({ x: 0.5 + ux * 0.24, y: 0.9, color: m.color, edge: true, a: Math.atan2(1, ux * 1.4) }); // (clear of the minimap and the speedometer)
       continue;
     }
     _um.applyMatrix4(camera.projectionMatrix); // x, y: NDC (the depth mapping does not matter here)
-    const sx = (_um.x + 1) / 2, sy = (1 - _um.y) / 2;
+    const sx = ((game.mirror ? -_um.x : _um.x) + 1) / 2, sy = (1 - _um.y) / 2;
     if (sx > 0.05 && sx < 0.95 && sy > 0.1 && sy < 0.92) { list.push({ x: sx, y: sy, color: m.color, edge: false, a: 0 }); continue; }
     // ahead but off screen: an arrow on that edge, pointing at it
     const dx = sx - 0.5, dy = sy - 0.5;
@@ -1900,6 +1928,7 @@ function frame(now) {
       if (touch.fire) controls.fire = true;
       if (touch.special) controls.special = true;
     }
+    if (game.mirror) controls.steer = -controls.steer; // the view is flipped: left on screen is right on the track
     const padFire = !!(controls.fire || controls.special);
     if (game.state === 'results' || game.overlay) {
       controls.throttle = 0; controls.steer = 0; controls.handbrake = false; controls.fire = false; controls.special = false;

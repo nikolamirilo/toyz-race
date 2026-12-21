@@ -127,7 +127,8 @@ await test('refuses short, long, odd, mixed-alphabet, reserved and rude names', 
 
 console.log('\nTrack rules');
 await test('every track has rules, and the lengths match the built tracks', () => {
-  assert.deepEqual(Object.keys(TRACK_RULES).sort(), TRACKS.map((t) => t.id).sort());
+  assert.deepEqual(Object.keys(TRACK_RULES).sort(), TRACKS.flatMap((t) => [t.id, t.id + '-m']).sort());
+  for (const t of TRACKS) assert.deepEqual(TRACK_RULES[t.id + '-m'], TRACK_RULES[t.id], `${t.id}: the mirror board has the same rules`);
   for (const t of TRACKS) {
     const track = buildTrack(t.id);
     const r = TRACK_RULES[t.id];

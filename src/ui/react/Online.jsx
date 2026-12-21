@@ -39,6 +39,8 @@ export function Boards({ m, kit }) {
 
   const track = kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => m.ob.trackId, set: m.setBoardTrack, wrap: true });
   const cls = kit.selector('class', 'Cars', { options: () => BOARD_CLASSES, get: () => m.ob.cls, set: m.setBoardClass, wrap: true });
+  // the mirror boards (own times), once mirror mode is unlocked
+  const mir = kit.selector('mirror', 'Mirror', { options: () => [{ value: false, label: 'Off' }, { value: true, label: 'On' }], get: () => !!m.ob.mirror, set: m.setBoardMirror, hidden: !m.mirrorState().open });
   const table = {
     id: 'table',
     up: () => { if (m.ob.row <= 0) return false; m.setBoardRow(m.ob.row - 1); return true; },
@@ -54,9 +56,9 @@ export function Boards({ m, kit }) {
   back.click = () => { m.sound('ui-back'); m.backs.boards(); };
   prof.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
   back.left = () => { m.nav.focus(m.nav.indexOf('profile')); return true; };
-  const items = [track, cls, table, go, prof, back];
+  const items = [track, cls, mir, table, go, prof, back];
   useItems(m, items);
-  const tb = m.nav.bind(table, 2);
+  const tb = m.nav.bind(table, 3);
 
   // keep the highlighted row in view (the card scrolls on a small screen)
   const curRef = useRef(null);
@@ -65,7 +67,7 @@ export function Boards({ m, kit }) {
     if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest' }); } catch (e) { /* old browser */ } }
   }, [ob.row, board]);
 
-  const pending = online.pending(ob.trackId);
+  const pending = online.pending(m.boardId());
   let status;
   if (ob.msg) status = <span className={ob.msgErr ? 'err' : ''}>{ob.msgErr ? '⚠ ' : ''}{ob.msg}</span>;
   else if (!profile) status = <span>Choose a name to put your Time Trial laps on the boards.</span>;
@@ -82,9 +84,10 @@ export function Boards({ m, kit }) {
           <span className="tr-chip">Time Trial</span>
         </div>
         <div className="tr-rows tr-cells tr-pair tr-bd-pick"><Item it={track} i={0} nav={m.nav} /><Item it={cls} i={1} nav={m.nav} /></div>
+        {mir.hidden ? null : <div className="tr-rows tr-cells tr-bd-pick"><Item it={mir} i={2} nav={m.nav} /></div>}
         <div className={cx('tr-card tr-bd-card', tb.focused && 'tr-focus')} onMouseEnter={tb.onMouseEnter} onClick={tb.onClick}>
           {rows.length ? (
-            <table className="tr-table tr-bd-table" key={ob.trackId + '|' + ob.cls}>
+            <table className="tr-table tr-bd-table" key={ob.trackId + '|' + ob.cls + '|' + (ob.mirror ? 'm' : '')}>
               <thead><tr><th>Pos</th><th>Driver</th><th className="c">Car</th><th className="r">Best lap</th></tr></thead>
               <tbody>
                 {rows.map((e, i) => {
