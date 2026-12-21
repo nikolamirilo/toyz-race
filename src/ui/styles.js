@@ -281,11 +281,25 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-h-pos.p1 .tr-h-posn{color:var(--yellow)}
 .tr-h-post{font-size:1.7em; color:var(--cream); opacity:.95; padding-bottom:.1em}
 .tr-h-pos.pop .tr-h-posn{animation:tr-pop .35s cubic-bezier(.2,1.6,.4,1)}
+/* place gained / lost: an arrow beside the number that pops in and fades */
+.tr-h-posd{align-self:center; width:1.5em; height:1.7em; opacity:0; filter:drop-shadow(.08em .1em 0 var(--ink))}
+.tr-h-posd.up{background:#3fe07a; clip-path:polygon(50% 0,100% 55%,68% 55%,68% 100%,32% 100%,32% 55%,0 55%)}
+.tr-h-posd.down{background:#ff4d5e; clip-path:polygon(32% 0,68% 0,68% 45%,100% 45%,50% 100%,0 45%,32% 45%)}
+.tr-h-posd.run{animation:tr-posd 1.3s ease-out both}
+@keyframes tr-posd{0%{opacity:0; transform:translateY(.5em) scale(.6)}15%{opacity:1; transform:none}70%{opacity:1}100%{opacity:0; transform:translateY(-.3em)}}
+.tr-h-posd.down.run{animation-name:tr-posdd}
+@keyframes tr-posdd{0%{opacity:0; transform:translateY(-.5em) scale(.6)}15%{opacity:1; transform:none}70%{opacity:1}100%{opacity:0; transform:translateY(.3em)}}
 @keyframes tr-pop{0%{transform:scale(1.5)}100%{transform:scale(1)}}
 .tr-h-lap{position:absolute; left:calc(1.7em + var(--sal)); top:calc(7.6em + var(--sat)); display:flex; align-items:baseline; gap:.5em; padding:.3em .9em .26em .8em; background:rgba(11,15,34,.72); border:.14em solid var(--ink); border-radius:.6em; transform:skewX(-8deg)}
 .tr-h-lap small{font-size:.8em; letter-spacing:.14em; color:var(--yellow)}
 .tr-h-lap b{font-size:1.5em; font-variant-numeric:tabular-nums}
 .tr-h-lap.final{background:var(--orange)}
+/* the gap to the best lap so far, for a few seconds after each lap */
+.tr-h-lapd{font-style:normal; font-weight:800; font-size:1.05em; font-variant-numeric:tabular-nums; padding:.05em .4em; border-radius:.35em; display:none}
+.tr-h-lapd.ahead{display:inline-block; background:#1f9d55; color:#fff}
+.tr-h-lapd.behind{display:inline-block; background:#c9303e; color:#fff}
+.tr-h-lapd.run{animation:tr-lapd 3.2s ease-out both}
+@keyframes tr-lapd{0%{opacity:0; transform:scale(.6)}8%{opacity:1; transform:scale(1.1)}14%{transform:none}85%{opacity:1}100%{opacity:0}}
 .tr-h-lap.final small{color:var(--ink)}
 .tr-h-times{position:absolute; right:calc(1.4em + var(--sar)); top:calc(1.1em + var(--sat)); display:grid; grid-template-columns:auto auto; gap:.12em .8em; align-items:baseline; padding:.55em .95em .5em; background:rgba(11,15,34,.72); border:.14em solid var(--ink); border-radius:.7em; font-variant-numeric:tabular-nums}
 .tr-h-times small{font-size:.7em; letter-spacing:.14em; color:var(--muted); text-align:right}

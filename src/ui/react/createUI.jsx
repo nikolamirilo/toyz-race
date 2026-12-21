@@ -221,6 +221,8 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     ultiHit(who, name, color, ms) { hud.ultiHit(who, name, color, ms); },
     /** what the player's ultimate did, e.g. ('Black Hole', 'caught 3 cars'), under the banner */
     ultiResult(name, text, color, iconSvg, ms) { hud.ultiResult(name, text, color, iconSvg, ms); },
+    /** a lap done: seconds ahead (negative) or behind (positive) of the best lap so far; null hides it */
+    lapDelta(sec) { hud.lapDelta(sec); },
     /** markers on the cars the player's ultimate hit: [{ x, y (0..1 of the screen), color, edge, a (rad) }] */
     ultiMarks(list) { hud.ultiMarks(list); },
     ticker(parts) { hud.ticker(parts); },

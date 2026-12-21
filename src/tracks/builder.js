@@ -1857,7 +1857,7 @@ export function createTrack(def) {
     // sample(t, out, branch) follows branch `branch` where t lies in its range; project() reports .branch
     branches: ctx.branches.map((B) => ({
       index: B.index, name: B.name, t0: B.t0, t1: B.t1, length: B.L, span: B.span, halfWidth: B.maxHW,
-      side: B.side, sideOut: B.sideOut, kind: B.def.kind || 'alt',
+      side: B.side, sideOut: B.sideOut, kind: B.def.kind || 'alt', road: B.def.road && B.def.road.style || null,
       tSplit: B.tSplit, tJoin: B.tJoin, // (racing t where the two road surfaces part / meet again)
     })),
     update(dt, time) {

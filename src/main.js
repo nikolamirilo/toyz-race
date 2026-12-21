@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TRACKS, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh, setCarDetail, setCarShadows, refreshCarMaterials } from './cars/index.js';
+import { addDirt, rinseDirt, getDirt, setDirt, savedDirt, saveDirt } from './cars/dirt.js';
 import { createWheelBatch } from './cars/wheelbatch.js';
 import { NITRO_COLORS } from './cars/car.js';
 import { ITEMS, Race } from './race/index.js';
@@ -255,6 +256,7 @@ function ensurePreviewCar(carId, paintId, build) {
   const slot = game.track.startGrid[0];
   mesh.position.copy(slot.pos);
   mesh.rotation.y = slot.heading;
+  if (ONLINE) setDirt(mesh, savedDirt(carId)); // the garage is where it gets washed (offline builds have none)
   scene.add(mesh);
   game.previewCar = mesh;
   game.previewCarId = key;
@@ -341,6 +343,7 @@ function startRace(config) {
   ultFx.run = null; ultFx.marks.length = 0; if (ui.ultiMarks) ui.ultiMarks(null);
   game.photoAt = 0;
   applyLooks(race);
+  if (ONLINE) setDirt(race.player.mesh, savedDirt(config.carId)); // as dirty as it was left, until washed in the garage
   game.paint = paint;
   if (track.setHazardsEnabled) track.setHazardsEnabled(!timetrial && !networked);
   if (track.setHazardTime) track.setHazardTime(race.clock || 0);
@@ -492,9 +495,14 @@ function wireRace(race) {
     const rival = ghosts.rival;
     if (rival && rival.name) setTimeout(() => popup(`${String(rival.name).toUpperCase()}'S GHOST  ${fmtTime(rival.lap)}`, { kind: 'bonus' }), 1100);
   });
+  let bestSoFar = null; // the player's best lap of this race before the one just done
   race.on('lap', (car, lapNumber, lapTime, isBest) => {
     if (car !== race.player) return;
     audio.play('lap');
+    if (lapTime > 1) {
+      if (bestSoFar != null) ui.lapDelta(lapTime - bestSoFar);
+      if (bestSoFar == null || lapTime < bestSoFar) bestSoFar = lapTime;
+    }
     if (game.mode === 'timetrial') {
       const p = game.paint;
       const cp = car.build && car.build.paint; // a custom paint from the garage wins over the car's paint jobs
@@ -549,6 +557,8 @@ function wireRace(race) {
     if (car === race.player && THROWN_KICK[item]) { gameCam.punch(THROWN_KICK[item] * 0.5); gameCam.addShake(THROWN_KICK[item] * 0.5); } // a kick on launch
   });
   race.on('hit', (car, itemId) => {
+    const dh = DIRT_HITS[itemId];
+    if (dh && car.mesh) addDirt(car.mesh, dh[0], dh[1]);
     const v = distVolume(car);
     if (v > 0.05) audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: v });
     if (car === race.player) {
@@ -902,6 +912,7 @@ function onRaceOver(standings) {
   const race = game.race;
   standings = standings || race.standings();
   game.state = 'results';
+  if (ONLINE && race.player && race.player.def) saveDirt(race.player.def.id, getDirt(race.player.mesh)); // washed in the garage
   input.capture = false;
   ui.hidePause();
   ui.hideHUD();
@@ -1459,6 +1470,12 @@ const ui = createUI(document.getElementById('ui-root'), {
       }
     },
     onPreview,
+    /** the garage's Wash: the saved dirt goes, and the preview car is washed on screen */
+    onWash(carId) {
+      saveDirt(carId, null);
+      if (game.previewCar && game.previewCar.userData.carId === carId) game.washing = { mesh: game.previewCar, from: getDirt(game.previewCar), t: 0 };
+      play('ui-select');
+    },
     onResume: resume,
     onRestart() {
       if (!game.config || mp.active) return;
@@ -1650,6 +1667,29 @@ function nitroUp(c, lvl) {
   haptics.pulse(lvl >= 3 ? 0.7 : 0.5, 90);
 }
 
+// dirt on the cars (cars/dirt.js): mud and sand from the ground under the wheels, a rinse in puddles, rain spray
+const DIRT_ROADS = { dirt: 0.07, gravel: 0.05, sand: 0.08, mud: 0.12 };
+function dirtStep(c, dt) {
+  if (!c.mesh || !c.onGround) return;
+  const v = Math.abs(c.speed);
+  if (v < 3) return;
+  const k = Math.min(1, v / 20) * dt;
+  const sf = c.surface && c.surface.kind;
+  if (sf === 'spill') { rinseDirt(c.mesh, 0.12 * k); return; }
+  if (sf === 'mud') addDirt(c.mesh, 'mud', 0.2 * k);
+  else if (sf === 'sand') addDirt(c.mesh, 'sand', 0.16 * k);
+  else if (sf === 'grass') addDirt(c.mesh, 'mud', 0.035 * k);
+  else if (c.offTrack) addDirt(c.mesh, 'sand', 0.05 * k);
+  else if (c.branch >= 0 && game.track && game.track.branches) {
+    const B = game.track.branches[c.branch], rate = B && DIRT_ROADS[B.road];
+    if (rate) addDirt(c.mesh, B.road === 'mud' ? 'mud' : 'sand', rate * k);
+  }
+  if (game.conditions === 'rain') addDirt(c.mesh, 'mud', 0.008 * k);
+}
+// hits that leave a mark: soot from blasts and fire, black from oil, mud from a mud power
+const DIRT_HITS = { rocket: ['soot', 0.22], firecracker: ['soot', 0.12], tickbomb: ['soot', 0.3], pulse: ['soot', 0.06], glue: ['soot', 0.18],
+  scorchmarks: ['soot', 0.25], mudfling: ['mud', 0.3], blackhole: ['soot', 0.1], earthquake: ['sand', 0.15], bigpaw: ['sand', 0.12] };
+
 function updateCarFx(race, dt) {
   for (const c of race.cars) {
     if (c.mesh && c.mesh.visible === false) { skids.track(c, 0); trails.emit(c, 0, 0, dt); continue; }
@@ -1667,6 +1707,7 @@ function updateCarFx(race, dt) {
       if (c.onGround && Math.abs(c.speed) > 2) { mark = Math.max(mark, 0.5 + 0.5 * Math.min(1, c._oily)); markCol = 0x060607; }
     }
     skids.track(c, mark, markCol);
+    if (game.state === 'racing') dirtStep(c, dt);
     let str = 0, col = c.lookTrail || TRAIL_COLORS.boost;
     const lvl = c.boostTime > 0 ? c.boostLevel | 0 : 0;
     if (lvl >= 2 && lvl > (c._nitroSeen | 0)) nitroUp(c, lvl); // a nitro on a nitro: the next level
@@ -1948,6 +1989,14 @@ function frame(now) {
       // the garage shows the parts being looked at; everywhere else the car wears what is fitted
       const build = game.preview.screen === 'garage' && game.preview.build ? game.preview.build : myBuild(pc, false);
       ensurePreviewCar(pc, mpScreen ? null : game.preview.paintId || progress.getPaint(pc), build);
+      if (game.washing && game.washing.mesh === game.previewCar) {
+        // the wash: the dirt fades off over a second
+        const w8 = game.washing;
+        w8.t += dt;
+        const k = Math.max(0, 1 - w8.t / 1.1);
+        setDirt(w8.mesh, { mud: w8.from.mud * k, sand: w8.from.sand * k, soot: w8.from.soot * k });
+        if (k <= 0) game.washing = null;
+      }
       const p = game.previewCar.position;
       focusSun(p);
       gameCam.orbit(p, dt, { radius: 5.6, height: 1.7, speed: 0.6, lookY: 0.45 });
@@ -2087,7 +2136,7 @@ renderer.init().then(boot, (e) => {
 // Debug handle for automated testing.
 window.__game = {
   game, net, mp, gfx, perf, frameCap, wheelBatch, progress, ghosts, online, skids, trails, timeFx, haptics, mpEnter, mpStart, ui, audio, renderer, scene, camera,
-  startRace, toMenu, TRACKS, CARS, ITEMS,
+  startRace, toMenu, TRACKS, CARS, ITEMS, dirt: { setDirt, addDirt, getDirt },
   // the glTF model loader (core/models.ts), as a lazy chunk until the game itself places models
   loadModels: () => import('./core/models.ts'),
 };

@@ -50,6 +50,8 @@ export function createHUD(node, fx) {
   }
   const q = (s) => node.querySelector(s);
   const posEl = q('.tr-h-pos');
+  const posdEl = q('.tr-h-posd');
+  const lapdEl = q('.tr-h-lapd');
   const lapEl = q('.tr-h-lap');
   const itemEl = q('.tr-h-item');
   const speedEl = q('.tr-h-speed');
@@ -370,7 +372,15 @@ export function createHUD(node, fx) {
         if (setText('posn', String(d.position))) {
           text.poss.data = ordinalSuffix(d.position);
           posEl.classList.toggle('p1', d.position === 1);
-          if (last.posInit) retrigger(posEl, 'pop');
+          if (last.posInit) {
+            retrigger(posEl, 'pop');
+            // a place gained or lost: a green arrow up / a red one down beside the number
+            if (posdEl && last.posVal != null && d.position !== last.posVal) {
+              posdEl.className = 'tr-h-posd ' + (d.position < last.posVal ? 'up' : 'down');
+              retrigger(posdEl, 'run');
+            }
+          }
+          last.posVal = d.position;
           last.posInit = true;
         }
         setText('post', '/ ' + total);
@@ -613,6 +623,16 @@ export function createHUD(node, fx) {
     uwarnEl.classList.add('hit');
   }
   /** under the caster's banner: what the ultimate did ("Black Hole · caught 3 cars"); calling again updates it */
+  /** a lap done: how far ahead (negative, green) or behind (positive, red) of the best lap so far, beside LAP */
+  function lapDelta(sec) {
+    if (!lapdEl) return;
+    if (sec == null || !Number.isFinite(sec)) { lapdEl.className = 'tr-h-lapd'; return; }
+    const a = Math.abs(sec);
+    lapdEl.textContent = (sec < 0 ? '-' : '+') + (a >= 60 ? fmtTime(a) : a.toFixed(2));
+    lapdEl.className = 'tr-h-lapd ' + (sec < 0 ? 'ahead' : 'behind');
+    retrigger(lapdEl, 'run');
+  }
+
   function ultiResult(name, text, color, iconSvg, ms) {
     if (!uresEl) return;
     uresEl.style.setProperty('--uc', hex(color));
@@ -731,6 +751,7 @@ export function createHUD(node, fx) {
     ultiWarn,
     ultiHit,
     ultiResult,
+    lapDelta,
     ultiMarks,
     ticker,
     replayLabel,

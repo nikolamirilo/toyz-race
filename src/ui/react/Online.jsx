@@ -153,7 +153,10 @@ export function Garage({ m, kit }) {
   });
   const back = kit.button('back', 'Back', null, () => m.backs.garage(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.garage(); };
-  const items = [carRow, ...rows, back];
+  // a dirty car (mud, sand, soot from its races) gets a Wash
+  const dirt = m.garageDirt();
+  const wash = dirt >= 0.02 ? kit.button('wash', 'Wash the car', null, () => m.washCar(), 'tr-small tr-gg-wash') : null;
+  const items = [carRow, ...rows, ...(wash ? [wash] : []), back];
   useItems(m, items);
   const focused = items[m.nav.index];
   const fRow = focused && focused.id !== 'car' && focused.id !== 'back' ? focused.id : null;
@@ -213,7 +216,10 @@ export function Garage({ m, kit }) {
               : powerCar && powerCar.power ? powerCar.power.description || ''
                 : fRow ? 'Parts count in races, championships, elimination and multiplayer. Time Trial uses the stock car, with your paint.' : ''}
         </div>
-        <div className="tr-pf-foot"><Item it={back} i={items.length - 1} nav={m.nav} /></div>
+        <div className="tr-pf-foot">
+          {wash ? <Item it={wash} i={items.length - 2} nav={m.nav} /> : null}
+          <Item it={back} i={items.length - 1} nav={m.nav} />
+        </div>
       </div>
       <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Try on'], [['ENTER'], 'Buy / fit · or tap the price'], [['ESC'], 'Back']]} />
     </div>

@@ -17,8 +17,9 @@ export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ funct
         <div className="tr-h-pos">
           <span className="tr-h-posn"><span data-r="posn">1</span><sup data-r="poss">st</sup></span>
           <span className="tr-h-post tr-st" data-r="post">/ 8</span>
+          <i className="tr-h-posd" />
         </div>
-        <div className="tr-h-lap"><small>LAP</small><b data-r="lap">1 / 3</b></div>
+        <div className="tr-h-lap"><small>LAP</small><b data-r="lap">1 / 3</b><em className="tr-h-lapd" /></div>
         {/* stunt mode (timeLeft != null): the score takes the place of position + lap */}
         <div className="tr-h-score"><small>SCORE</small><b data-r="score">0</b></div>
         <div className="tr-h-top">
