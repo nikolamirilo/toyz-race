@@ -245,7 +245,12 @@ export class RaceCore {
     let pool = shuffle(defs.filter((c) => !taken.has(c.id)).map((c) => c.id), rnd);
     if (!pool.length) pool = shuffle(defs.filter((c) => c.id !== pid).map((c) => c.id), rnd);
     if (!pool.length) pool = [pid];
-    const names = shuffle(DRIVER_NAMES.slice(), rnd);
+    let names = shuffle(DRIVER_NAMES.slice(), rnd);
+    // (a cup keeps its bots: the names of the races before come first, in their order)
+    if (Array.isArray(opts.botNames) && opts.botNames.length) {
+      const keep = opts.botNames.filter((n) => typeof n === 'string' && n).slice(0, 11);
+      names = keep.concat(names.filter((n) => !keep.includes(n)));
+    }
     const lvl = this._lvl;
     const base = lvl.skill;
     for (let i = 0; i < nBots; i++) {

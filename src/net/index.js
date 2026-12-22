@@ -391,6 +391,13 @@ export function createNet(opts = {}) {
               career: m.career && typeof m.career === 'object' ? m.career : null, rank: m.rank && typeof m.rank === 'object' ? m.rank : null,
             });
             break;
+          case 'cup':
+            // a race of the weekend cup was counted: the table, and after the last race what it won this player
+            emit('cup', {
+              final: !!m.final, race: m.race | 0, standings: Array.isArray(m.standings) ? m.standings : [],
+              you: m.you && typeof m.you === 'object' ? m.you : null,
+            });
+            break;
           default:
         }
       };

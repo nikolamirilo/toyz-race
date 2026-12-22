@@ -65,6 +65,8 @@ export interface RaceOptions {
   net?: NetRaceConfig | null;
   /** overrides of the cars module (tests) */
   deps?: Partial<RaceDeps>;
+  /** bot names to use first, in order (a cup keeps its bots from race to race); the rest come from the shuffled list */
+  botNames?: string[];
 }
 
 /** What the race needs from the cars module (src/cars/index.js). */

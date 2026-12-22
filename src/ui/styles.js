@@ -809,6 +809,32 @@ html.tr-touch .tr-ph-st{width:44px; height:44px}
 .tr-vote-go{margin:.5em .2em 0; font-weight:800; text-transform:uppercase; letter-spacing:.1em; font-size:.8em; animation:tr-pulse .9s ease-in-out infinite}
 .tr-vote-t{font-variant-numeric:tabular-nums}
 .tr-res-vote{margin-top:.6em}
+/* the weekend cup in a public room: its tracks, the table so far, the trophy at the end */
+.tr-cup-card h3 span:first-child{display:flex; align-items:baseline; gap:.8em; min-width:0}
+.tr-cup-card h3 small{font-size:.9em; font-weight:700; letter-spacing:.05em; color:var(--muted); text-transform:none; white-space:nowrap}
+.tr-cup-tracks{display:flex; gap:.4em; margin:0 .1em .45em}
+.tr-cup-trk{flex:1 1 0; min-width:0; display:flex; align-items:center; gap:.45em; padding:.34em .55em; border-radius:.5em; background:rgba(255,255,255,.05); border:.08em solid rgba(255,255,255,.09); font-weight:700; font-size:.82em; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.tr-cup-trk i{flex:none; font-style:normal; font-weight:800; font-size:.86em; width:1.5em; height:1.5em; display:grid; place-items:center; border-radius:50%; background:rgba(255,255,255,.1)}
+.tr-cup-trk.done{opacity:.5; text-decoration:line-through}
+.tr-cup-trk.next{color:var(--cream); border-color:var(--orange); background:rgba(255,107,26,.14)}
+.tr-cup-trk.next i{background:var(--orange); color:#1a1206}
+.tr-cup-rows{display:flex; flex-wrap:wrap; gap:.35em .4em; margin:0 .1em}
+.tr-cup-row{display:flex; align-items:center; gap:.45em; padding:.26em .6em .26em .32em; border-radius:2em; background:rgba(255,255,255,.06); font-size:.82em; max-width:100%}
+.tr-cup-row i{flex:none; font-style:normal; font-weight:800; font-size:.86em; min-width:1.55em; height:1.55em; padding:0 .2em; display:grid; place-items:center; border-radius:1em; background:rgba(255,255,255,.12); color:var(--cream)}
+.tr-cup-row.p1 i{background:#ffd23f; color:#1a1206}
+.tr-cup-row.p2 i{background:#cfd6e4; color:#1a1206}
+.tr-cup-row.p3 i{background:#e0975a; color:#1a1206}
+.tr-cup-row b{font-weight:700; color:var(--cream); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:9em}
+.tr-cup-row em{font-style:normal; font-weight:800; color:var(--muted); font-variant-numeric:tabular-nums}
+.tr-cup-row.you{background:rgba(255,107,26,.2); box-shadow:inset 0 0 0 .08em var(--orange)}
+.tr-cup-row.you em{color:var(--orange)}
+.tr-cup-note{margin:0 .2em; font-size:.82em; color:var(--muted)}
+.tr-cup-won{display:flex; align-items:baseline; flex-wrap:wrap; gap:.2em .8em; margin:.5em .1em 0; padding:.45em .7em; border-radius:.55em; background:rgba(255,255,255,.07); border:.08em solid rgba(255,255,255,.14)}
+.tr-cup-won b{font-weight:800; color:var(--cream)}
+.tr-cup-won span{font-size:.86em; font-weight:700; color:var(--muted); text-transform:capitalize}
+.tr-cup-won.gold{border-color:#ffd23f; background:rgba(255,210,63,.13)}
+.tr-cup-won.silver{border-color:#cfd6e4; background:rgba(207,214,228,.12)}
+.tr-cup-won.bronze{border-color:#e0975a; background:rgba(224,151,90,.13)}
 .tr-lobby.pub .tr-lb-code{opacity:.8}
 .tr-friends .tr-side{width:40%; min-width:32em; max-width:40em; gap:.6em; top:calc(1em + var(--sat))}
 .tr-fr-add{display:flex; gap:.6em; align-items:stretch}

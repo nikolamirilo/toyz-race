@@ -789,6 +789,47 @@ function QuickBar({ q, humans }) {
 export function VoteGo() {
   return <div className="tr-vote-go">Everybody voted · starting</div>;
 }
+const PLACE = ['', '1st', '2nd', '3rd'];
+const placeOf = (n) => PLACE[n] || n + 'th';
+/**
+ * The weekend cup a public room plays: its tracks (raced / next), the table so far, and after the last race what the
+ * cup won this player. `cup` is main.js cupUi(); `results`: under the results table, with the timer to the next race.
+ */
+export function CupCard({ cup, q, results = false }) {
+  const now = useNow(250);
+  const left = startsIn(q, now);
+  const over = !cup.standings.length && !!cup.final; // between two cups: the table of the one that just ended
+  const rows = over ? cup.final : cup.standings;
+  const top = rows.slice(0, results ? 6 : 4);
+  const me = rows.find((r) => r.you);
+  if (me && !top.includes(me)) top.push(me);
+  const note = over ? 'Final table' : rows.length ? 'After race ' + cup.race + ' of ' + cup.races + (results ? ' · next: ' + cup.next : '') : cup.races + ' races · ' + cup.laps + ' laps each';
+  const won = over ? cup.won : null;
+  const prize = won ? [won.trophy ? won.trophy + ' trophy' : null, won.xp > 0 ? '+' + won.xp + ' XP' : null, won.drops > 0 ? '+' + won.drops + ' oil drops' : null].filter(Boolean) : [];
+  return (
+    <div className={cx('tr-card tr-vote-card tr-cup-card', results && 'tr-res-vote')}>
+      <h3>
+        <span>{cup.name}<small>{note}</small></span>
+        {results
+          ? <span className={cx('tr-vote-t', left != null && left <= 5 && 'soon')}>{left == null ? '' : left ? (over ? 'New cup' : 'Race ' + (cup.race + 1)) + ' in ' + left + ' s' : 'Starting…'}</span>
+          : <span>{'Race ' + (cup.race + 1) + ' of ' + cup.races}</span>}
+      </h3>
+      {results ? null : <div className="tr-cup-tracks">
+        {cup.tracks.map((t, i) => (
+          <span key={t.id + i} className={cx('tr-cup-trk', i < cup.race && 'done', i === cup.race && 'next')}><i>{i + 1}</i>{t.name}</span>
+        ))}
+      </div>}
+      {top.length ? (
+        <div className="tr-cup-rows">
+          {top.map((r) => (
+            <span key={r.place} className={cx('tr-cup-row', r.you && 'you', r.place <= 3 && 'p' + r.place)}><i>{r.place}</i><b>{r.name}</b><em>{r.points}</em></span>
+          ))}
+        </div>
+      ) : <div className="tr-cup-note">Points for every race: 10, 8, 6, 5, 4, 3, 2, 1. Trophies for the top three.</div>}
+      {won ? <div className={cx('tr-cup-won', won.trophy)}><b>{'You finished ' + placeOf(won.place)}</b>{prize.length ? <span>{prize.join(' · ')}</span> : null}</div> : null}
+    </div>
+  );
+}
 
 function Lobby({ m, kit }) {
   const { mp, cars, tracks } = m;
@@ -846,6 +887,7 @@ function Lobby({ m, kit }) {
     }),
   ];
   const pub = lb.quick || null; // a public room (Quick race / Ranked): the timer starts it, nobody owns the settings
+  const cup = pub && pub.cup ? pub.cup : null; // the weekend cup: set tracks, no vote, a table over four races
   const vote = lb.vote && lb.vote.options && lb.vote.options.length ? lb.vote : null;
   const voteRows = vote ? vote.options.map((o, i) => kit.button('vote' + i, o.name, voteSub(o, vote), () => m.lobbyVote(o.id), cx('tr-vote', vote.mine === o.id && 'mine'))) : [];
   const start = kit.button('start', battle ? 'Start battle' : 'Start race', null, m.lobbyStart, 'tr-go');
@@ -924,6 +966,7 @@ function Lobby({ m, kit }) {
           </div>
         </div>
         <div className={cx('tr-lb-b', pub && 'pub', owner && 'owner')}>
+          {cup ? <CupCard cup={cup} q={pub} /> : null}
           {vote ? (
             <div className="tr-card tr-vote-card">
               <h3><span>{battle ? (pub ? 'Vote for the arena' : 'Next arena') : pub ? 'Vote for the track' : 'Next track'}</span><span>{vote.voters + ' / ' + vote.total + ' voted'}</span></h3>
@@ -935,8 +978,8 @@ function Lobby({ m, kit }) {
           <div className="tr-card tr-lb-guest">
             <div className="tr-td-meta">
               {battle ? <div className="tr-meta"><small>Mode</small><b>Battery Battle</b></div> : null}
-              <div className="tr-meta"><small>{battle ? 'Arena' : 'Track'}</small><b>{pub && vote ? 'By vote' : trackName}</b></div>
-              {battle ? null : <div className="tr-meta"><small>Laps</small><b>{String(st.laps)}</b></div>}
+              <div className="tr-meta"><small>{battle ? 'Arena' : 'Track'}</small><b>{cup ? cup.next : pub && vote ? 'By vote' : trackName}</b></div>
+              {battle ? null : <div className="tr-meta"><small>Laps</small><b>{String(cup ? cup.laps : st.laps)}</b></div>}
               {st.mirror && !pub && !battle ? <div className="tr-meta"><small>Mirror</small><b>On</b></div> : null}
               {!pub && !battle && st.conditions && st.conditions !== 'random' ? <div className="tr-meta"><small>Conditions</small><b>{(CONDITION_CHOICES.find((c) => c.value === st.conditions) || { label: '' }).label}</b></div> : null}
               <div className="tr-meta"><small>Difficulty</small><b>{diffLabel}</b></div>

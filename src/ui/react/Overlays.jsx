@@ -7,7 +7,7 @@ import { Nav } from './store.js';
 import { Item, Hints, Lock, Medal, CarSvg } from './items.jsx';
 import { ONLINE } from '../../flags.js';
 import { DropIcon } from './Drops.jsx';
-import { useNow, voteSub, startsIn } from './Menu.jsx';
+import { useNow, voteSub, startsIn, CupCard } from './Menu.jsx';
 import { RANK_TIERS } from '../../online/career.js';
 import { Trophy } from './trophyArt.jsx';
 import { CAR_BY_ID } from '../../cars/defs.js';
@@ -556,6 +556,7 @@ export function Results({ results, kit, online = null }) {
               <div className="tr-vote-rows">{items.map((it, i) => (/^vote/.test(it.id) ? <Item key={it.id} it={it} i={i} nav={results.nav} /> : null))}</div>
             </div>
           ) : null}
+          {!vote && multi && multi.quick && multi.quick.cup ? <CupCard cup={multi.quick.cup} q={multi.quick} results /> : null}
           <div className="tr-res-btns">{items.map((it, i) => (/^vote/.test(it.id) ? null : <Item key={it.id} it={it} i={i} nav={results.nav} />))}</div>
         </div>
       ) : null}

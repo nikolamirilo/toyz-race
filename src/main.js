@@ -102,7 +102,8 @@ const perf = createPerf({
 const frameCap = createFrameCap();
 const mp = { active: false, settings: { trackId: TRACKS[0].id, laps: 8, difficulty: 1, bots: 7 }, peerIds: [], names: {}, chatAt: 0,
   // the vote for the next track: the host's tally (peer id -> track id), this player's pick, when a private room starts
-  votes: {}, myVote: null, goAt: 0, hostId: null, stoppedSeen: 0, reactAt: 0, reactSeen: {} };
+  votes: {}, myVote: null, goAt: 0, hostId: null, stoppedSeen: 0, reactAt: 0, reactSeen: {},
+  cupWon: null }; // cupWon: what the weekend cup that just ended won this player ({ place, trophy, xp, drops }), until the next one starts
 const CHAT_MAX = 200; // characters per chat message
 
 const input = createInput();
@@ -387,6 +388,7 @@ function startRace(config) {
     playerBuild: myBuild(config.carId, timetrial),
     autopilot: !!config.autopilot, // debug/testing only
     net: config.net || undefined,
+    botNames: config.botNames || undefined, // (a cup: the bots of its races before)
     // the weekly event's twist: only in its own race, on its track (src/online/career.js)
     twist: !networked && config.event && config.trackId === eventOf().trackId ? config.twist : undefined,
   });
@@ -1297,7 +1299,7 @@ function mpEnter(promise) {
       newVote(null);
     } else if (net.isHost) net.setRoomState({ settings: mp.settings, locked: false });
     showLobby();
-    chatSystem(isPublic() ? (roomBattle(mp.settings) ? 'Quick battle: the battle starts when the timer runs out. Vote for the arena.' : 'Quick race: the race starts when the timer runs out. Vote for the track.') + ' Chat is only for this session and is not saved.'
+    chatSystem(isPublic() ? (roomCup() ? 'Weekend cup: four races on set tracks, points for every race. The first race starts when the timer runs out.' : roomBattle(mp.settings) ? 'Quick battle: the battle starts when the timer runs out. Vote for the arena.' : 'Quick race: the race starts when the timer runs out. Vote for the track.') + ' Chat is only for this session and is not saved.'
       : net.isHost ? `Room ${net.code} is open. Chat is only for this session and is not saved.` : 'Chat is only for this session and is not saved.');
   }).catch((e) => {
     mp.active = false;
@@ -1323,13 +1325,16 @@ function mpStart(settings) {
     .map((p) => ({ id: p.id, name: p.name, carId: (p.meta && p.meta.carId) || CARS[0].id, build: (p.meta && p.meta.build) || null }));
   const opponents = Math.min(11, remotes.length + Math.max(0, mp.settings.bots | 0)); // 12 cars at most (MAX_CARS in race-core)
   const battle = roomBattle(mp.settings);
+  const cup = roomCup();
   const cfg = {
     mode: battle ? 'battle' : 'race', trackId: roomTrackId(mp.settings), laps: mp.settings.laps, difficulty: mp.settings.difficulty,
     mirror: !battle && !isPublic() && !!mp.settings.mirror, // (a private room's choice; public rooms race the normal tracks)
     conditions: battle ? 'day' : rollCondition(isPublic() ? 'random' : mp.settings.conditions || 'random', mp.settings.trackId), // rolled once, sent to all
     carId: (me.meta && me.meta.carId) || CARS[0].id, playerName: me.name || 'Host', opponents,
     net: { role: 'host', localId: net.id, remotes },
+    botNames: cup && Array.isArray(cup.standings) ? cup.standings.filter((x) => x.isBot).map((x) => x.name) : undefined, // the same bots all cup long
   };
+  if (cup && !(cup.race | 0)) mp.cupWon = null; // a new cup starts
   mp.votes = {};
   mp.myVote = null;
   mp.goAt = 0;
@@ -1352,14 +1357,39 @@ const trackName = (id) => (TRACKS.find((t) => t.id === id) || ARENAS.find((t) =>
 const isPublic = () => !!(MULTIPLAYER && net && net.room && net.room.quick);
 /** a room that plays Battery battles: a public Quick battle room, or a private one whose host chose the mode */
 const roomBattle = (settings) => (isPublic() ? net.room.quick.mode === 'battle' : !!settings && settings.mode === 'battle') && ARENAS.length > 0;
-/** the arena (battle) or the track the room plays next */
-const roomTrackId = (settings) => (roomBattle(settings) ? (ARENAS.find((a) => a.id === settings.arenaId) || ARENAS[0]).id : settings.trackId);
+/** the weekend cup a public cup room plays ({ name, tracks, laps, race, races, standings, final }), or null */
+const roomCup = () => (isPublic() && net.room.quick.mode === 'cup' && net.room.quick.cup) || null;
+/** a cup races set tracks: the one of its next race */
+const cupTrackId = (cup) => {
+  const list = Array.isArray(cup.tracks) ? cup.tracks : [];
+  const id = list[(cup.race | 0) % Math.max(1, list.length)];
+  return TRACKS.some((t) => t.id === id) ? id : TRACKS[0].id;
+};
+/** the arena (battle), the cup's next track, or the track the room plays next */
+const roomTrackId = (settings) => {
+  const cup = roomCup();
+  if (cup) return cupTrackId(cup);
+  return roomBattle(settings) ? (ARENAS.find((a) => a.id === settings.arenaId) || ARENAS[0]).id : settings.trackId;
+};
+/** the cup as the lobby and the results show it, or null */
+function cupUi() {
+  const c = roomCup();
+  if (!c) return null;
+  const mine = ONLINE && online && online.profile ? online.profile.id : null;
+  const rows = (list) => (Array.isArray(list) ? list : []).slice(0, 12)
+    .map((x, i) => ({ place: i + 1, name: String(x.name || '').slice(0, 24), points: x.points | 0, isBot: !!x.isBot, you: !!(mine && x.pid === mine) }));
+  return {
+    name: String(c.name || 'Weekend Cup'), race: c.race | 0, races: (c.races | 0) || 4, laps: (c.laps | 0) || QUICK_LAPS,
+    tracks: (Array.isArray(c.tracks) ? c.tracks : []).map((id) => ({ id, name: trackName(id) })), next: trackName(cupTrackId(c)),
+    standings: rows(c.standings), final: c.final ? rows(c.final) : null, won: mp.cupWon,
+  };
+}
 const hostPeer = () => (MULTIPLAYER && net ? net.peers.find((p) => p.isHost) : null) || null;
 
 /** public room: { mode, startsAt (Date.now() clock) or null while a race runs, seats } */
 function quickUi() {
   const q = isPublic() ? net.room.quick : null;
-  return q ? { mode: ['ranked', 'battle', 'cup'].includes(q.mode) ? q.mode : 'casual', startsAt: q.startsAt || null, seats: q.seats | 0, cup: q.cup || null } : null;
+  return q ? { mode: ['ranked', 'battle', 'cup'].includes(q.mode) ? q.mode : 'casual', startsAt: q.startsAt || null, seats: q.seats | 0, cup: cupUi() } : null;
 }
 /** the vote as the menus show it: { options: [{ id, name, votes }], mine, go, voters, total } or null */
 function voteUi() {
@@ -1377,6 +1407,14 @@ function onVoteChanged() {
 /** host: three tracks to vote on; after a race the one just raced comes first ("race again") */
 function newVote(lastTrackId) {
   if (!net.isHost) return;
+  if (roomCup()) { // a cup races set tracks: nothing to vote on
+    mp.votes = {};
+    mp.myVote = null;
+    mp.goAt = 0;
+    if (net.room && net.room.vote) net.setRoomState({ vote: null });
+    onVoteChanged();
+    return;
+  }
   // (a battle room votes for its next arena)
   const pool = (roomBattle(mp.settings) ? ARENAS : TRACKS).map((t) => t.id).filter((id) => id !== lastTrackId);
   const options = lastTrackId ? [lastTrackId] : [];
@@ -1428,10 +1466,11 @@ function vote(trackId) {
 }
 /** host: the timer ran out (public) or everybody voted (private): race on the winning track */
 function voteStart() {
-  const id = winningTrack();
+  const cup = roomCup();
+  const id = cup ? cupTrackId(cup) : winningTrack();
   const where = roomBattle(mp.settings) ? { arenaId: id } : { trackId: id };
   const settings = isPublic()
-    ? { ...mp.settings, ...where, laps: QUICK_LAPS, difficulty: 1, bots: Math.max(0, QUICK_SEATS_TOTAL - net.peers.length) }
+    ? { ...mp.settings, ...where, laps: cup ? (cup.laps | 0) || QUICK_LAPS : QUICK_LAPS, difficulty: 1, bots: Math.max(0, QUICK_SEATS_TOTAL - net.peers.length) }
     : { ...mp.settings, ...where };
   mpStart(settings);
 }
@@ -1532,6 +1571,19 @@ if (MULTIPLAYER) {
   });
   // the relay saved the race to the match history: what it paid
   net.on('reward', (r) => { if (ONLINE && online) online.noteReward(r); });
+  // a race of the weekend cup was counted (the room's state with the new table follows); after the last one: what it won
+  net.on('cup', (c) => {
+    if (!mp.active) return;
+    const lead = c.standings[0];
+    if (c.final) {
+      const y = c.you;
+      mp.cupWon = y ? { place: y.place | 0, trophy: y.trophy || null, xp: y.xp | 0, drops: y.drops | 0 } : null;
+      if (y && ONLINE && online) online.noteCup(y);
+      chatSystem('The cup is over.' + (lead ? ' ' + lead.name + ' wins it with ' + (lead.points | 0) + ' points.' : '') + ' A new cup starts in this room.');
+      if (y && y.trophy) audio.play('medal', { tier: y.place === 1 ? 3 : y.place === 2 ? 2 : 1 });
+    } else if (lead) chatSystem('Race ' + (c.race | 0) + ' of the cup is done. ' + lead.name + ' leads with ' + (lead.points | 0) + ' points.');
+    onVoteChanged();
+  });
   net.on('peers', () => {
     if (!mp.active) return;
     const ids = net.peers.map((p) => p.id);
