@@ -12,6 +12,7 @@ import { fmtLap, fmtTime } from '../util.js';
 import { Item, Hints, BackBtn } from './items.jsx';
 import { BOARD_CLASSES } from './onlineModel.js';
 import { MenuIcon } from './icons.jsx';
+import { Tabs, tabsItem } from './Extras.jsx';
 import { COSMETIC_BY_ID, TWIST_BY_ID, RANK_TIERS, SEASON_TIER_XP, EVENT_BEST, STREAK_DAYS, unlocksBetween, seasonReward } from '../../online/career.js';
 
 const cx = (...a) => a.filter(Boolean).join(' ');
@@ -159,7 +160,10 @@ export function Garage({ m, kit }) {
   // a dirty car (mud, sand, soot from its races) gets a Wash
   const dirt = m.garageDirt();
   const wash = dirt >= 0.02 ? kit.button('wash', 'Wash the car', null, () => m.washCar(), 'tr-small tr-gg-wash') : null;
-  const items = [carRow, ...rows, ...(wash ? [wash] : []), back];
+  // the trophy shelf stands in the garage
+  const shelf = kit.button('shelf', 'Trophies', null, () => m.openTrophies('garage'), 'tr-small', { hidden: !m.openTrophies });
+  shelf.click = () => { m.sound('ui-select'); m.openTrophies('garage'); };
+  const items = [carRow, ...rows, ...(wash ? [wash] : []), shelf, back];
   useItems(m, items);
   const focused = items[m.nav.index];
   const fRow = focused && focused.id !== 'car' && focused.id !== 'back' ? focused.id : null;
@@ -175,11 +179,12 @@ export function Garage({ m, kit }) {
     if (s.state === 'fitted') return <em className="tr-gg-tag on">Fitted</em>;
     if (s.state === 'owned') return <button type="button" className="tr-gg-tag fit" onClick={press(row, i)}>Fit</button>;
     if (s.state === 'needs') return <em className="tr-gg-tag off">Needs {s.needs}</em>;
-    const poor = online.drops != null && online.drops < s.price;
+    const free = s.slot === 'paint' && online.paintVouchers > 0; // the welcome-back gift
+    const poor = !free && online.drops != null && online.drops < s.price;
     const asking = gg.confirm === s.slot + ':' + s.id;
     return (
       <button type="button" className={cx('tr-gg-tag buy', poor && 'off', asking && 'ask', gg.busy && 'busy')} onClick={press(row, i)} title={poor ? 'Not enough oil drops' : 'Buy'}>
-        {asking ? 'Confirm' : 'Buy'}<DropIcon />{s.price}
+        {asking ? 'Confirm' : free ? 'Free' : 'Buy'}{free ? null : <DropIcon />}{free ? null : s.price}
       </button>
     );
   };
@@ -220,7 +225,8 @@ export function Garage({ m, kit }) {
                 : fRow ? 'Parts count in races, championships, elimination and multiplayer. Time Trial uses the stock car, with your paint.' : ''}
         </div>
         <div className="tr-pf-foot">
-          {wash ? <Item it={wash} i={items.length - 2} nav={m.nav} /> : null}
+          {wash ? <Item it={wash} i={items.indexOf(wash)} nav={m.nav} /> : null}
+          <Item it={shelf} i={items.indexOf(shelf)} nav={m.nav} />
           <Item it={back} i={items.length - 1} nav={m.nav} />
         </div>
       </div>
@@ -538,7 +544,8 @@ export function Career({ m, kit }) {
     hidden: !d,
   }));
   const back = kit.button('back', 'Back', null, () => m.backs.career(), 'tr-small');
-  const items = [play, ...looks, back];
+  const tab = tabsItem(m, kit);
+  const items = [tab, play, ...looks, back];
   useItems(m, items);
   const at = (id) => items.findIndex((x) => x.id === id);
 
@@ -554,6 +561,7 @@ export function Career({ m, kit }) {
       <div className="tr-head tr-cr-head">
         <BackBtn onBack={m.back} /><h2>Career</h2>
         {lv ? <span className="tr-chip o">Level {lv.level}</span> : null}
+        <Tabs m={m} it={tab} i={0} />
       </div>
       {!d ? (
         <div className="tr-card tr-cr-wait">{cr.err || (cr.loading ? 'Loading your career…' : '')}</div>

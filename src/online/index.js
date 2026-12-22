@@ -112,6 +112,16 @@ export function createOnline(opts = {}) {
   let careerNews = null;
   /** @type {any} */
   let career = null;
+  // achievements, the collection book, rivals, the crew and the cup, as last read with extras()
+  /** @type {any} */
+  let extras = null;
+  /** the "beat my lap" link the player is racing: laps on its board are posted with its code */
+  /** @type {{ code: string, trackId: string } | null} */
+  let challenge = null;
+  /** the answer for the last lap posted against a challenge: { code, name, ownerMs, beaten, first, at } */
+  /** @type {any} */
+  let challengeNews = null;
+  let paintVouchers = 0;
   const noteCareer = (c, rank, mp = false) => {
     if (!c || typeof c !== 'object') return;
     const prev = careerNews;
@@ -127,8 +137,29 @@ export function createOnline(opts = {}) {
         challenges: byId(prev.challenges, c.challenges),
         streak: c.streak || prev.streak || null,
         rank: rank || prev.rank || null,
+        achievements: byId(prev.achievements, c.achievements),
+        collection: [...(prev.collection || []), ...(c.collection || [])],
+        welcomeBack: c.welcomeBack || prev.welcomeBack || null,
+        crewPoints: (prev.crewPoints | 0) + (c.crewPoints | 0),
+        rivals: (c.rivals && c.rivals.length ? c.rivals : prev.rivals) || [],
       };
     } else careerNews = { ...c, mp, rank: rank || null, at: Date.now() };
+    if (c.welcomeBack && c.welcomeBack.paint) paintVouchers++;
+    if (extras) {
+      // what the race changed, without another read
+      for (const a of c.achievements || []) extras.achievements.earned[a.id] = new Date().toISOString();
+      for (const e of c.collection || []) {
+        if (!extras.collection.have.some((h) => h[0] === e.carId && h[1] === e.paintId)) extras.collection.have.push([e.carId, e.paintId]);
+        extras.collection.pct = e.pct;
+        for (const st of e.steps || []) { const x = extras.collection.steps.find((y) => y.pct === st.pct); if (x) x.done = true; }
+      }
+      if (c.welcomeBack) extras.welcome = { due: false };
+      for (const rv of c.rivals || []) {
+        const x = extras.rivals.find((y) => y.id === rv.id);
+        if (x) Object.assign(x, rv, { lastAt: new Date().toISOString() }); else extras.rivals.unshift({ ...rv, lastAt: new Date().toISOString() });
+      }
+      if (extras.crew && c.crewPoints > 0) extras.crew.points += c.crewPoints;
+    }
     if (career) {
       career.level = { ...career.level, level: c.level, into: c.into, need: c.need, total: c.total };
       if (Array.isArray(c.challenges)) for (const x of c.challenges) { const t = career.today.challenges.find((y) => y.id === x.id); if (t) { t.done = true; t.progress = t.goal; } }
@@ -146,6 +177,8 @@ export function createOnline(opts = {}) {
     boards.clear();
     career = null;
     careerNews = null;
+    extras = null;
+    paintVouchers = 0;
     emit();
   }
 
@@ -208,8 +241,13 @@ export function createOnline(opts = {}) {
         const key = Object.keys(outbox).sort((a, b) => outbox[a].at - outbox[b].at)[0];
         if (!key || !me) break;
         const lap = outbox[key];
-        const r = await call('POST', '/laps', { auth: true, body: { trackId: lap.trackId, ruleset: lap.ruleset, carId: lap.carId, lapMs: lap.lapMs, ghost: lap.ghost, appVersion: opts.version } });
+        const code = challenge && challenge.trackId === lap.trackId ? challenge.code : undefined;
+        const r = await call('POST', '/laps', { auth: true, body: { trackId: lap.trackId, ruleset: lap.ruleset, carId: lap.carId, lapMs: lap.lapMs, ghost: lap.ghost, appVersion: opts.version, challenge: code } });
         if (r.status === 200) {
+          if (r.body.challenge) {
+            challengeNews = { ...r.body.challenge, at: Date.now() };
+            if (r.body.challenge.first && extras) extras.achievements.facts.ghostWins = (extras.achievements.facts.ghostWins | 0) + 1;
+          }
           attempt = 0;
           if (outbox[key] === lap) delete outbox[key]; // a faster lap may have arrived while this one was on its way
           saveOutbox();
@@ -246,6 +284,7 @@ export function createOnline(opts = {}) {
   async function flushClaims() {
     if (claiming || !me || !claims.length || state === 'disabled') return;
     claiming = true;
+    let more = false;
     try {
       const batch = claims.slice(0, 20);
       const r = await call('POST', '/me/claims', { auth: true, body: { claims: batch } });
@@ -263,10 +302,24 @@ export function createOnline(opts = {}) {
         claims = claims.filter((c) => !batch.includes(c)); // the server will never take these
         saveClaims();
       }
+      more = r.status === 200 && claims.length > 0; // results that arrived while this batch was on its way
     } finally {
       claiming = false;
     }
+    if (more) flushClaims();
   }
+
+  /** an answer that carries the caller's crew: keep it */
+  const crewChange = (r) => {
+    if (r.status !== 200) return failure(r);
+    if (extras) {
+      extras.crew = r.body.crew && r.body.crew.mine ? r.body.crew : extras.crew;
+      for (const a of r.body.achievements || []) extras.achievements.earned[a.id] = new Date().toISOString();
+      if (r.body.crew && r.body.crew.mine) extras.crewInvites = [];
+    }
+    emit();
+    return { ok: /** @type {const} */ (true), crew: r.body.crew, achievements: r.body.achievements || [] };
+  };
 
   const wake = () => { if (Object.keys(outbox).length && me) { attempt = 0; flush(); } flushClaims(); };
   if (typeof window !== 'undefined' && window.addEventListener) {
@@ -308,7 +361,7 @@ export function createOnline(opts = {}) {
         return;
       }
       if (r.status === 200 || r.status === 0) flush();
-      if (r.status === 200) { flushClaims(); online.loadGarage(); online.career(); }
+      if (r.status === 200) { flushClaims(); online.loadGarage(); online.career(); online.extras(); }
     },
 
     /** @returns {Promise<OnlineResult>} `{ ok: true, profile }` */
@@ -388,6 +441,7 @@ export function createOnline(opts = {}) {
       claims.push({
         id, mode: r.mode, position: r.position | 0, total: r.total | 0, finished: !!r.finished, medal: r.medal || null,
         carId: r.carId || null, trackId: r.trackId || null, event: !!r.event, stats: r.stats || null,
+        conditions: r.conditions === 'night' || r.conditions === 'rain' ? r.conditions : 'day', mirror: !!r.mirror, paint: r.paint || null,
       });
       if (claims.length > CLAIMS_MAX) claims = claims.slice(-CLAIMS_MAX);
       saveClaims();
@@ -439,6 +493,102 @@ export function createOnline(opts = {}) {
       return r.status === 200 ? { ok: true, season: r.body.season, entries: r.body.entries || [] } : failure(r);
     },
 
+    // ---------------------------------------------------------------- achievements, collection, rivals, crews, cups
+    /** As last read with extras(): { achievements, collection, rivals, welcome, crew, crewInvites, cup, news }, or null. */
+    get extrasInfo() { return extras; },
+    /** Read it all (also gives the achievements no race reports: friends, the level, a crew). @returns {Promise<OnlineResult>} */
+    async extras() {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('GET', '/me/extras', { auth: true });
+      if (r.status !== 200) return failure(r);
+      extras = r.body;
+      paintVouchers = r.body.paintVouchers | 0;
+      if (r.body.achievements && r.body.achievements.fresh && r.body.achievements.fresh.length) {
+        const drops = r.body.achievements.fresh.reduce((n, a) => n + (a.drops | 0), 0);
+        if (me && Number.isFinite(me.drops)) setDrops(me.drops + drops);
+      }
+      emit();
+      return { ok: true, extras };
+    },
+    /** The news about beaten ghost challenges was shown. */
+    async newsSeen() {
+      if (extras && extras.news) extras.news.ghost = [];
+      emit();
+      if (me) await call('POST', '/me/news/seen', { auth: true });
+    },
+    /** The caller's record against these profile ids (the players of a lobby): `{ ok: true, rivals }`. @returns {Promise<OnlineResult>} */
+    async rivalsFor(ids) {
+      if (!me || !ids || !ids.length) return { ok: true, rivals: [] };
+      const r = await call('GET', '/me/rivals?ids=' + ids.map(encodeURIComponent).join(','), { auth: true });
+      return r.status === 200 ? { ok: true, rivals: r.body.rivals || [] } : failure(r);
+    },
+    /** A "beat my lap" link for the caller's best lap on a board: `{ ok: true, challenge: { code, trackId, lapMs, ... } }`. @returns {Promise<OnlineResult>} */
+    async challengeCreate(trackId) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const r = await call('POST', '/me/challenges', { auth: true, body: { trackId } });
+      return r.status === 200 ? { ok: true, challenge: r.body } : failure(r);
+    },
+    /** The lap behind a link: `{ ok: true, challenge: { code, trackId, track, mirror, name, lapId, lapMs, carId, current } }`. @returns {Promise<OnlineResult>} */
+    async challengeGet(code) {
+      const r = await call('GET', '/challenges/' + encodeURIComponent(String(code).toUpperCase()));
+      return r.status === 200 ? { ok: true, challenge: r.body } : failure(r);
+    },
+    /** Race against a link (laps on its board carry its code), or null to stop. */
+    setChallenge(c) { challenge = c && c.code && c.trackId ? { code: String(c.code), trackId: String(c.trackId) } : null; challengeNews = null; },
+    get challenge() { return challenge; },
+    /** The server's answer for the last lap posted against the challenge, or null. */
+    get challengeResult() { return challengeNews; },
+
+    /** Crews by name or tag (the week's best without `q`): `{ ok: true, week, crews, mine }`. @returns {Promise<OnlineResult>} */
+    async crewSearch(q) {
+      const r = await call('GET', '/crews' + (q ? '?q=' + encodeURIComponent(q) : ''), { auth: !!me });
+      return r.status === 200 ? { ok: true, week: r.body.week, crews: r.body.crews || [], mine: r.body.mine || null } : failure(r);
+    },
+    /** @returns {Promise<OnlineResult>} `{ ok: true, crew }` */
+    async crewGet(id) {
+      const r = await call('GET', '/crews/' + encodeURIComponent(id), { auth: !!me });
+      return r.status === 200 ? { ok: true, crew: r.body.crew } : failure(r);
+    },
+    /** Start a crew, or join one (`id`). @returns {Promise<OnlineResult>} `{ ok: true, crew }` */
+    async crewCreate(name, tag, open = true) { return crewChange(await call('POST', '/crews', { auth: true, body: { name, tag, open } })); },
+    async crewJoin(id) { return crewChange(await call('POST', '/crews/' + encodeURIComponent(id) + '/join', { auth: true })); },
+    async crewOpen(open) { return crewChange(await call('PATCH', '/me/crew', { auth: true, body: { open } })); },
+    async crewKick(id) { return crewChange(await call('DELETE', '/me/crew/members/' + encodeURIComponent(id), { auth: true })); },
+    /** @returns {Promise<OnlineResult>} */
+    async crewLeave() {
+      const r = await call('DELETE', '/me/crew', { auth: true });
+      if (r.status !== 204) return failure(r);
+      if (extras) extras.crew = null;
+      emit();
+      return { ok: true };
+    },
+    /** Ask a driver into the caller's crew, by name. @returns {Promise<OnlineResult>} `{ ok: true, name }` */
+    async crewInvite(name) {
+      const r = await call('POST', '/me/crew/invites', { auth: true, body: { name } });
+      return r.status === 200 ? { ok: true, name: r.body.name } : failure(r);
+    },
+    /** Turn down a crew's invite. */
+    async crewDecline(id) {
+      if (extras) extras.crewInvites = (extras.crewInvites || []).filter((x) => x.id !== id);
+      emit();
+      await call('DELETE', '/me/crew/invites/' + encodeURIComponent(id), { auth: true });
+    },
+    /** This weekend's cup and its best finishers: `{ ok: true, cup }`. @returns {Promise<OnlineResult>} */
+    async cupInfo() {
+      const r = await call('GET', '/cups/current', { auth: !!me });
+      return r.status === 200 ? { ok: true, cup: r.body } : failure(r);
+    },
+    /** The relay finished a cup: `you` from its 'cup' message ({ place, trophy, best, xp, drops, achievements }). */
+    noteCup(you) {
+      if (!you || !me) return;
+      if (Number.isFinite(me.drops) && you.drops > 0) setDrops(me.drops + you.drops);
+      if (extras) {
+        for (const a of you.achievements || []) extras.achievements.earned[a.id] = new Date().toISOString();
+        if (extras.cup) extras.cup.best = { place: you.best, points: you.points, trophy: you.bestTrophy };
+      }
+      emit();
+    },
+
     // ---------------------------------------------------------------- the garage
     /** What is bought and fitted for one car: { owned, build } (stock and nothing bought when there is nothing). */
     carGarage(carId) {
@@ -459,9 +609,12 @@ export function createOnline(opts = {}) {
       for (const [carId, c] of Object.entries(r.body.cars || {})) garage[carId] = { owned: cleanOwned(c.owned), build: buildFor(carId, c.build) };
       saveGarage();
       setDrops(r.body.drops);
+      paintVouchers = r.body.paintVouchers | 0;
       emit();
       return { ok: true };
     },
+    /** free paint shops waiting to be used (the welcome-back gift) */
+    get paintVouchers() { return me ? paintVouchers : 0; },
     /**
      * Buy a part ('engine' | 'boost' | 'spoiler' | 'wheels'), another car's power ('power', id: car id) or the paint
      * shop ('paint') for one car. @returns {Promise<OnlineResult>} `{ ok: true, drops }`
@@ -476,8 +629,9 @@ export function createOnline(opts = {}) {
       garage[carId] = { owned: cleanOwned(r.body.car.owned), build: buildFor(carId, r.body.car.build) };
       saveGarage();
       setDrops(r.body.drops);
+      if (Number.isFinite(r.body.paintVouchers)) paintVouchers = r.body.paintVouchers | 0;
       emit();
-      return { ok: true, drops: r.body.drops };
+      return { ok: true, drops: r.body.drops, price: r.body.price };
     },
     /** Fit owned parts, a power and a paint to one car. @returns {Promise<OnlineResult>} */
     async fit(carId, build) {

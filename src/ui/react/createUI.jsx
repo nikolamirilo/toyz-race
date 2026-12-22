@@ -230,6 +230,8 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     podiumLabel(list) { hud.podiumLabel(list); },
     /** the tutorial's coach panel (src/core/tutorial.js); null hides it */
     coach(view) { hud.coach(view); },
+    /** a "beat my lap" link was opened: the main menu offers the race */
+    openGhostLink(code) { if (menu.openGhostLink) menu.openGhostLink(code); },
     /** from the title into the game, as "Press start" does (an online build asks a new player for a name first) */
     enterMain() {
       sync(() => { pause.hide(); results.hide(); menu.show('title'); menu.start(true); });

@@ -13,6 +13,7 @@ import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } fr
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
 import { Boards, Profile, Garage, Matches, Friends, Career, DropIcon } from './Online.jsx';
 import { MenuIcon } from './icons.jsx';
+import { Trophies, Collection, Rivals, Crew, Cup, Notice } from './Extras.jsx';
 
 const CLASS_CHIP = { Rookie: '', Amateur: 'y', Pro: 'p' };
 const STAT_ROWS = [
@@ -89,7 +90,12 @@ function Main({ m, kit }) {
     kit.button('options', 'Options', 'Sound, graphics, driver', () => m.openOptions('main'), null, { icon: 'options' }),
     kit.button('controls', 'Controls', 'Keys and pickups', () => m.openControls('main'), null, { icon: 'controls' }),
   ].filter(Boolean);
-  const items = [hero, ...modes, ...wide, ...small];
+  // what the game has to tell (a ghost challenge, welcome back, a crew invite, the cup): one at a time, above the tiles
+  const notes = ONLINE && m.notices ? m.notices() : [];
+  const note = notes[0] || null;
+  const noteAct = note && note.action ? kit.button('note-act', note.label || 'Open', null, note.action, 'tr-small tr-go') : null;
+  const noteClose = note ? kit.button('note-close', note.action ? 'Later' : 'OK', null, note.close, 'tr-small') : null;
+  const items = [hero, ...modes, ...wide, ...small, ...(noteAct ? [noteAct] : []), ...(noteClose ? [noteClose] : [])];
 
   // Arrow keys: the nearest usable tile in that direction, by distance along the arrow plus three times the sideways
   // gap. Nothing that way: stay put.
@@ -124,15 +130,17 @@ function Main({ m, kit }) {
   useItems(m, items);
 
   const at = (it) => items.indexOf(it);
+  const off = note ? 1 : 0; // the notice takes the grid's first row
   const modeStyle = (k) => {
     const last = k === modes.length - 1 && modes.length % 2 === 1;
-    return { gridRow: 1 + Math.floor(k / 2), gridColumn: last ? '2 / 4' : 2 + (k % 2) };
+    return { gridRow: 1 + off + Math.floor(k / 2), gridColumn: last ? '2 / 4' : 2 + (k % 2) };
   };
   return (
     <Screen name="main" cls="tr-hubscr">
       <div className="tr-wordmark" role="img" aria-label="Toyz Race">TOYZ <span>RACE</span></div>
-      <div className="tr-hub" ref={hub}>
-        <HubTile it={hero} i={at(hero)} nav={m.nav} cls="tr-tile-hero" style={{ gridRow: '1 / 3', gridColumn: 1 }}>
+      <div className={cx('tr-hub', note && 'noted')} ref={hub}>
+        {note ? <Notice n={note} more={notes.length - 1} act={noteAct} close={noteClose} items={items} nav={m.nav} /> : null}
+        <HubTile it={hero} i={at(hero)} nav={m.nav} cls="tr-tile-hero" style={{ gridRow: `${1 + off} / ${3 + off}`, gridColumn: 1 }}>
           <img className="tr-tile-pic" src="modes/race.webp" alt="" draggable={false} decoding="async" />
           <span className="tr-tile-shade" />
           <div className="tr-tile-bar">
@@ -836,11 +844,12 @@ function Lobby({ m, kit }) {
   const seats = [];
   humans.forEach((p, i) => {
     const c = cars.find((x) => x.id === p.carId);
+    const rec = !p.isYou && m.lobbyRecord ? m.lobbyRecord(p.pid) : null;
     seats.push(
       <div className={cx('tr-lb-p', p.isYou && 'you')} key={'h' + (p.id || i)}>
         <CarSvg color={c ? c.color : '#8892b8'} />
-        <span className="tr-lb-pn"><b>{p.isHost ? <i className="tr-lb-crown" title="Host">♛</i> : null}<span>{p.name || 'Player'}</span></b><small>{c ? c.name : '—'}</small></span>
-        {p.isYou ? <span className="tr-lb-tag">You</span> : null}
+        <span className="tr-lb-pn"><b>{p.isHost ? <i className="tr-lb-crown" title="Host">♛</i> : null}{p.tag ? <i className="tr-lb-crew" title="Crew">{p.tag}</i> : null}<span>{p.name || 'Player'}</span></b><small>{c ? c.name : '—'}</small></span>
+        {p.isYou ? <span className="tr-lb-tag">You</span> : rec ? <span className={cx('tr-lb-rec', rec.wins > rec.losses && 'up', rec.wins < rec.losses && 'down')} title="Your record against this driver">{rec.wins}–{rec.losses}</span> : null}
       </div>,
     );
   });
@@ -912,7 +921,7 @@ function Lobby({ m, kit }) {
 }
 
 // ================================================================ layer
-const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile, garage: Garage, matches: Matches, career: Career, ...(MULTIPLAYER ? { friends: Friends } : null) } : null) };
+const SCREENS = { title: Title, main: Main, car: CarSelect, track: TrackSelect, options: Options, controls: Controls, mp: Multiplayer, lobby: Lobby, ...(ONLINE ? { boards: Boards, profile: Profile, garage: Garage, matches: Matches, career: Career, trophies: Trophies, collection: Collection, ...(MULTIPLAYER ? { friends: Friends, rivals: Rivals, crew: Crew, cup: Cup } : null) } : null) };
 
 /**
  * The player's oil drops, top right on every menu screen but the title (online builds with a name). It bumps and

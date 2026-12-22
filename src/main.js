@@ -402,6 +402,7 @@ function startRace(config) {
   applyLooks(race);
   if (ONLINE) setDirt(race.player.mesh, savedDirt(config.carId)); // as dirty as it was left, until washed in the garage
   game.paint = paint;
+  if (ONLINE && !config.challenge && online.challenge) online.setChallenge(null); // a "beat my lap" link holds for its own races only
   if (track.setHazardsEnabled) track.setHazardsEnabled(!timetrial && !networked);
   if (track.setHazardTime) track.setHazardTime(race.clock || 0);
   skids.clear();
@@ -1034,10 +1035,13 @@ function onRaceOver(standings) {
       const newMedal = prog && prog.rewards.some((r) => r.kind === 'medal') ? prog.medal : null;
       online.claim({ mode: cfg.mode === 'championship' ? 'championship' : game.mode, position: me.position, total: standings.length,
         finished: !!me.finished || game.mode === 'elimination', medal: newMedal,
-        carId: cfg.carId, trackId: game.track.id, event: !!cfg.event && game.mode === 'race', stats: game.stats });
+        carId: cfg.carId, trackId: game.track.id, event: !!cfg.event && game.mode === 'race', stats: game.stats,
+        conditions: game.conditions, mirror: game.mirror, paint: game.paint ? game.paint.id : 'stock' });
     } else if (mp.active && !race.spectating) {
-      // the relay pays a multiplayer race; this only adds what the player did to the day's challenges
-      online.claim({ mode: 'mp', position: me.position, total: standings.length, finished: !!me.finished, medal: null, carId: cfg.carId, stats: game.stats });
+      // the relay pays a multiplayer race; this adds what only the game knows: the counters for the day's challenges,
+      // the weather, and the car and paint for the collection book
+      online.claim({ mode: 'mp', position: me.position, total: standings.length, finished: !!me.finished, medal: null, carId: cfg.carId, trackId: game.track.id, stats: game.stats,
+        conditions: game.conditions, mirror: game.mirror, paint: 'stock' });
     }
   }
   if (MULTIPLAYER && mp.active && net.isHost) {
@@ -1173,7 +1177,7 @@ function toMenu(screen = 'title', opts) {
 // ---------------------------------------------------------------- multiplayer
 function lobbyPlayers() {
   if (!MULTIPLAYER) return [];
-  return net.peers.map((p) => ({ id: p.id, name: p.name, carId: (p.meta && p.meta.carId) || CARS[0].id, isHost: !!p.isHost, isYou: p.id === net.id }));
+  return net.peers.map((p) => ({ id: p.id, name: p.name, carId: (p.meta && p.meta.carId) || CARS[0].id, isHost: !!p.isHost, isYou: p.id === net.id, pid: p.pid || null, tag: p.tag || null }));
 }
 
 function showLobby() {
@@ -1628,6 +1632,7 @@ const ui = createUI(document.getElementById('ui-root'), {
     },
     onMpVote(trackId) { vote(trackId); },
     onInviteFriend(playerId) { if (MULTIPLAYER && mp.active) net.invite(playerId); },
+    onLobbyNote(text) { if (MULTIPLAYER && mp.active) ui.addChat({ name: 'Room', text, system: true }); },
     onInviteAccept(inv) { acceptInvite(inv); },
     onReact(k) { sendReaction(k); },
     onMpJoin({ code, playerName, carId }) { mpEnter(net.join(code, { name: playerName || 'Player', meta: mpMeta(carId), auth: mpAuth() })); },
@@ -1735,7 +1740,7 @@ if (presence) {
   presence.on('party-error', ({ message }) => { if (game.state === 'menu') ui.flashMessage(message, 2500); });
   presence.on('invite', () => audio.play('ui-select'));
   presence.on('party-invite', () => audio.play('ui-select'));
-  net.on('invited', ({ ok }) => { if (!ok && mp.active) ui.addChat({ name: 'Room', text: 'That friend is not online right now.', system: true }); });
+  net.on('invited', ({ ok }) => { if (!ok && mp.active) ui.addChat({ name: 'Room', text: 'That driver is not online right now.', system: true }); });
   mpReady.then(follow);
 }
 
@@ -2334,6 +2339,12 @@ if (ONLINE) online.start(); // check the profile with the server, send laps that
 const linkToken = ONLINE ? (/[#&]profile=([A-Za-z0-9_-]{20,128})/.exec(location.hash) || [])[1] : null;
 if (linkToken) try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* keep going */ }
 const joinCode = (new URLSearchParams(location.search).get('join') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+// a "beat my lap" link (?ghost=CODE): the main menu offers the race (ui: extrasModel.js). The code leaves the address bar.
+const ghostCode = ONLINE ? (new URLSearchParams(location.search).get('ghost') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) : '';
+if (ghostCode.length === 8) {
+  ui.openGhostLink(ghostCode);
+  try { const u = new URL(location.href); u.searchParams.delete('ghost'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (e) { /* keep going */ }
+}
 if (linkToken) ui.showMenu('profile', { link: linkToken });
 else if (MULTIPLAYER && joinCode.length === 4) { game.preview.screen = 'mp'; ui.showMenu('mp', { joinCode }); } else ui.showMenu('title');
 audio.startMusic('menu');

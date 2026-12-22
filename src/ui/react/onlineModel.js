@@ -11,6 +11,7 @@ import { PARTS, SLOTS, PAINT_COLORS, PAINT_PRICE, POWER_PRICE, FINISH_IDS, buyCh
 import { COSMETICS, COSMETIC_BY_ID, EVENT_LAPS } from '../../online/career.js';
 import { savedDirt, dirtAmount } from '../../cars/dirt.js';
 import { boardIdOf, baseTrackId, isMirrorBoard } from '../../tracks/rules.js';
+import { attachExtras } from './extrasModel.js';
 
 /** navigator.onLine is false only with no network at all (same test as the multiplayer screens). */
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -233,6 +234,8 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     else if (dest === 'matches') m.openMatches(destOpts && destOpts.from);
     else if (dest === 'friends') m.openFriends(destOpts && destOpts.from);
     else if (dest === 'career') m.openCareer(destOpts && destOpts.from);
+    else if (['trophies', 'collection', 'rivals', 'crew'].includes(dest)) m.openCareerTab(dest, destOpts && destOpts.from);
+    else if (dest === 'cup' && m.openCup) m.openCup(destOpts && destOpts.from);
     else m.go(dest, destOpts || {});
   };
   /** Only on the first start, and only when the server cannot give a name right now: play, choose a name later. */
@@ -408,8 +411,9 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     const key = s.slot + ':' + s.id;
     const what = s.slot === 'paint' ? 'the paint shop for this car' : m.garageOptions(row).find((x) => x.value === s.id).label;
     const have = online.drops == null ? 0 : online.drops;
-    if (have < s.price) return gsay(`${what[0].toUpperCase() + what.slice(1)} costs ${s.price} oil drops. You have ${have}.`, true);
-    if (gg.confirm !== key) { gg.confirm = key; return gsay(`Buy ${what} for ${s.price} oil drops? Tap Confirm (or press ENTER again) to buy.`, false); }
+    const free = s.slot === 'paint' && online.paintVouchers > 0; // the welcome-back gift: one paint shop for nothing
+    if (!free && have < s.price) return gsay(`${what[0].toUpperCase() + what.slice(1)} costs ${s.price} oil drops. You have ${have}.`, true);
+    if (gg.confirm !== key) { gg.confirm = key; return gsay(free ? `Use your free paint shop on this car? Tap Confirm (or press ENTER again).` : `Buy ${what} for ${s.price} oil drops? Tap Confirm (or press ENTER again) to buy.`, false); }
     gg.confirm = '';
     gg.busy = true;
     gsay('Buying…', false);
@@ -722,6 +726,8 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     if (!ev || !h.onStart) return;
     h.onStart({ ...m.buildConfig('race'), trackId: ev.trackId, laps: EVENT_LAPS, opponents: 7, event: true, twist: ev.twist });
   };
+
+  attachExtras(m, { online, bump }); // trophies, the collection book, rivals, ghost challenges, the crew, the cup
 
   online.onChange(() => {
     syncName(true); // the server's copy of the name wins (online.start() reads it)
