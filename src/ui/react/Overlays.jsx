@@ -1,14 +1,16 @@
 // Pause overlay and results screen. Their state (visible, options / results data) lives in the overlay models
 // created by createOverlays(); the components render it.
 
-import { useLayoutEffect } from 'react';
-import { fmtTime, fmtLap, ordinal, CHAMPIONSHIP_POINTS } from '../util.js';
+import { useLayoutEffect, useState } from 'react';
+import { fmtTime, fmtLap, ordinal, CHAMPIONSHIP_POINTS, isTouch } from '../util.js';
 import { Nav } from './store.js';
 import { Item, Hints, Lock, Medal, CarSvg } from './items.jsx';
 import { ONLINE } from '../../flags.js';
 import { DropIcon } from './Drops.jsx';
-import { useNow, voteSub, startsIn } from './Menu.jsx';
+import { useNow, voteSub, startsIn, CupCard } from './Menu.jsx';
 import { RANK_TIERS } from '../../online/career.js';
+import { Trophy } from './trophyArt.jsx';
+import { CAR_BY_ID } from '../../cars/defs.js';
 
 const hexCss = (c) => (typeof c === 'number' ? '#' + (c >>> 0 & 0xffffff).toString(16).padStart(6, '0') : c || '#ffffff');
 /** a gap under this between the winner and second place is a photo finish */
@@ -60,6 +62,62 @@ function CareerRows({ c, earned, online }) {
       <div className="tr-rw tr-rw-ch" style={next(0.3)} key="streak">
         <span className="tr-rw-ic"><span className="tr-rw-lvbig">{c.streak.days}</span></span>
         <span><b>{c.streak.days}-day streak!</b><small>Bonus XP and oil drops</small></span>
+      </div>,
+    );
+  }
+  // back after a few days: the race paid twice, and a paint shop is free
+  if (c.welcomeBack) {
+    rows.push(
+      <div className="tr-rw tr-rw-ch tr-rw-wb" style={next(0.35)} key="wb">
+        <span className="tr-rw-ic"><span className="tr-rw-lvbig">x2</span></span>
+        <span><b>Welcome back!</b><small>Double XP: +{(c.welcomeBack.bonusXp | 0).toLocaleString()} more{c.welcomeBack.paint ? ' · one paint shop is free in the garage' : ''}</small></span>
+      </div>,
+    );
+  }
+  // trophies earned
+  for (const a of Array.isArray(c.achievements) ? c.achievements : []) {
+    rows.push(
+      <div className="tr-rw tr-rw-tro" style={next(0.35)} key={'tro' + a.id}>
+        <span className="tr-rw-ic"><Trophy shape={a.shape} tier={a.tier} /></span>
+        <span><b>Trophy: {a.name}</b><small>{a.text}{a.drops ? ' · +' + a.drops + ' drops' : ''}</small></span>
+      </div>,
+    );
+  }
+  // a new page in the collection book, and the book's own rewards
+  // (two at most: several races can be reported in one go after playing offline)
+  const colNew = Array.isArray(c.collection) ? c.collection : [];
+  for (const e of colNew.slice(-2)) {
+    const car = CAR_BY_ID[e.carId];
+    const paint = car && car.paints ? car.paints.find((p) => p.id === e.paintId) : null;
+    rows.push(
+      <div className="tr-rw tr-rw-col" style={next(0.3)} key={'col' + e.carId + e.paintId}>
+        <span className="tr-rw-ic"><CarSvg color={paint ? paint.color : car ? car.color : '#8892b8'} /></span>
+        <span><b>New in the collection</b><small>{car ? car.name : e.carId}{paint ? ' · ' + paint.name : ''} · {e.have} collected ({e.pct}%)</small></span>
+      </div>,
+    );
+    for (const st of e.steps || []) {
+      rows.push(
+        <div className="tr-rw tr-rw-ch" style={next(0.3)} key={'cst' + st.pct}>
+          <span className="tr-rw-ic"><span className="tr-rw-lvbig">{st.pct}</span></span>
+          <span><b>Collection {st.pct}% full!</b><small>+{st.xp} XP · +{st.drops} drops</small></span>
+        </div>,
+      );
+    }
+  }
+  // the record against the people of this race
+  for (const rv of (Array.isArray(c.rivals) ? c.rivals : []).slice(0, 2)) {
+    rows.push(
+      <div className={cx('tr-rw tr-rw-riv', rv.wins > rv.losses && 'upd', rv.wins < rv.losses && 'down')} style={next(0.25)} key={'rv' + rv.id}>
+        <span className="tr-rw-ic"><span className="tr-rw-lvbig">{rv.wins}–{rv.losses}</span></span>
+        <span><b>You vs {rv.name}</b><small>{rv.wins > rv.losses ? 'You lead' : rv.wins < rv.losses ? 'They lead' : 'Level'} after {rv.wins + rv.losses} {rv.wins + rv.losses === 1 ? 'race' : 'races'}</small></span>
+      </div>,
+    );
+  }
+  if (c.crewPoints > 0) {
+    rows.push(
+      <div className="tr-rw tr-rw-ch" style={next(0.25)} key="crew">
+        <span className="tr-rw-ic"><span className="tr-rw-lvbig">+{c.crewPoints}</span></span>
+        <span><b>Crew points</b><small>Added to your crew's score this week</small></span>
       </div>,
     );
   }
@@ -116,9 +174,11 @@ export function createOverlays({ handlers, bump }) {
     visible: false,
     shownAt: 0,
     multi: false,
-    /** opts.multiplayer: the race keeps running for everybody, so no "Paused" and no Restart. */
+    tutorial: false,
+    /** opts.multiplayer: the race keeps running for everybody, so no "Paused" and no Restart. opts.tutorial: the guided race. */
     show(opts) {
       pause.multi = !!(opts && opts.multiplayer);
+      pause.tutorial = !!(opts && opts.tutorial);
       pause.visible = true;
       pause.shownAt = performance.now();
       pause.nav.reset(0);
@@ -190,6 +250,8 @@ export function Pause({ pause, kit }) {
   const items = [
     kit.button('resume', 'Resume', null, pause.call('onResume')),
     kit.button('restart', 'Restart race', null, pause.call('onRestart'), null, { hidden: multi }),
+    kit.button('photo', 'Photo mode', null, pause.call('onPhoto'), null, { hidden: multi || pause.tutorial }),
+    kit.button('skip', 'Skip tutorial', null, pause.call('onTutorialSkip'), null, { hidden: !pause.tutorial }),
     kit.button('quit', multi ? 'Leave race' : 'Quit to menu', null, pause.call('onQuit')),
   ];
   useLayoutEffect(() => {
@@ -225,7 +287,7 @@ function recordLabel(newRecord, mode) {
 const delay = (s) => ({ animationDelay: s.toFixed(2) + 's' });
 const fmtScore = (n) => (n == null || !isFinite(n) ? '—' : Math.round(n).toLocaleString('en-US'));
 const MEDAL_NAME = { gold: 'Gold medal', silver: 'Silver medal', bronze: 'Bronze medal' };
-const MODE_CHIP = { race: ['o', 'Single Race'], timetrial: ['', 'Time Trial'], elimination: ['p', 'Elimination'] };
+const MODE_CHIP = { race: ['o', 'Single Race'], timetrial: ['', 'Time Trial'], elimination: ['p', 'Elimination'], battle: ['p', 'Battery Battle'] };
 
 /** Icon of a reward row: { kind: 'car' | 'paint' | 'medal', title, text, color?, medal? } */
 function RewardIcon({ r, medal }) {
@@ -263,6 +325,7 @@ export function Results({ results, kit, online = null }) {
   const tt = mode === 'timetrial' && !multi;
   const stunt = mode === 'stunt' && !multi;
   const elim = mode === 'elimination' && !multi;
+  const battle = mode === 'battle'; // also online: no laps and no times, batteries and hits instead
   const me = standings.find((s) => s.isPlayer);
   const medal = MEDAL_NAME[d.medal] ? d.medal : null;
   const rewards = Array.isArray(d.rewards) ? d.rewards.filter((r) => r && (r.title || r.text)) : [];
@@ -271,6 +334,26 @@ export function Results({ results, kit, online = null }) {
   const newBest = stunt && score > 0 && (prevBest == null || score >= prevBest);
   const alive = elim ? standings.filter((s) => !s.eliminated).length : 0;
   const tbl = champ && champ.table ? champ.table.slice().sort((a, b) => b.points - a.points) : null;
+
+  // ---- "Challenge a friend": a link to the player's best lap on this track (kept per results screen)
+  const [shareState, setShare] = useState(/** @type {any} */ (null));
+  const share = shareState && shareState.seq === results.seq ? shareState : {};
+  const dare = async () => {
+    if (share.busy || !online) return;
+    const seq = results.seq;
+    setShare({ seq, busy: true });
+    const r = await online.challengeCreate(d.trackId);
+    if (!r.ok) { setShare({ seq, msg: r.error === 'offline' ? "Can't reach the server. Try again." : r.message, err: true }); return; }
+    const url = location.origin + location.pathname + '?ghost=' + r.challenge.code;
+    const text = `Beat my ${fmtLap(r.challenge.lapMs)} on ${d.trackName || 'this track'} in Toyz Race`;
+    try {
+      if (isTouch() && navigator.share) { await navigator.share({ title: 'Toyz Race', text, url }); setShare({ seq, msg: 'Link shared. They race your ghost.', url }); return; }
+    } catch (e) { /* the share sheet was closed: copy the link instead */ }
+    try { await navigator.clipboard.writeText(url); setShare({ seq, msg: 'Link copied. Send it to a friend: they race your ghost.', url }); }
+    catch (e) { setShare({ seq, msg: 'Copy this link and send it to a friend:', url, show: true }); }
+  };
+  // the answer for a lap driven against somebody's link
+  const duel = ONLINE && tt && online && online.challenge && online.challengeResult ? online.challengeResult : null;
 
   // ---- buttons
   const call = results.call;
@@ -281,7 +364,7 @@ export function Results({ results, kit, online = null }) {
     if (vote) {
       vote.options.forEach((o, i) => {
         const again = i === 0 && o.id === d.trackId;
-        items.push(kit.button('vote' + i, again ? 'Race again' : o.name, (again ? o.name + ' · ' : '') + voteSub(o, vote), () => call('onMpVote')(o.id), cx('tr-vote', vote.mine === o.id && 'mine')));
+        items.push(kit.button('vote' + i, again ? (battle ? 'Battle again' : 'Race again') : o.name, (again ? o.name + ' · ' : '') + voteSub(o, vote), () => call('onMpVote')(o.id), cx('tr-vote', vote.mine === o.id && 'mine')));
       });
     }
     items.push(kit.button('lobby', 'Lobby', null, call('onMpLobby'), vote ? 'tr-small' : 'tr-go'));
@@ -295,8 +378,10 @@ export function Results({ results, kit, online = null }) {
     }
   } else {
     if (champ && !champ.final) items.push(kit.button('next', 'Next race', null, call('onNextRace'), 'tr-go'));
-    if (!champ) items.push(kit.button('again', tt ? 'Try again' : stunt ? 'Go again' : 'Race again', null, call('onRestart'), 'tr-go'));
+    if (!champ) items.push(kit.button('again', tt ? 'Try again' : stunt ? 'Go again' : battle ? 'Battle again' : 'Race again', null, call('onRestart'), 'tr-go'));
     if (ONLINE && tt && online && online.state !== 'disabled') items.push(kit.button('board', 'Leaderboard', null, call('onLeaderboard')));
+    // a link a friend opens to race this track against the player's best lap
+    if (ONLINE && tt && online && online.profile && online.state === 'ok' && online.challengeCreate) items.push(kit.button('dare', share.busy ? 'Making the link…' : 'Challenge a friend', null, dare));
     items.push(kit.button('menu', champ && champ.final ? 'Back to menu' : 'Menu', null, call('onQuit'), champ && champ.final ? 'tr-go' : ''));
   }
   useLayoutEffect(() => {
@@ -314,6 +399,10 @@ export function Results({ results, kit, online = null }) {
     title = newBest ? <>New <em>best score!</em></> : <>Stunt run <em>done</em></>;
   } else if (elim && me) {
     title = me.position === 1 ? <em>Last toy rolling!</em> : <>Knocked out <em>{ordinal(me.position)}</em></>;
+  } else if (battle && me) {
+    title = me.position === 1 ? <em>Last car running!</em> : me.eliminated ? <>Knocked out <em>{ordinal(me.position)}</em></> : <>Battle over: <em>{ordinal(me.position)}</em></>;
+  } else if (battle) {
+    title = 'Battle results';
   } else if (me) {
     title = me.position === 1 ? <em>You win!</em> : <>You finished <em>{ordinal(me.position)}</em></>;
   } else {
@@ -327,7 +416,7 @@ export function Results({ results, kit, online = null }) {
   const career = ONLINE && online && online.lastCareer && d.endedAt && online.lastCareer.at >= d.endedAt ? online.lastCareer : null;
   // the top two within a blink of each other
   const fin = standings.filter((s) => s.finished && !s.estimated && s.finishTime != null && !s.eliminated);
-  const photo = !tt && !stunt && !elim && fin.length >= 2 && fin[1].finishTime - fin[0].finishTime < PHOTO_FINISH ? Math.max(0, fin[1].finishTime - fin[0].finishTime) : null;
+  const photo = !tt && !stunt && !elim && !battle && fin.length >= 2 && fin[1].finishTime - fin[0].finishTime < PHOTO_FINISH ? Math.max(0, fin[1].finishTime - fin[0].finishTime) : null;
   const podium = !champ && !tt && !stunt && Array.isArray(d.podium) && d.podium.length >= 3 ? d.podium : null;
 
   // ---- standings
@@ -362,7 +451,7 @@ export function Results({ results, kit, online = null }) {
             <div className="tr-card tr-res-main">
               <table className="tr-table">
                 <thead><tr>
-                  <th>Pos</th><th>Driver</th><th className="c">Car</th><th className="r">{stunt ? 'Score' : tt ? 'Total' : elim ? 'Result' : 'Time / gap'}</th>{stunt ? null : <th className="r">Best lap</th>}
+                  <th>Pos</th><th>Driver</th><th className="c">Car</th><th className="r">{stunt ? 'Score' : tt ? 'Total' : elim ? 'Result' : battle ? 'Batteries' : 'Time / gap'}</th>{stunt ? null : <th className="r">{battle ? 'Hits' : 'Best lap'}</th>}
                   {champ ? <th className="r">Pts</th> : null}
                 </tr></thead>
                 <tbody>
@@ -371,6 +460,7 @@ export function Results({ results, kit, online = null }) {
                     let time;
                     if (stunt) time = fmtScore(s.score != null ? s.score : s.isPlayer ? score : null);
                     else if (s.eliminated) time = 'OUT';
+                    else if (battle) time = <span className="tr-res-cells">{Array.from({ length: Math.max(1, Math.min(5, s.batteries | 0)) }, (_, k) => <i key={k} />)}</span>;
                     else if (elim) time = alive === 1 ? 'Winner' : 'Still in';
                     else if (!s.finished || s.finishTime == null) time = 'DNF';
                     else if (pos === 1 || leadT == null || s === leader) time = fmtTime(s.finishTime);
@@ -381,7 +471,7 @@ export function Results({ results, kit, online = null }) {
                         <td className="n">{s.name}{multi && (s.isHuman || s.isPlayer) ? <i className="tr-hum" title="Human driver">{s.isPlayer ? 'You' : 'Human'}</i> : null}</td>
                         <td className="c">{s.carName || (s.car && s.car.def && s.car.def.name) || ''}</td>
                         <td className={cx('r', (s.eliminated || elim) && 'st')}>{time}</td>
-                        {stunt ? null : <td className="r">{fmtTime(s.bestLap)}</td>}
+                        {stunt ? null : <td className="r">{battle ? (s.zaps | 0) : fmtTime(s.bestLap)}</td>}
                         {champ ? <td className="r pts">+{CHAMPIONSHIP_POINTS[pos - 1] || 0}</td> : null}
                       </tr>
                     );
@@ -390,8 +480,8 @@ export function Results({ results, kit, online = null }) {
               </table>
               {d.stats ? <RaceStats s={d.stats} /> : null}
             </div>
-            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length || board || earned || career ? undefined : { display: 'none' }}>
-            {stunt || medal || rewards.length || board || earned || career ? (
+            <div className="tr-res-side" style={tbl || stunt || medal || rewards.length || board || earned || career || duel || share.msg ? undefined : { display: 'none' }}>
+            {stunt || medal || rewards.length || board || earned || career || duel || share.msg ? (
               <div className="tr-card tr-res-rew">
                 {stunt ? (
                   <div className={cx('tr-rw-score', newBest && 'best')}>
@@ -410,6 +500,20 @@ export function Results({ results, kit, online = null }) {
                   <div className={cx('tr-rw-medal tr-rw-board', board.hot && 'hot')}>
                     <i className="tr-rw-globe" aria-hidden="true">#</i>
                     <span><b>{board.title}</b><small>{board.text}</small></span>
+                  </div>
+                ) : null}
+                {duel ? (
+                  <div className={cx('tr-rw-medal tr-rw-board', duel.beaten && 'hot')}>
+                    <i className="tr-rw-globe" aria-hidden="true">{duel.beaten ? '✓' : 'vs'}</i>
+                    <span><b>{duel.beaten ? `You beat ${duel.name}'s lap!` : `${duel.name}'s lap stands`}</b><small>{duel.beaten ? 'They hear about it the next time they play.' : 'Their best: ' + fmtLap(duel.ownerMs) + '. Go again.'}</small></span>
+                  </div>
+                ) : null}
+                {share.msg ? (
+                  <div className={cx('tr-rw-medal tr-rw-board tr-rw-dare', share.err && 'err')}>
+                    <i className="tr-rw-globe" aria-hidden="true">{share.err ? '!' : '↗'}</i>
+                    <span><b>{share.err ? 'No link yet' : 'Ghost challenge'}</b><small>{share.msg}</small>
+                      {share.show && share.url ? <input className="tr-input tr-pf-link" readOnly value={share.url} onFocus={(e) => e.target.select()} onClick={(e) => { e.stopPropagation(); /** @type {HTMLInputElement} */ (e.target).select(); }} /> : null}
+                    </span>
                   </div>
                 ) : null}
                 {career ? <CareerRows c={career} earned={earned} online={online} /> : earned ? (
@@ -448,10 +552,11 @@ export function Results({ results, kit, online = null }) {
           </div>
           {vote ? (
             <div className="tr-card tr-vote-card tr-res-vote">
-              <h3><span>{multi.public ? 'Next race · vote for the track' : 'Next track'}</span><ResultsTimer q={multi.quick} vote={vote} /></h3>
+              <h3><span>{battle ? (multi.public ? 'Next battle · vote for the arena' : 'Next arena') : multi.public ? 'Next race · vote for the track' : 'Next track'}</span><ResultsTimer q={multi.quick} vote={vote} /></h3>
               <div className="tr-vote-rows">{items.map((it, i) => (/^vote/.test(it.id) ? <Item key={it.id} it={it} i={i} nav={results.nav} /> : null))}</div>
             </div>
           ) : null}
+          {!vote && multi && multi.quick && multi.quick.cup ? <CupCard cup={multi.quick.cup} q={multi.quick} results /> : null}
           <div className="tr-res-btns">{items.map((it, i) => (/^vote/.test(it.id) ? null : <Item key={it.id} it={it} i={i} nav={results.nav} />))}</div>
         </div>
       ) : null}

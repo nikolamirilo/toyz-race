@@ -238,6 +238,8 @@ function mats() {
   };
   return MATS;
 }
+/** headlamp glow for every car (night races turn it up; 1.5 is the daytime value) */
+export function setHeadGlow(k) { mats().head.emissiveIntensity = k; }
 /** tail-lamp glow at rest and with the brakes on (Car eases between them) */
 export const TAIL_IDLE = 0.9;
 export const TAIL_BRAKE = 3.2;
@@ -1427,6 +1429,8 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
     if (ghost) for (const m of group.userData.materials) m.dispose();
     else tailMat.dispose();
     for (const m of ownMats) m.dispose();
+    const coat = /** @type {any} */ (body.getObjectByName('dirt')); // (cars/dirt.js: shares the paint geometry, owns its material)
+    if (coat) coat.material.dispose();
   };
   return group;
 }

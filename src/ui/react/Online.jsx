@@ -12,6 +12,7 @@ import { fmtLap, fmtTime } from '../util.js';
 import { Item, Hints, BackBtn } from './items.jsx';
 import { BOARD_CLASSES } from './onlineModel.js';
 import { MenuIcon } from './icons.jsx';
+import { Tabs, tabsItem } from './Extras.jsx';
 import { COSMETIC_BY_ID, TWIST_BY_ID, RANK_TIERS, SEASON_TIER_XP, EVENT_BEST, STREAK_DAYS, unlocksBetween, seasonReward } from '../../online/career.js';
 
 const cx = (...a) => a.filter(Boolean).join(' ');
@@ -39,6 +40,8 @@ export function Boards({ m, kit }) {
 
   const track = kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => m.ob.trackId, set: m.setBoardTrack, wrap: true });
   const cls = kit.selector('class', 'Cars', { options: () => BOARD_CLASSES, get: () => m.ob.cls, set: m.setBoardClass, wrap: true });
+  // the mirror boards (own times), once mirror mode is unlocked
+  const mir = kit.selector('mirror', 'Mirror', { options: () => [{ value: false, label: 'Off' }, { value: true, label: 'On' }], get: () => !!m.ob.mirror, set: m.setBoardMirror, hidden: !m.mirrorState().open });
   const table = {
     id: 'table',
     up: () => { if (m.ob.row <= 0) return false; m.setBoardRow(m.ob.row - 1); return true; },
@@ -54,9 +57,9 @@ export function Boards({ m, kit }) {
   back.click = () => { m.sound('ui-back'); m.backs.boards(); };
   prof.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
   back.left = () => { m.nav.focus(m.nav.indexOf('profile')); return true; };
-  const items = [track, cls, table, go, prof, back];
+  const items = [track, cls, mir, table, go, prof, back];
   useItems(m, items);
-  const tb = m.nav.bind(table, 2);
+  const tb = m.nav.bind(table, 3);
 
   // keep the highlighted row in view (the card scrolls on a small screen)
   const curRef = useRef(null);
@@ -65,7 +68,7 @@ export function Boards({ m, kit }) {
     if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest' }); } catch (e) { /* old browser */ } }
   }, [ob.row, board]);
 
-  const pending = online.pending(ob.trackId);
+  const pending = online.pending(m.boardId());
   let status;
   if (ob.msg) status = <span className={ob.msgErr ? 'err' : ''}>{ob.msgErr ? '⚠ ' : ''}{ob.msg}</span>;
   else if (!profile) status = <span>Choose a name to put your Time Trial laps on the boards.</span>;
@@ -82,9 +85,10 @@ export function Boards({ m, kit }) {
           <span className="tr-chip">Time Trial</span>
         </div>
         <div className="tr-rows tr-cells tr-pair tr-bd-pick"><Item it={track} i={0} nav={m.nav} /><Item it={cls} i={1} nav={m.nav} /></div>
+        {mir.hidden ? null : <div className="tr-rows tr-cells tr-bd-pick"><Item it={mir} i={2} nav={m.nav} /></div>}
         <div className={cx('tr-card tr-bd-card', tb.focused && 'tr-focus')} onMouseEnter={tb.onMouseEnter} onClick={tb.onClick}>
           {rows.length ? (
-            <table className="tr-table tr-bd-table" key={ob.trackId + '|' + ob.cls}>
+            <table className="tr-table tr-bd-table" key={ob.trackId + '|' + ob.cls + '|' + (ob.mirror ? 'm' : '')}>
               <thead><tr><th>Pos</th><th>Driver</th><th className="c">Car</th><th className="r">Best lap</th></tr></thead>
               <tbody>
                 {rows.map((e, i) => {
@@ -153,7 +157,13 @@ export function Garage({ m, kit }) {
   });
   const back = kit.button('back', 'Back', null, () => m.backs.garage(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.garage(); };
-  const items = [carRow, ...rows, back];
+  // a dirty car (mud, sand, soot from its races) gets a Wash
+  const dirt = m.garageDirt();
+  const wash = dirt >= 0.02 ? kit.button('wash', 'Wash the car', null, () => m.washCar(), 'tr-small tr-gg-wash') : null;
+  // the trophy shelf stands in the garage
+  const shelf = kit.button('shelf', 'Trophies', null, () => m.openTrophies('garage'), 'tr-small', { hidden: !m.openTrophies });
+  shelf.click = () => { m.sound('ui-select'); m.openTrophies('garage'); };
+  const items = [carRow, ...rows, ...(wash ? [wash] : []), shelf, back];
   useItems(m, items);
   const focused = items[m.nav.index];
   const fRow = focused && focused.id !== 'car' && focused.id !== 'back' ? focused.id : null;
@@ -169,11 +179,12 @@ export function Garage({ m, kit }) {
     if (s.state === 'fitted') return <em className="tr-gg-tag on">Fitted</em>;
     if (s.state === 'owned') return <button type="button" className="tr-gg-tag fit" onClick={press(row, i)}>Fit</button>;
     if (s.state === 'needs') return <em className="tr-gg-tag off">Needs {s.needs}</em>;
-    const poor = online.drops != null && online.drops < s.price;
+    const free = s.slot === 'paint' && online.paintVouchers > 0; // the welcome-back gift
+    const poor = !free && online.drops != null && online.drops < s.price;
     const asking = gg.confirm === s.slot + ':' + s.id;
     return (
       <button type="button" className={cx('tr-gg-tag buy', poor && 'off', asking && 'ask', gg.busy && 'busy')} onClick={press(row, i)} title={poor ? 'Not enough oil drops' : 'Buy'}>
-        {asking ? 'Confirm' : 'Buy'}<DropIcon />{s.price}
+        {asking ? 'Confirm' : free ? 'Free' : 'Buy'}{free ? null : <DropIcon />}{free ? null : s.price}
       </button>
     );
   };
@@ -213,7 +224,11 @@ export function Garage({ m, kit }) {
               : powerCar && powerCar.power ? powerCar.power.description || ''
                 : fRow ? 'Parts count in races, championships, elimination and multiplayer. Time Trial uses the stock car, with your paint.' : ''}
         </div>
-        <div className="tr-pf-foot"><Item it={back} i={items.length - 1} nav={m.nav} /></div>
+        <div className="tr-pf-foot">
+          {wash ? <Item it={wash} i={items.indexOf(wash)} nav={m.nav} /> : null}
+          <Item it={shelf} i={items.indexOf(shelf)} nav={m.nav} />
+          <Item it={back} i={items.length - 1} nav={m.nav} />
+        </div>
       </div>
       <Hints list={[[['↑', '↓'], 'Select'], [['←', '→'], 'Try on'], [['ENTER'], 'Buy / fit · or tap the price'], [['ESC'], 'Back']]} />
     </div>
@@ -224,7 +239,8 @@ export function Garage({ m, kit }) {
 const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 export function Matches({ m, kit }) {
   const { mh, tracks, cars } = m;
-  const trackName = (id) => (tracks.find((t) => t.id === id) || { name: id }).name;
+  // (a Battery battle is saved with its arena)
+  const trackName = (id) => (tracks.find((t) => t.id === id) || m.arenas.find((t) => t.id === id) || { name: id }).name;
   const carName = (id) => (cars.find((c) => c.id === id) || { name: id }).name;
   const list = {
     id: 'list',
@@ -529,7 +545,8 @@ export function Career({ m, kit }) {
     hidden: !d,
   }));
   const back = kit.button('back', 'Back', null, () => m.backs.career(), 'tr-small');
-  const items = [play, ...looks, back];
+  const tab = tabsItem(m, kit);
+  const items = [tab, play, ...looks, back];
   useItems(m, items);
   const at = (id) => items.findIndex((x) => x.id === id);
 
@@ -545,6 +562,7 @@ export function Career({ m, kit }) {
       <div className="tr-head tr-cr-head">
         <BackBtn onBack={m.back} /><h2>Career</h2>
         {lv ? <span className="tr-chip o">Level {lv.level}</span> : null}
+        <Tabs m={m} it={tab} i={0} />
       </div>
       {!d ? (
         <div className="tr-card tr-cr-wait">{cr.err || (cr.loading ? 'Loading your career…' : '')}</div>

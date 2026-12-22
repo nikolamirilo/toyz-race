@@ -110,7 +110,12 @@ export class HostNet {
     const r = this.race;
     switch (event) {
       case 'lap': { const st = r._byCar.get(a); if (st) this._event(['l', st.index, b | 0, r3(c), d ? 1 : 0, r3(st.lapStart)]); break; }
-      case 'finish': { const st = r._byCar.get(a); if (st) this._event(['f', st.index, b | 0, tnum(st.finishTime)]); break; }
+      case 'finish': { const st = r._byCar.get(a); if (st && !st.eliminated) this._event(['f', st.index, b | 0, tnum(st.finishTime)]); break; }
+      // Battery battle: a car's battery count, a battery coming loose, one taken (or gone: car -1), a car out
+      case 'battery': { const st = r._byCar.get(a); if (st) this._event(['Y', st.index, b | 0]); break; }
+      case 'batteryDrop': if (a) this._event(['D', a.id | 0, r2(a.x), r2(a.y), r2(a.z), r2(a.vx), r2(a.vz), a.from ? a.from.index : -1]); break;
+      case 'batteryGrab': { const st = b ? r._byCar.get(b) : null; this._event(['G', a | 0, st ? st.index : -1]); break; }
+      case 'eliminated': { const st = r._byCar.get(a); if (st && r.battle) this._event(['O', st.index, b | 0]); break; }
       case 'pickup': { const st = r._byCar.get(a); if (st) this._event(['p', st.index, itemIndex(b)]); break; }
       case 'fire': { const st = r._byCar.get(a); if (st) this._event(['u', st.index, itemIndex(b)]); break; }
       case 'hit': { const st = r._byCar.get(a), bs = c ? r._byCar.get(c) : null; if (st) this._event(hitEvent('h', st, b, bs ? bs.index : -1)); break; }
@@ -189,6 +194,7 @@ export class HostNet {
         st.finished ? tnum(st.finishTime) : -1, tnum(st.bestLap), tnum(st.lastLap), r3(st.lapStart), st.human ? 1 : 0,
         st.shrinkTime > 0 ? r1(st.shrinkTime) : 0, st.towTarget ? st.towTarget.index : -1, st.towTime > 0 ? r1(st.towTime) : 0,
         st.bombTime > 0 ? r1(st.bombTime) : 0,
+        r.battle ? st.batteries | 0 : -1, st.eliminated ? st.elimPos | 0 : 0, // Battery battle: batteries, the place it went out in
       ]);
     }
     if (this.finalMsg) m.o = this.finalMsg;
@@ -198,6 +204,7 @@ export class HostNet {
   sendFinal(final) {
     this.finalMsg = final.map((e) => [
       r_index(this.race, e.car), e.finished ? 1 : 0, tnum(e.finishTime), tnum(e.bestLap), e.estimated ? 1 : 0, e.lapsDone | 0,
+      e.batteries == null ? -1 : e.batteries | 0, e.zaps | 0, // Battery battle
     ]);
     this.race._emit('net', { t: 'o', o: this.finalMsg }, null);
   }
@@ -533,6 +540,11 @@ export class ClientNet {
           else if (!(a[11] > 0) && st.bombTime > 0.6) r.weapons.thrown.bombOff(st, false);
         }
       }
+      // Battery battle (hosts that run one): the count, and a knock-out whose event got lost
+      if (r.battle && a.length >= 14 && fin(a[12]) && fin(a[13])) {
+        if (a[13] > 0) r._clientOut(st, a[13]);
+        else if (current && a[12] >= 0) r.battle.netSet(st, a[12]);
+      }
       if (a[3] >= 0 && !st.finished) r._clientFinish(st, 0, a[3]);
     }
   }
@@ -561,10 +573,19 @@ export class ClientNet {
       if (fin(e[2]) && fin(e[3]) && fin(e[4])) r._emit('explode', _v.set(e[2], e[3], e[4]).clone(), 'rocket');
       return;
     }
+    if (kind === 'D' || kind === 'G') { // Battery battle: a battery came loose / was taken (car -1: it ran out)
+      const B = r.battle;
+      if (!B || !fin(e[2])) return;
+      if (kind === 'G') B.netGrab(e[2] | 0, fin(e[3]) && e[3] >= 0 ? S[e[3] | 0] || null : null);
+      else if (fin(e[3]) && fin(e[4]) && fin(e[5])) B.netDrop(e[2] | 0, e[3], e[4], e[5], num(e[6]), num(e[7]), fin(e[8]) && e[8] >= 0 ? S[e[8] | 0] || null : null);
+      return;
+    }
     const st = S[e[2]];
     if (!st) return;
     const car = st.car;
     switch (kind) {
+      case 'Y': if (r.battle && fin(e[3])) r.battle.netSet(st, e[3]); break;
+      case 'O': if (fin(e[3])) r._clientOut(st, e[3] | 0); break;
       case 'l': {
         const lap = e[3] | 0;
         if (!(lap > st.lapsDone) || !fin(e[4])) return;
@@ -685,6 +706,7 @@ export class ClientNet {
       const st = S[a[0]];
       if (!st || used.has(st)) continue;
       used.add(st);
+      if (r.battle && fin(a[6]) && a[6] >= 0) { st.batteries = a[6] | 0; st.zaps = fin(a[7]) ? a[7] | 0 : 0; }
       out.push(r._standingEntry(st, out.length + 1, !!a[1], a[2] >= 0 ? a[2] : null, !!a[4], a[3] >= 0 ? a[3] : null, a[5] | 0));
     }
     for (const st of r._order) if (!used.has(st)) out.push(r._standingEntry(st, out.length + 1, st.finished, st.finishTime, false, st.bestLap, st.lapsDone));

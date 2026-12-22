@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Batch, QuadSoup, makeRng, canvasTex, col, disposeObject } from './util.js';
 import * as TX from './textures.js';
+import { addLife } from './life.js';
 
 const TAU = Math.PI * 2;
 export const ROAD_BASE_Y = 0.12;
@@ -810,9 +811,17 @@ function buildRoad(ctx) {
   const { def, line } = ctx;
   const style = def.road.style;
   const tiles = Math.max(1, Math.round(line.L / 20));
-  const tex = ctx.tex(512, 1024, TX.drawRoad(style, def.road), { aniso: 16 });
+  const arena = def.arena || null;
+  const tex = arena ? ctx.tex(512, 512, arena.floor, { aniso: 16 }) : ctx.tex(512, 1024, TX.drawRoad(style, def.road), { aniso: 16 });
   // the road sits a little above the ground plane (2 cm; branches 1.2 cm) so the two never fight in the depth test
   const geo = ribbonGeo(line, 0, line.N, (i) => -line.hw[i], (i) => line.hw[i], ROAD_LIFT, 1, tiles);
+  if (arena) {
+    // an arena floor is one very wide ribbon round a small island: a texture laid along it would fan out from the
+    // middle, so it is laid flat over the world instead
+    const pos = geo.attributes.position, uv = geo.attributes.uv, k = 1 / (arena.tile || 18);
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) * k, pos.getZ(i) * k);
+    uv.needsUpdate = true;
+  }
   const mat = new THREE.MeshStandardMaterial({
     map: tex, color: tex ? 0xffffff : def.road.fallback, roughness: def.road.roughness ?? 0.9, metalness: def.road.metalness ?? 0,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
@@ -846,6 +855,7 @@ function buildRoad(ctx) {
     ctx.add(bmesh);
   }
 
+  if (arena) return; // no start line in an arena
   // start / finish checker
   const ck = ctx.tex(64, 64, TX.drawChecker(), { aniso: 4 });
   const hw0 = line.hw[0];
@@ -1205,6 +1215,13 @@ function buildRamps(ctx) {
       if (Math.abs(p.lateral) > p.halfWidth - 1.5) throw new Error(`track ${def.id}: shortcut ramp at t=${d.t} lands off the road (lateral ${p.lateral.toFixed(1)} of ${p.halfWidth.toFixed(1)})`);
       if (Math.abs(wrapA(head[j] - heading)) > 0.61) throw new Error(`track ${def.id}: shortcut ramp at t=${d.t} lands across the road (${(wrapA(head[j] - heading) * 57.3).toFixed(0)}°)`);
       r.landT = p.t;
+    } else if (def.arena) {
+      // an arena floor is open on every side: the ramp may point anywhere, as long as the flight lands on the floor
+      for (const v of [FLIGHT.vCheck, FLIGHT.vBoost]) {
+        const fb = rampFlight(r, v);
+        const p = ctx.project(tmp.set(r.x + fx * fb.land, 0, r.z + fz * fb.land), undefined, pr);
+        if (Math.abs(p.lateral) > p.halfWidth - 1.5) throw new Error(`arena ${def.id}: ramp at t=${d.t} lands off the floor (lateral ${p.lateral.toFixed(1)} of ${p.halfWidth.toFixed(1)})`);
+      }
     } else {
       if (Math.abs(yaw) > 0.2) throw new Error(`track ${def.id}: ramp at t=${d.t}: only shortcut ramps may be yawed this much`);
       const steps = Math.ceil((fl.land + 4) / seg);
@@ -1270,9 +1287,24 @@ function buildRamps(ctx) {
  */
 export const GRID_SLOTS = 12;
 const GRID_LANES = [-1, 1, 0];
+/** arena: the order the start spots round the ring are handed out in, so any number of cars is spread out */
+const ARENA_ORDER = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11];
 function buildGrid(ctx) {
   const { line, sample } = ctx;
   const grid = [];
+  if (ctx.def.arena) {
+    // spread round the ring, every other car facing the other way round
+    for (let i = 0; i < GRID_SLOTS; i++) {
+      const k = ARENA_ORDER[i];
+      const s = sample((k + 0.5) / GRID_SLOTS);
+      const lat = (k % 2 ? 1 : -1) * s.halfWidth * 0.3;
+      grid.push({
+        pos: new THREE.Vector3(s.pos.x + s.right.x * lat, s.pos.y, s.pos.z + s.right.z * lat),
+        heading: Math.atan2(s.tangent.x, s.tangent.z) + (k % 2 ? Math.PI : 0),
+      });
+    }
+    return grid;
+  }
   for (let i = 0; i < GRID_SLOTS; i++) {
     const back = 4.5 + i * 1.4;
     const s = sample(1 - back / line.L);
@@ -1780,8 +1812,10 @@ export function createTrack(def) {
   const { line } = ctx;
   buildRoad(ctx);
   buildEdges(ctx);
-  buildGantry(ctx);
-  buildChevrons(ctx);
+  if (!def.arena) { // an arena has no start line and no bends to sign
+    buildGantry(ctx);
+    buildChevrons(ctx);
+  }
   buildJunctions(ctx);
   buildRamps(ctx);
   const boostPads = buildBoostPads(ctx);
@@ -1797,6 +1831,7 @@ export function createTrack(def) {
 
   def.decorate(ctx); // theme: lights, sky, ground, scenery, obstacle visuals
   const kickables = buildKickables(ctx);
+  addLife(ctx); // the start-line crowd and each map's moving things (looks only)
   const ramps = ctx.ramps;
 
   for (const m of ctx.batch.build(ctx.mats, ctx.flags)) ctx.group.add(m);
@@ -1804,9 +1839,17 @@ export function createTrack(def) {
 
   /** @type {number[][] & { branches?: number[][][] }} */
   const minimap = [];
+  // (an arena: its outer wall, so every car's dot is inside the shape)
+  let outSide = 0;
+  if (def.arena) {
+    const ax = line.px[0] + line.rx[0] * line.hw[0] - line.cx, az = line.pz[0] + line.rz[0] * line.hw[0] - line.cz;
+    const bx = line.px[0] - line.rx[0] * line.hw[0] - line.cx, bz = line.pz[0] - line.rz[0] * line.hw[0] - line.cz;
+    outSide = ax * ax + az * az > bx * bx + bz * bz ? 1 : -1;
+  }
   for (let k = 0; k < 120; k++) {
     const i = Math.floor((k / 120) * line.N);
-    minimap.push([line.px[i], line.pz[i]]);
+    const o = outSide * line.hw[i];
+    minimap.push([line.px[i] + line.rx[i] * o, line.pz[i] + line.rz[i] * o]);
   }
   // (extra) branch polylines for the HUD minimap, open, from fork to merge
   minimap.branches = ctx.branches.map((B) => {
@@ -1834,7 +1877,10 @@ export function createTrack(def) {
     fog: ctx.fog,
     length: line.L,
     sample: ctx.sample,
-    project: ctx.project,
+    // (an arena is crossed in every direction: a car is always matched to the nearest piece of the ring, never
+    // to the piece it was on a moment ago)
+    project: def.arena ? (pos, hint, out) => ctx.project(pos, undefined, out) : ctx.project,
+    arena: def.arena ? { outSide, name: def.name } : null, // Battery battle: a closed floor round an island, no laps
     startGrid,
     pickupSpots,
     obstacles: obstacles.filter((o) => !o.kick).map((o) => ({ x: o.x, z: o.z, radius: o.radius })),
@@ -1857,7 +1903,7 @@ export function createTrack(def) {
     // sample(t, out, branch) follows branch `branch` where t lies in its range; project() reports .branch
     branches: ctx.branches.map((B) => ({
       index: B.index, name: B.name, t0: B.t0, t1: B.t1, length: B.L, span: B.span, halfWidth: B.maxHW,
-      side: B.side, sideOut: B.sideOut, kind: B.def.kind || 'alt',
+      side: B.side, sideOut: B.sideOut, kind: B.def.kind || 'alt', road: B.def.road && B.def.road.style || null,
       tSplit: B.tSplit, tJoin: B.tJoin, // (racing t where the two road surfaces part / meet again)
     })),
     update(dt, time) {

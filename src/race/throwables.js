@@ -266,8 +266,7 @@ export class Throwables {
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
       if (o === st || gone(o) || o.mirageTime > 0) continue;
-      let d = (st.progress - o.progress) % 1;
-      if (d < 0) d += 1;
+      const d = this.race.gapBehind(st, o);
       if (d < bd) { bd = d; best = o; }
     }
     return best;
@@ -315,9 +314,9 @@ export class Throwables {
         if (tg) {
           const tp = tg.car.pos, dx = tp.x - s.pos.x, dz = tp.z - s.pos.z;
           const range = kind === SHOT.tickbomb ? 60 : 34;
-          if (dx * dx + dz * dz < range * range) { ax = tp.x; az = tp.z; }
+          if (race.battle || dx * dx + dz * dz < range * range) { ax = tp.x; az = tp.z; }
         }
-        if (ax !== ax && kind !== SHOT.tickbomb) {
+        if (ax !== ax && kind !== SHOT.tickbomb && !race.battle) { // (an arena has no road to follow: straight on)
           let lt = (s.t + 16 / len) % 1;
           if (lt < 0) lt += 1;
           const sp = track.sample(lt, undefined, s.branch);

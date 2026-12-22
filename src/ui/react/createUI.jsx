@@ -52,9 +52,9 @@ function App({ hub, menu, overlays, chat, kit, bump, onMount, online, presence, 
 /** presence: friends' status, invites and the party (src/online/presence.js); absent — no friends screen. */
 /**
  * @param {HTMLElement} root
- * @param {{ tracks?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any, online?: any, presence?: any }} [opts]
+ * @param {{ tracks?: any[], arenas?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any, online?: any, presence?: any }} [opts]
  */
-export function createUI(root, { tracks = [], cars = [], items = [], handlers = {}, progress = null, online = null, presence = null } = {}) {
+export function createUI(root, { tracks = [], arenas = [], cars = [], items = [], handlers = {}, progress = null, online = null, presence = null } = {}) {
   // Headless (node) fallback: same API, no DOM.
   if (typeof document === 'undefined' || !root) return createHeadlessUI();
   const store = createStore();
@@ -78,7 +78,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   };
 
   let touchc = null;
-  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress, online, presence });
+  const menu = createMenuModel({ tracks, arenas, cars, items, handlers, store, bump, progress, online, presence });
   const overlays = createOverlays({ handlers, bump });
   const { pause, results } = overlays;
   const sound = (n) => { if (handlers.onUiSound) handlers.onUiSound(n); };
@@ -221,10 +221,22 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
     ultiHit(who, name, color, ms) { hud.ultiHit(who, name, color, ms); },
     /** what the player's ultimate did, e.g. ('Black Hole', 'caught 3 cars'), under the banner */
     ultiResult(name, text, color, iconSvg, ms) { hud.ultiResult(name, text, color, iconSvg, ms); },
+    /** a lap done: seconds ahead (negative) or behind (positive) of the best lap so far; null hides it */
+    lapDelta(sec) { hud.lapDelta(sec); },
     /** markers on the cars the player's ultimate hit: [{ x, y (0..1 of the screen), color, edge, a (rad) }] */
     ultiMarks(list) { hud.ultiMarks(list); },
     ticker(parts) { hud.ticker(parts); },
     replayLabel(caption) { hud.replayLabel(caption); },
+    podiumLabel(list) { hud.podiumLabel(list); },
+    /** the tutorial's coach panel (src/core/tutorial.js); null hides it */
+    coach(view) { hud.coach(view); },
+    /** a "beat my lap" link was opened: the main menu offers the race */
+    openGhostLink(code) { if (menu.openGhostLink) menu.openGhostLink(code); },
+    /** from the title into the game, as "Press start" does (an online build asks a new player for a name first) */
+    enterMain() {
+      sync(() => { pause.hide(); results.hide(); menu.show('title'); menu.start(true); });
+      syncTouch();
+    },
     /** opts: { multiplayer: true } -> title "Menu", Resume / Leave race (onQuit), no Restart */
     showPause(opts) {
       if (!pause.visible) sync(() => pause.show(opts));

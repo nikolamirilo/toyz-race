@@ -842,8 +842,7 @@ export class Powers {
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
       if (o === st || out(o) || o.mirageTime > 0) continue;
-      let d = (o.progress - st.progress) % 1;
-      if (d < 0) d += 1;
+      const d = race.gapAhead(st, o);
       if (d < bd) { bd = d; best = o; }
     }
     return best;

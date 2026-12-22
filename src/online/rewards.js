@@ -38,7 +38,7 @@ export function matchDrops({ position, finished }) {
   return DROPS.match[Math.min(DROPS.match.length, Math.max(1, position | 0)) - 1];
 }
 
-const RACE_MODES = ['race', 'championship', 'elimination'];
+const RACE_MODES = ['race', 'championship', 'elimination', 'battle'];
 /** 'mp': a multiplayer race's own counters (tricks, hits …) for the daily challenges; it pays nothing itself */
 export const CLAIM_MODES = [...RACE_MODES, 'timetrial', 'stunt', 'mp'];
 const MEDALS = ['bronze', 'silver', 'gold'];
@@ -63,6 +63,10 @@ export function cleanClaim(raw) {
     carId: typeof raw.carId === 'string' ? raw.carId.slice(0, 32) : null,
     trackId: typeof raw.trackId === 'string' ? raw.trackId.slice(0, 32) : null,
     event: raw.event === true,
+    // night / rain, mirror mode and the paint job driven: for achievements and the collection book
+    conditions: raw.conditions === 'night' || raw.conditions === 'rain' ? raw.conditions : 'day',
+    mirror: raw.mirror === true,
+    paint: typeof raw.paint === 'string' ? raw.paint.slice(0, 32) : null,
     stats: raw.stats && typeof raw.stats === 'object' ? raw.stats : null,
   };
 }

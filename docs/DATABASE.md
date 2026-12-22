@@ -410,7 +410,39 @@ The rules live in `src/online/career.js`, shared by the server and the game, so 
   races are placements and move more. Tiers go from Bronze to Champion; a new season starts from halfway between the
   last rating and 1000. The relay matches Ranked players within 250 points, wider the longer a room waits.
 
-### 3.8 What stays out of the database
+### 3.8 Achievements, collection, rivals, crews and cups
+
+The rules live in `src/online/extras.js`; the server side is `server/extras.js` (migration `008_extras.sql`).
+
+- **Lifetime counters.** `player_stats.stats` adds up every race of a profile: races, wins, podiums, online races
+  and wins, tricks, hits, ultimates, items, drift boosts, night, rain and mirror races, battles, and the tracks
+  driven. A single-player race is counted from its claim; an online race from the relay's result, and its claim adds
+  what only the game knows (counters, night / rain / mirror, the car and paint). A claim is counted once: a row in
+  `drop_events` with reason `claim` marks it.
+- **Achievements.** About 45, each a goal on one counter or fact (level, friends, cars driven, best streak, car
+  mastery, ranked games, wins over one rival, crew, cups, ghost wins). Checked after every race and when the game
+  reads `GET /api/me/extras`. A new one is a row in `achievements` and pays its drops once.
+- **Collection book.** `collection` has a row for every car and paint job the player finished a race in. Filling
+  25, 50, 75 and 100 % pays drops and XP once each.
+- **Welcome back.** `players.last_race_at` is stamped by every finished race. A gap of three days makes the next
+  race pay double XP and adds one `players.paint_vouchers`: the next paint shop costs nothing.
+- **Rivals.** `rivals` keeps wins and losses between two profiles (a row for each side), moved by every online race
+  that pays. `GET /api/me/rivals?ids=` gives the record against the players of a lobby. The relay lets a player
+  invite a rival into a room like a friend (a rematch).
+- **Ghost challenges.** `POST /api/me/challenges` makes a link code for the caller's best lap on a board.
+  `GET /api/challenges/:code` is public and names the lap to race. A lap posted with `challenge: code` that beats
+  the owner's best is a row in `ghost_challenge_wins`; the owner reads it in `extras.news` until
+  `POST /api/me/news/seen`.
+- **Crews.** Up to 20 players, a name and a 2 to 4 character tag (both unique, checked against the name blocklist).
+  Open crews are joined directly, closed ones by invite. Races score for the crew each week (`crew_scores`): an
+  online race 12 points down to 1 by place, a single-player race 2, capped at 30 a day. The relay puts the tag in
+  the peer list for name plates.
+- **Weekend cups.** A cup is open on Saturday and Sunday (UTC): four races on four tracks picked by the weekend
+  number. The relay runs it in public rooms (`quick` with mode `cup`), keeps the points table, and after the fourth
+  race calls `recordCup`. `cup_results` keeps a player's best finish of the weekend; places 1 to 3 are the trophies.
+  XP and drops are paid once a weekend, with the difference when the finish improves.
+
+### 3.9 What stays out of the database
 
 - **Single-player races, one by one.** There are many of them, they are against bots, and they are played offline, so
   each one would have to be queued and uploaded later. The totals worth keeping (races, wins, podiums, medals, best

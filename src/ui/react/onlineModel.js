@@ -9,6 +9,9 @@
 import { cleanName, DEFAULT_SETTINGS } from '../storage.js';
 import { PARTS, SLOTS, PAINT_COLORS, PAINT_PRICE, POWER_PRICE, FINISH_IDS, buyCheck, ownsPart, buildFor, stockBuild } from '../../cars/tuning.js';
 import { COSMETICS, COSMETIC_BY_ID, EVENT_LAPS } from '../../online/career.js';
+import { savedDirt, dirtAmount } from '../../cars/dirt.js';
+import { boardIdOf, baseTrackId, isMirrorBoard } from '../../tracks/rules.js';
+import { attachExtras } from './extrasModel.js';
 
 /** navigator.onLine is false only with no network at all (same test as the multiplayer screens). */
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -36,6 +39,7 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
   /** leaderboard screen */
   const ob = m.ob = {
     trackId: sel.trackId,
+    mirror: false, // the track's mirror board (its own times)
     cls: '',
     row: 0, // highlighted row of the table
     board: null, // the answer being shown, for this track and class
@@ -72,7 +76,8 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
 
   m.loadBoard = async (fresh) => {
     const req = ++ob.req;
-    const { trackId, cls } = ob;
+    const { cls } = ob;
+    const trackId = m.boardId();
     if (isOffline()) {
       ob.loading = false;
       ob.board = null;
@@ -100,7 +105,19 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     bump();
   };
 
+  /** the board on screen: the track's id, or its mirror board ('garden-m') */
+  m.boardId = () => boardIdOf(ob.trackId, !!ob.mirror);
+  m.setBoardMirror = (on) => {
+    on = !!on;
+    if (on === !!ob.mirror) return;
+    ob.mirror = on;
+    ob.board = null;
+    ob.row = 0;
+    ob.msg = '';
+    m.loadBoard();
+  };
   m.openBoards = (trackId) => {
+    if (trackId) { ob.mirror = isMirrorBoard(trackId) && m.mirrorState().open; trackId = baseTrackId(trackId); }
     if (trackId && tracks.some((t) => t.id === trackId)) ob.trackId = trackId;
     else if (!tracks.some((t) => t.id === ob.trackId)) ob.trackId = sel.trackId;
     if (m.askName('boards')) return;
@@ -147,10 +164,10 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     ob.msg = `Loading ${row.you ? 'your' : row.name + "'s"} lap…`;
     ob.msgErr = false;
     bump();
-    const trackId = ob.trackId;
+    const trackId = ob.trackId, mirror = !!ob.mirror;
     const r = await online.ghost(row.lapId);
     ob.busy = false;
-    if (!m.visible || m.current !== 'boards' || ob.trackId !== trackId) { bump(); return; } // the player moved on
+    if (!m.visible || m.current !== 'boards' || ob.trackId !== trackId || !!ob.mirror !== mirror) { bump(); return; } // the player moved on
     if (!r.ok) {
       ob.msg = r.error === 'offline' ? "Can't reach the server. Try again." : r.message;
       ob.msgErr = true;
@@ -161,7 +178,7 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     sel.trackId = trackId;
     sel.mode = 'timetrial';
     store.saveSel();
-    if (h.onStart) h.onStart({ ...m.buildConfig('timetrial'), trackId, ghost: r.ghost });
+    if (h.onStart) h.onStart({ ...m.buildConfig('timetrial'), trackId, mirror: !!ob.mirror, ghost: r.ghost });
   };
 
   // ---------------------------------------------------------------- name
@@ -217,6 +234,8 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     else if (dest === 'matches') m.openMatches(destOpts && destOpts.from);
     else if (dest === 'friends') m.openFriends(destOpts && destOpts.from);
     else if (dest === 'career') m.openCareer(destOpts && destOpts.from);
+    else if (['trophies', 'collection', 'rivals', 'crew'].includes(dest)) m.openCareerTab(dest, destOpts && destOpts.from);
+    else if (dest === 'cup' && m.openCup) m.openCup(destOpts && destOpts.from);
     else m.go(dest, destOpts || {});
   };
   /** Only on the first start, and only when the server cannot give a name right now: play, choose a name later. */
@@ -392,8 +411,9 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     const key = s.slot + ':' + s.id;
     const what = s.slot === 'paint' ? 'the paint shop for this car' : m.garageOptions(row).find((x) => x.value === s.id).label;
     const have = online.drops == null ? 0 : online.drops;
-    if (have < s.price) return gsay(`${what[0].toUpperCase() + what.slice(1)} costs ${s.price} oil drops. You have ${have}.`, true);
-    if (gg.confirm !== key) { gg.confirm = key; return gsay(`Buy ${what} for ${s.price} oil drops? Tap Confirm (or press ENTER again) to buy.`, false); }
+    const free = s.slot === 'paint' && online.paintVouchers > 0; // the welcome-back gift: one paint shop for nothing
+    if (!free && have < s.price) return gsay(`${what[0].toUpperCase() + what.slice(1)} costs ${s.price} oil drops. You have ${have}.`, true);
+    if (gg.confirm !== key) { gg.confirm = key; return gsay(free ? `Use your free paint shop on this car? Tap Confirm (or press ENTER again).` : `Buy ${what} for ${s.price} oil drops? Tap Confirm (or press ENTER again) to buy.`, false); }
     gg.confirm = '';
     gg.busy = true;
     gsay('Buying…', false);
@@ -403,6 +423,13 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     m.sound('ui-select');
     await saveDraft();
     return gsay(`Bought ${what}. ${online.drops} oil drops left.`, false);
+  };
+  /** how dirty the car on the garage screen is (0..1; cars/dirt.js), and the Wash that cleans it */
+  m.garageDirt = () => dirtAmount(savedDirt(gg.carId));
+  m.washCar = () => {
+    if (m.garageDirt() < 0.02) return;
+    if (h.onWash) h.onWash(gg.carId);
+    gsay('Washed. Good as new.', false);
   };
   m.garageBack = () => {
     saveDraft().catch(() => {});
@@ -699,6 +726,8 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     if (!ev || !h.onStart) return;
     h.onStart({ ...m.buildConfig('race'), trackId: ev.trackId, laps: EVENT_LAPS, opponents: 7, event: true, twist: ev.twist });
   };
+
+  attachExtras(m, { online, bump }); // trophies, the collection book, rivals, ghost challenges, the crew, the cup
 
   online.onChange(() => {
     syncName(true); // the server's copy of the name wins (online.start() reads it)

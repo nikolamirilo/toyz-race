@@ -22,6 +22,7 @@
 //   GET    /api/me/friends                  friends and open requests, and players from the last races
 //   POST   /api/me/friends     { name } | { id }   ask to be friends (or take their request)
 //   DELETE /api/me/friends/:id              remove a friend, turn down or take back a request
+//   ... and achievements, the collection book, rivals, ghost challenges, crews and weekend cups: server/extras.js
 //
 // Functions for the relay (server/relay.js), which writes multiplayer races: authenticate(token), recordMatch(result)
 // and friendIds(playerId) (for online status, invites and parties).
@@ -33,6 +34,7 @@ import zlib from 'node:zlib';
 import { connect, migrate } from './db.js';
 import { checkName, parseBlocklist } from './names.js';
 import { checkLap } from './lapcheck.js';
+import { createExtras, paintOf } from './extras.js';
 import { TRACK_RULES } from '../src/tracks/rules.js';
 import { CAR_BY_ID } from '../src/cars/defs.js';
 import { buildFor, buyCheck, cleanOwned, notOwned, getPart, PARTS, SLOTS, POWER_IDS } from '../src/cars/tuning.js';
@@ -231,6 +233,7 @@ export function apiDisabled(req, res, { path: base = '/api' } = {}) {
  * @param {string} [opts.blocklist] more names to refuse, comma-separated (default: NAME_BLOCKLIST)
  * @param {number} [opts.proxyHops] reverse proxies in front of this server (default: API_PROXY_HOPS, else 1)
  * @param {{ info: Function, warn: Function, error: Function }} [opts.log]
+ * @param {() => any} [opts.cupNow] the weekend cup of this moment (tests; default: src/online/extras.js cupOf)
  */
 export function createApi(opts = {}) {
   const base = opts.path || '/api';
@@ -516,6 +519,9 @@ export function createApi(opts = {}) {
       order by pos`;
   }
 
+  // achievements, the collection book, rivals, ghost challenges, crews and cups (server/extras.js)
+  const extras = createExtras({ sql, whoIs, grant, giveXp, limiter, L, HttpError, readJson, slowDown, extraBlocked, boardRows, BOARD_SIZE, cupNow: opts.cupNow });
+
   // ---------------------------------------------------------------- routes
   /** @type {{ method: string, re: RegExp, always?: boolean, run: (ctx: { req: any, m: RegExpExecArray, query: URLSearchParams, ip: string }) => Promise<[number, any?]> }[]} */
   const routes = [
@@ -639,7 +645,10 @@ export function createApi(opts = {}) {
           });
         }
         drops.balance = await balanceOf(sql, p.id);
+        // a lap driven against a friend's "beat my lap" link
+        const challenge = await extras.challengeLap(p, body.challenge, lap, mine);
         return [200, {
+          challenge,
           kept: kept.length > 0,
           lapId: Number(row.id),
           lapMs: row.lap_ms, // this player's best lap in this car
@@ -799,7 +808,8 @@ export function createApi(opts = {}) {
       method: 'GET', re: /^\/me\/garage$/,
       async run({ req }) {
         const p = await whoIs(req, true);
-        return [200, { drops: await balanceOf(sql, p.id), cars: await garageOf(sql, p.id) }];
+        const [v] = await sql`select paint_vouchers from players where id = ${p.id}`;
+        return [200, { drops: await balanceOf(sql, p.id), cars: await garageOf(sql, p.id), paintVouchers: v ? v.paint_vouchers : 0 }];
       },
     },
     {
@@ -815,10 +825,13 @@ export function createApi(opts = {}) {
         if (!Object.hasOwn(CAR_BY_ID, carId)) throw new HttpError(400, 'bad_request', 'Unknown car.');
         if (slot !== 'paint' && slot !== 'power' && !SLOTS.includes(/** @type {any} */ (slot))) throw new HttpError(400, 'bad_request', 'Unknown part.');
         return sql.begin(async (tx) => {
-          const [pl] = await tx`select drops from players where id = ${p.id} for update`;
+          const [pl] = await tx`select drops, paint_vouchers from players where id = ${p.id} for update`;
           const [g] = await tx`select owned, build from garage where player_id = ${p.id} and car_id = ${carId}`;
           const owned = cleanOwned(g ? g.owned : null);
           const can = buyCheck(owned, slot, id, carId);
+          // a free paint shop from the welcome-back gift
+          const voucher = can.ok !== false && slot === 'paint' && pl.paint_vouchers > 0;
+          if (voucher) can.price = 0;
           if (can.ok === false) {
             if (can.reason === 'owned') throw new HttpError(409, 'owned', 'You already have that.');
             if (can.reason === 'needs') throw new HttpError(409, 'needs_part', `Buy ${getPart(slot, can.needs).name} first.`, { needs: can.needs });
@@ -829,11 +842,13 @@ export function createApi(opts = {}) {
             : slot === 'power' ? { ...owned, power: POWER_IDS.slice(1).filter((x) => x === id || owned.power.includes(x)) }
             : { ...owned, [slot]: PARTS[slot].slice(1).map((x) => x.id).filter((x) => x === id || owned[slot].includes(x)) };
           await tx`insert into drop_events (player_id, amount, reason, ref) values (${p.id}, ${-can.price}, 'buy', ${`${carId}:${slot}:${slot === 'paint' ? 'shop' : id}`})`;
-          const [left] = await tx`update players set drops = drops - ${can.price} where id = ${p.id} returning drops`;
+          const [left] = await tx`
+            update players set drops = drops - ${can.price}, paint_vouchers = paint_vouchers - ${voucher ? 1 : 0} where id = ${p.id}
+            returning drops, paint_vouchers`;
           await tx`
             insert into garage (player_id, car_id, owned) values (${p.id}, ${carId}, ${tx.json(next)})
             on conflict (player_id, car_id) do update set owned = excluded.owned, updated_at = now()`;
-          return [200, { drops: left.drops, price: can.price, carId, car: { owned: cleanOwned(next), build: buildFor(carId, g ? g.build : null) } }];
+          return [200, { drops: left.drops, price: can.price, carId, paintVouchers: left.paint_vouchers, car: { owned: cleanOwned(next), build: buildFor(carId, g ? g.build : null) } }];
         });
       },
     },
@@ -873,17 +888,30 @@ export function createApi(opts = {}) {
         let news = null;
         const challenges = [];
         let streak = null;
+        /** @type {any[]} */
+        const achievements = [];
+        /** @type {any[]} */
+        const collected = [];
+        let welcomeBack = null, crewPts = 0;
         await sql.begin(async (tx) => {
           await tx`select 1 from players where id = ${p.id} for update`; // see countChallenges: the row comes first
           const xpBefore = await xpOf(tx, p.id);
           for (const c of list) {
+            // a claim settled before changes nothing (the game sends a claim again until it hears back)
+            const [seen] = await tx`select 1 as x from drop_events where player_id = ${p.id} and reason = 'claim' and ref = ${c.id}`;
+            if (seen) { done.push(c.id); continue; }
+            await tx`insert into drop_events (player_id, amount, reason, ref) values (${p.id}, 0, 'claim', ${c.id})`;
             earned += await grant(tx, p.id, singleDrops(c), 'single', c.id, DROPS.cap.single);
             const mp = c.mode === 'mp';
             const carId = c.carId && Object.hasOwn(CAR_BY_ID, c.carId) ? c.carId : null;
             if (!mp) {
               let xp = 0;
-              if (c.finished) xp += ['race', 'championship', 'elimination'].includes(c.mode) ? XP.single[Math.min(XP.single.length, c.total > 1 ? c.position : XP.single.length) - 1] : XP.session;
+              if (c.finished) xp += ['race', 'championship', 'elimination', 'battle'].includes(c.mode) ? XP.single[Math.min(XP.single.length, c.total > 1 ? c.position : XP.single.length) - 1] : XP.session;
               if (c.medal) xp += XP.medal;
+              // back after days away: this race pays double, and a free paint shop comes with it
+              if (c.finished && xp > 0 && (await extras.welcome(tx, p.id)).due) {
+                welcomeBack = { bonusXp: await giveXp(tx, p.id, xp, 'welcome', c.id), paint: true };
+              }
               await giveXp(tx, p.id, xp, 'single', c.id, { cap: XP.cap.single, carId });
             }
             // the weekly event: a finished 3-lap race on its track, at most EVENT_PER_DAY a day
@@ -904,11 +932,23 @@ export function createApi(opts = {}) {
             const r = await countChallenges(tx, p.id, stats);
             challenges.push(...r.completed);
             if (r.streak) streak = r.streak;
+            // lifetime counters, the collection book, crew points and achievements (an online race's place was counted
+            // from the relay's result: its own report adds the rest)
+            const x = await extras.afterRace(tx, p.id, {
+              finished: c.finished, position: c.position, total: c.total, mp: false, placeCounted: mp, conditions: c.conditions, mirror: c.mirror,
+              battle: c.mode === 'battle', event: isEvent, stats: cleanStats(c.stats), carId, paintId: c.finished ? paintOf(carId, c.paint) : null, trackId: c.trackId,
+            });
+            achievements.push(...x.achievements);
+            if (x.collection) collected.push(x.collection);
+            if (x.crew) crewPts += x.crew.points;
             done.push(c.id); // a claim past the day's cap is settled too: it pays nothing
           }
           news = await careerNews(tx, p.id, xpBefore);
         });
-        return [200, { earned, drops: await balanceOf(sql, p.id), settled: done, career: { ...news, challenges, streak } }];
+        return [200, {
+          earned, drops: await balanceOf(sql, p.id), settled: done,
+          career: { ...news, challenges, streak, achievements, collection: collected, welcomeBack, crewPoints: crewPts },
+        }];
       },
     },
     {
@@ -961,6 +1001,7 @@ export function createApi(opts = {}) {
         }];
       },
     },
+    ...extras.routes,
     {
       method: 'GET', re: /^\/ranked\/top$/,
       async run({ req }) {
@@ -995,7 +1036,7 @@ export function createApi(opts = {}) {
   async function authenticate(token) {
     if (!ready || typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(token)) return null;
     const [r] = await sql`select id, name from players where token_hash = ${sha256(token)} and not banned`;
-    return r ? { id: r.id, name: r.name } : null;
+    return r ? { id: r.id, name: r.name, tag: await extras.tagOf(r.id) } : null;
   }
 
   /**
@@ -1003,7 +1044,7 @@ export function createApi(opts = {}) {
    * locked. `entries` are the cars in finishing order; `playerId` is set only for a human the relay saw join with a
    * valid token. Returns { matchId, rewards: [{ playerId, drops, balance }] }, or null when it could not be saved.
    * `ranked`: a Ranked room's race (ratings move when two or more people raced).
-   * @param {{ roomCode: string, startedAt: Date, trackId: string, laps: number, difficulty: number, hostId?: string | null, ranked?: boolean,
+   * @param {{ roomCode: string, startedAt: Date, trackId: string, laps: number, difficulty: number, hostId?: string | null, ranked?: boolean, mode?: string,
    *   entries: { playerId?: string | null, name: string, isBot: boolean, carId: string, finished: boolean, estimated?: boolean,
    *   finishMs?: number | null, bestLapMs?: number | null, lapsDone?: number }[] }} r
    */
@@ -1025,14 +1066,16 @@ export function createApi(opts = {}) {
     });
     const humans = entries.filter((e) => !e.isBot).length;
     // drops only for a real race: other people in it, and long enough to have been driven
-    const pays = humans >= DROPS.matchHumans && Date.now() - started.getTime() >= laps * DROPS.matchMsPerLap;
+    const battle = r.mode === 'battle';
+    // (a battle has no laps: it pays once it lasted as long as two laps would)
+    const pays = humans >= DROPS.matchHumans && Date.now() - started.getTime() >= (battle ? 2 : laps) * DROPS.matchMsPerLap;
     return sql.begin(async (tx) => {
       // every player of the race locked up front, in one order (see countChallenges)
       const ids = [...seen].sort();
       if (ids.length) await tx`select 1 from players where id = any(${ids}::uuid[]) order by id for update`;
       const [m] = await tx`
-        insert into matches (room_code, track_id, laps, difficulty, host_id, started_at)
-        values (${String(r.roomCode || '').slice(0, 8)}, ${trackId}, ${laps}, ${int(r.difficulty, 0, 9) || 0}, ${r.hostId || null}, ${started})
+        insert into matches (room_code, track_id, laps, difficulty, host_id, started_at, mode)
+        values (${String(r.roomCode || '').slice(0, 8)}, ${trackId}, ${laps}, ${int(r.difficulty, 0, 9) || 0}, ${r.hostId || null}, ${started}, ${battle ? 'battle' : 'race'})
         returning id`;
       for (const e of entries) {
         await tx`
@@ -1041,7 +1084,9 @@ export function createApi(opts = {}) {
       }
       // ranked: ratings move only in a real race between people
       const season = seasonOf().n;
-      const ranked = !!r.ranked && pays && humans >= RANK.humans;
+      const ranked = !!r.ranked && !battle && pays && humans >= RANK.humans;
+      // head to head between the people of a real race
+      const rivals = pays && !battle ? await extras.rivalsAfter(tx, entries.filter((e) => !e.isBot && (e.finished || e.lapsDone > 0))) : new Map();
       const rankBefore = new Map();
       let deltas = new Map();
       if (ranked) {
@@ -1058,8 +1103,14 @@ export function createApi(opts = {}) {
         const xpBefore = await xpOf(tx, e.playerId);
         // a time estimated when the race ended (the car never crossed the line) pays like a car that did not finish
         const drops = pays ? await grant(tx, e.playerId, matchDrops({ position: e.position, finished: done }), 'match', String(m.id), DROPS.cap.match) : 0;
-        if (pays) await giveXp(tx, e.playerId, matchXp({ position: e.position, finished: done }), 'match', String(m.id), { carId: Object.hasOwn(CAR_BY_ID, e.carId) ? e.carId : null });
-        const ch = pays ? await countChallenges(tx, e.playerId, raceStats({ finished: done, position: e.position, total: entries.length, mp: true })) : { completed: [], streak: null };
+        const mxp = pays ? matchXp({ position: e.position, finished: done }) : 0;
+        let welcomeBack = null;
+        if (pays && done && (await extras.welcome(tx, e.playerId)).due) welcomeBack = { bonusXp: await giveXp(tx, e.playerId, mxp, 'welcome', 'm' + m.id), paint: true };
+        if (pays) await giveXp(tx, e.playerId, mxp, 'match', String(m.id), { carId: Object.hasOwn(CAR_BY_ID, e.carId) ? e.carId : null });
+        const ch = pays && !battle ? await countChallenges(tx, e.playerId, raceStats({ finished: done, position: e.position, total: entries.length, mp: true })) : { completed: [], streak: null };
+        const x = pays
+          ? await extras.afterRace(tx, e.playerId, { finished: done, position: e.position, total: entries.length, mp: true, battle, stats: null, carId: null, paintId: null, trackId })
+          : { achievements: [], collection: null, crew: null };
         let rank = null;
         if (ranked) {
           const before = rankBefore.get(e.playerId);
@@ -1074,7 +1125,13 @@ export function createApi(opts = {}) {
           rank = { rating, delta, games, tier: t ? t.id : null, tierBefore: tb ? tb.id : null, placementsLeft: Math.max(0, RANK.placements - games) };
         }
         const news = await careerNews(tx, e.playerId, xpBefore);
-        rewards.push({ playerId: e.playerId, drops, balance: await balanceOf(tx, e.playerId), career: { ...news, challenges: ch.completed, streak: ch.streak }, rank });
+        rewards.push({
+          playerId: e.playerId, drops, balance: await balanceOf(tx, e.playerId), rank,
+          career: {
+            ...news, challenges: ch.completed, streak: ch.streak, achievements: x.achievements, collection: [], welcomeBack,
+            crewPoints: x.crew ? x.crew.points : 0, rivals: rivals.get(e.playerId) || [],
+          },
+        });
       }
       return { matchId: Number(m.id), rewards };
     });
@@ -1132,6 +1189,8 @@ export function createApi(opts = {}) {
     close,
     authenticate,
     recordMatch,
+    recordCup: (r) => (ready ? extras.recordCup(r) : Promise.resolve([])),
+    rivalOf: (a, b) => (ready ? extras.rivalOf(a, b) : Promise.resolve(false)),
     friendIds,
     ratingOf,
     get ready() { return ready; },

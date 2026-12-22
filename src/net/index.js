@@ -65,10 +65,10 @@ export function createNet(opts = {}) {
     /**
      * Quick race: a seat in an open public room (or a new one, as its host). Only relays whose /mp/info lists
      * 'quick' know it (see features()).
-     * @param {{ name?: string, meta?: Record<string, unknown>, auth?: string, mode?: 'casual' | 'ranked' }} [opts]
+     * @param {{ name?: string, meta?: Record<string, unknown>, auth?: string, mode?: 'casual' | 'ranked' | 'battle' | 'cup' }} [opts]
      */
     quick({ name, meta, auth, mode } = {}) {
-      return connect({ t: 'quick', name, meta: meta || {}, mode: mode === 'ranked' ? 'ranked' : 'casual', ...(auth ? { auth } : {}) });
+      return connect({ t: 'quick', name, meta: meta || {}, mode: ['ranked', 'battle', 'cup'].includes(mode) ? mode : 'casual', ...(auth ? { auth } : {}) });
     },
     /** What the relay does beyond rooms: ['quick', 'presence', 'party'] on the Node relay, [] on the hosted one. */
     async features() {
@@ -389,6 +389,13 @@ export function createNet(opts = {}) {
             emit('reward', {
               matchId: m.matchId ?? null, drops: m.drops | 0, balance: Number.isFinite(m.balance) ? m.balance : null,
               career: m.career && typeof m.career === 'object' ? m.career : null, rank: m.rank && typeof m.rank === 'object' ? m.rank : null,
+            });
+            break;
+          case 'cup':
+            // a race of the weekend cup was counted: the table, and after the last race what it won this player
+            emit('cup', {
+              final: !!m.final, race: m.race | 0, standings: Array.isArray(m.standings) ? m.standings : [],
+              you: m.you && typeof m.you === 'object' ? m.you : null,
             });
             break;
           default:

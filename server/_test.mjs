@@ -503,10 +503,10 @@ await test('quick: players fill the oldest open room; a full one starts soon; a 
     ratingOf: async (id) => ratings[id] ?? 1000,
   });
   const info = await (await fetch(`http://127.0.0.1:${s.port}/mp/info`)).json();
-  assert.deepEqual(info.features, ['quick', 'presence', 'party']);
+  assert.deepEqual(info.features, ['quick', 'presence', 'party', 'battle', 'cup', 'rematch']);
   const u = `http://127.0.0.1:${s.port}`;
   const nets = Array.from({ length: 7 }, () => createNet({ url: u, WebSocketImpl: WebSocket }));
-  assert.deepEqual(await nets[0].features(), ['quick', 'presence', 'party']);
+  assert.deepEqual(await nets[0].features(), ['quick', 'presence', 'party', 'battle', 'cup', 'rematch']);
   const first = await nets[0].quick({ name: 'Q0' });
   assert.equal(nets[0].isHost, true);
   const q = nets[0].room.quick;
@@ -573,6 +573,133 @@ await test('quick: the host of a public room leaves: the next player hosts; a ru
   b.leave();
   await sleep(30);
   assert.equal(s.relay.rooms.size, 0);
+  await s.stop();
+});
+
+await test('profiles in a room: the peer list carries the profile id and the crew tag; a rival can be asked for a rematch', async () => {
+  const s = await startServer({
+    authenticate: async (tok) => (tok && tok.startsWith('tok-') ? { id: 'id-' + tok.slice(4), name: tok.slice(4), tag: tok === 'tok-ann' ? 'TBX' : null } : null),
+    friendsOf: async () => [],
+    rivalOf: async (a, b) => [a, b].sort().join() === 'id-ann,id-ben',
+  });
+  const host = rawClient(s.port), guest = rawClient(s.port), ben = rawClient(s.port), cat = rawClient(s.port);
+  await Promise.all([host.open, guest.open, ben.open, cat.open]);
+  host.send({ t: 'host', name: 'x', meta: {}, auth: 'tok-ann' });
+  const w = await host.next('welcome');
+  // the profile's name, id and tag arrive once the token is checked
+  let peers = (await host.next((m) => m.t === 'peers' && m.peers[0].pid)).peers;
+  assert.deepEqual(peers, [{ id: w.id, name: 'ann', isHost: true, meta: {}, pid: 'id-ann', tag: 'TBX' }]);
+  guest.send({ t: 'join', code: w.code, name: 'Guest', meta: {} }); // no profile: as before, no pid and no tag
+  peers = (await host.next((m) => m.t === 'peers' && m.peers.length === 2)).peers;
+  assert.deepEqual(Object.keys(peers[1]).sort(), ['id', 'isHost', 'meta', 'name']);
+  // ben raced ann before and is online: the invite reaches him; cat never raced her
+  ben.send({ t: 'hello', auth: 'tok-ben' });
+  cat.send({ t: 'hello', auth: 'tok-cat' });
+  await ben.next('presence');
+  await cat.next('presence');
+  host.send({ t: 'invite', to: 'id-ben' });
+  assert.deepEqual(await host.next('invited'), { t: 'invited', to: 'id-ben', ok: true });
+  assert.deepEqual(await ben.next('invite'), { t: 'invite', from: { id: 'id-ann', name: 'ann' }, code: w.code });
+  await new Promise((r) => setTimeout(r, 1100)); // (one invite a second)
+  host.send({ t: 'invite', to: 'id-cat' });
+  assert.deepEqual(await host.next('invited'), { t: 'invited', to: 'id-cat', ok: false });
+  assert.equal(cat.inbox.some((m) => m.t === 'invite'), false);
+  await s.stop();
+});
+
+const until = async (fn, ms = 2000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 20)); } };
+await test('quick battle: its own public rooms, and the result is saved as a battle', async () => {
+  const results = [];
+  const s = await startServer({ quickWaitMs: 20000, quickFullMs: 1000, onResult: async (r) => { results.push(r); return { matchId: results.length, rewards: [] }; } });
+  const a = rawClient(s.port), b = rawClient(s.port), c = rawClient(s.port);
+  await Promise.all([a.open, b.open, c.open]);
+  a.send({ t: 'quick', name: 'A', meta: {}, mode: 'battle' });
+  const wa = await a.next('welcome');
+  assert.equal(wa.room.quick.mode, 'battle');
+  b.send({ t: 'quick', name: 'B', meta: {}, mode: 'battle' });
+  assert.equal((await b.next('welcome')).code, wa.code);
+  c.send({ t: 'quick', name: 'C', meta: {} }); // a casual race is another room
+  const wc = await c.next('welcome');
+  assert.notEqual(wc.code, wa.code);
+  assert.equal(wc.room.quick.mode, 'casual');
+  a.send({ t: 'room', patch: { locked: true } });
+  await a.next((m) => m.t === 'room' && m.room.locked);
+  a.send({ t: 'result', trackId: 'arena-kitchen', laps: 1, difficulty: 1, mode: 'race', entries: [{ netId: wa.id, name: 'A', carId: 'pipsqueak', kind: 'human', finished: true, finishMs: 1000 }] });
+  // a private room says what it played; a casual room is always a race
+  c.send({ t: 'room', patch: { locked: true } });
+  await c.next((m) => m.t === 'room' && m.room.locked);
+  c.send({ t: 'result', trackId: 'garden', laps: 3, difficulty: 1, mode: 'battle', entries: [{ netId: wc.id, name: 'C', carId: 'pipsqueak', kind: 'human', finished: true, finishMs: 1000 }] });
+  const d = rawClient(s.port);
+  await d.open;
+  d.send({ t: 'host', name: 'D', meta: {} });
+  const wd = await d.next('welcome');
+  d.send({ t: 'room', patch: { locked: true } });
+  await d.next((m) => m.t === 'room' && m.room.locked);
+  d.send({ t: 'result', trackId: 'arena-toyshop', laps: 1, difficulty: 1, mode: 'battle', entries: [{ netId: wd.id, name: 'D', carId: 'pipsqueak', kind: 'human', finished: true, finishMs: 1000 }] });
+  await until(() => results.length === 3);
+  assert.deepEqual(results.map((r) => [r.trackId, r.mode]).sort(), [['arena-kitchen', 'battle'], ['arena-toyshop', 'battle'], ['garden', 'race']]);
+  await s.stop();
+});
+
+await test('the weekend cup: closed on weekdays; four races on set tracks, the room keeps the table, the last race saves it', async () => {
+  let open = false;
+  const cups = [];
+  const cup = () => ({ weekend: 7, name: 'Test Cup', tracks: ['garden', 'beach', 'snow', 'forest'], open, start: 0, end: 0 });
+  const s = await startServer({
+    quickWaitMs: 20000, quickFullMs: 1000, cupOf: cup, cupTimeScale: 0,
+    authenticate: async (tok) => (tok && tok.startsWith('tok-') ? { id: 'id-' + tok.slice(4), name: tok.slice(4) } : null),
+    onResult: async () => ({ matchId: 1, rewards: [] }),
+    onCup: async (c) => { cups.push(c); return c.standings.filter((x) => x.playerId).map((x, i) => ({ playerId: x.playerId, place: c.standings.indexOf(x) + 1, trophy: i === 0 ? 'gold' : null })); },
+  });
+  const a = rawClient(s.port), b = rawClient(s.port);
+  await Promise.all([a.open, b.open]);
+  a.send({ t: 'quick', name: 'A', meta: {}, mode: 'cup', auth: 'tok-ann' });
+  assert.match((await a.next('error')).message, /Saturday and Sunday/);
+  open = true;
+  const g = rawClient(s.port);
+  await g.open;
+  g.send({ t: 'quick', name: 'G', meta: {}, mode: 'cup' }); // no profile
+  assert.match((await g.next('error')).message, /driver name/);
+  const a2 = rawClient(s.port);
+  await a2.open;
+  a2.send({ t: 'quick', name: 'A', meta: {}, mode: 'cup', auth: 'tok-ann' });
+  const wa = await a2.next('welcome');
+  assert.deepEqual([wa.room.quick.mode, wa.room.quick.cup.name, wa.room.quick.cup.tracks, wa.room.quick.cup.race, wa.room.quick.cup.races, wa.room.quick.cup.standings],
+    ['cup', 'Test Cup', ['garden', 'beach', 'snow', 'forest'], 0, 4, []]);
+  b.send({ t: 'quick', name: 'B', meta: {}, mode: 'cup', auth: 'tok-ben' });
+  const wb = await b.next('welcome');
+  assert.equal(wb.code, wa.code);
+  await a2.next((m) => m.t === 'peers' && m.peers.length === 2 && m.peers.every((p) => p.pid));
+  const race = async (order) => {
+    a2.send({ t: 'room', patch: { locked: true } });
+    await a2.next((m) => m.t === 'room' && m.room.locked);
+    a2.send({ t: 'result', trackId: 'garden', laps: 3, difficulty: 2, entries: order.map((n) => (n === 'bot'
+      ? { netId: 'b1', name: 'Bot Bo', carId: 'pipsqueak', kind: 'bot', finished: true, finishMs: 1 }
+      : { netId: n === 'a' ? wa.id : wb.id, name: n, carId: 'pipsqueak', kind: 'human', finished: true, finishMs: 1 })) });
+    const msg = await b.next('cup');
+    await a2.next('cup');
+    a2.send({ t: 'room', patch: { locked: false } });
+    await a2.next((m) => m.t === 'room' && !m.room.locked);
+    return msg;
+  };
+  let m = await race(['a', 'bot', 'b']);
+  assert.deepEqual([m.final, m.race, m.standings.map((x) => [x.name, x.points, x.isBot])], [false, 1, [['ann', 10, false], ['Bot Bo', 8, true], ['ben', 6, false]]]);
+  // a cup that started takes nobody new: a third player gets a room of their own
+  const c3 = rawClient(s.port);
+  await c3.open;
+  c3.send({ t: 'quick', name: 'C', meta: {}, mode: 'cup', auth: 'tok-cat' });
+  assert.notEqual((await c3.next('welcome')).code, wa.code);
+  await race(['b', 'a', 'bot']);
+  await race(['b', 'bot', 'a']);
+  assert.equal(cups.length, 0);
+  m = await race(['b', 'a', 'bot']);
+  // ben 6 + 10 + 10 + 10 = 36, ann 10 + 8 + 6 + 8 = 32, the bot 8 + 6 + 8 + 6 = 28
+  assert.deepEqual([m.final, m.standings.map((x) => [x.name, x.points])], [true, [['ben', 36], ['ann', 32], ['Bot Bo', 28]]]);
+  assert.deepEqual(m.you, { playerId: 'id-ben', place: 1, trophy: 'gold' });
+  assert.deepEqual(cups, [{ weekend: 7, roomCode: wa.code, standings: [{ playerId: 'id-ben', name: 'ben', points: 36 }, { playerId: 'id-ann', name: 'ann', points: 32 }, { playerId: null, name: 'Bot Bo', points: 28 }] }]);
+  // the room starts a new cup: the table is empty again, the last one stays to look at
+  const room = (await b.next((x) => x.t === 'room' && x.room.quick.cup.race === 0 && x.room.quick.cup.final)).room;
+  assert.deepEqual([room.quick.cup.standings, room.quick.cup.final.map((x) => x.name)], [[], ['ben', 'ann', 'Bot Bo']]);
   await s.stop();
 });
 

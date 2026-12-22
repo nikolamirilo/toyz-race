@@ -134,6 +134,8 @@ export function createProgress({ cars, tracks }) {
   }
 
   const api = {
+    /** races started and finished in single player (all modes) */
+    get races() { return s.races | 0; },
     isCarUnlocked: (id) => s.unlockAll || carUnlockedRaw(id),
     carHint: (id) => (UNLOCKS[id] ? UNLOCKS[id].hint : ''),
     paints(carId) {

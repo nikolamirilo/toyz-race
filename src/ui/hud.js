@@ -50,6 +50,8 @@ export function createHUD(node, fx) {
   }
   const q = (s) => node.querySelector(s);
   const posEl = q('.tr-h-pos');
+  const posdEl = q('.tr-h-posd');
+  const lapdEl = q('.tr-h-lapd');
   const lapEl = q('.tr-h-lap');
   const itemEl = q('.tr-h-item');
   const speedEl = q('.tr-h-speed');
@@ -64,6 +66,8 @@ export function createHUD(node, fx) {
   const draftEl = q('.tr-h-draft');
   const draftFill = q('.tr-h-draft span i');
   const timerEl = q('.tr-h-timer');
+  const batEl = q('.tr-h-bat');
+  const cellEls = Array.from(node.querySelectorAll('.tr-h-cells i'));
   const elimEl = q('.tr-h-elim');
   const ghostEl = q('.tr-h-ghost');
   const jamEl = q('.tr-h-jam');
@@ -80,6 +84,14 @@ export function createHUD(node, fx) {
   };
   const ultiEl = fx.querySelector('.tr-ulti');
   const replayEl = fx.querySelector('.tr-replay');
+  const podlEl = fx.querySelector('.tr-podl');
+  const coachEl = fx.querySelector('.tr-coach');
+  if (coachEl) {
+    coachEl.querySelector('.tr-coach-skip').addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.dispatchEvent(new CustomEvent('toyz:tutorial-skip'));
+    });
+  }
   const tickerEl = q('.tr-h-ticker');
   const boostLabelEl = q('.tr-h-boost');
   const uwarnEl = fx.querySelector('.tr-uwarn');
@@ -370,7 +382,15 @@ export function createHUD(node, fx) {
         if (setText('posn', String(d.position))) {
           text.poss.data = ordinalSuffix(d.position);
           posEl.classList.toggle('p1', d.position === 1);
-          if (last.posInit) retrigger(posEl, 'pop');
+          if (last.posInit) {
+            retrigger(posEl, 'pop');
+            // a place gained or lost: a green arrow up / a red one down beside the number
+            if (posdEl && last.posVal != null && d.position !== last.posVal) {
+              posdEl.className = 'tr-h-posd ' + (d.position < last.posVal ? 'up' : 'down');
+              retrigger(posdEl, 'run');
+            }
+          }
+          last.posVal = d.position;
           last.posInit = true;
         }
         setText('post', '/ ' + total);
@@ -502,6 +522,35 @@ export function createHUD(node, fx) {
       fill('combof', comboFill, d.comboTime == null ? 1 : d.comboTime);
     } else last.combon = 0;
 
+    // Battery battle: the player's cells, the clock, the cars still running
+    const bt = d.battle || null;
+    flag('battle', node, 'battle', !!bt);
+    if (bt) {
+      const n = bt.batteries | 0;
+      if (last.batn !== n) {
+        if (last.batn != null) { batEl.setAttribute('data-d', n > last.batn ? 'up' : 'down'); retrigger(batEl, 'pop'); }
+        last.batn = n;
+        batEl.setAttribute('data-n', String(n));
+        for (let i = 0; i < cellEls.length; i++) cellEls[i].className = i < n ? 'on' : '';
+      }
+      const sec = Math.max(0, Math.ceil((bt.left || 0) - 1e-6));
+      if (last.batt !== sec) {
+        last.batt = sec;
+        text.tleft.data = Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60);
+        flag('tlow', timerEl, 'low', sec <= 10);
+      }
+      const sd = !!bt.sudden;
+      if (last.bats !== sd) {
+        last.bats = sd;
+        timerEl.classList.toggle('sd', sd);
+        text.tlabel.data = sd ? 'SUDDEN DEATH' : 'TIME';
+      }
+      if (last.bata !== bt.alive) { last.bata = bt.alive; text.talive.data = bt.alive + ' LEFT'; }
+    } else if (last.batn != null) { // back to a race: the timer is the stunt one again
+      last.batn = last.batt = last.bata = null;
+      if (last.bats) { last.bats = false; timerEl.classList.remove('sd'); text.tlabel.data = 'TIME'; }
+    }
+
     // elimination countdown
     const el = d.elim || null;
     flag('elim', elimEl, 'on', !!el);
@@ -613,6 +662,16 @@ export function createHUD(node, fx) {
     uwarnEl.classList.add('hit');
   }
   /** under the caster's banner: what the ultimate did ("Black Hole · caught 3 cars"); calling again updates it */
+  /** a lap done: how far ahead (negative, green) or behind (positive, red) of the best lap so far, beside LAP */
+  function lapDelta(sec) {
+    if (!lapdEl) return;
+    if (sec == null || !Number.isFinite(sec)) { lapdEl.className = 'tr-h-lapd'; return; }
+    const a = Math.abs(sec);
+    lapdEl.textContent = (sec < 0 ? '-' : '+') + (a >= 60 ? fmtTime(a) : a.toFixed(2));
+    lapdEl.className = 'tr-h-lapd ' + (sec < 0 ? 'ahead' : 'behind');
+    retrigger(lapdEl, 'run');
+  }
+
   function ultiResult(name, text, color, iconSvg, ms) {
     if (!uresEl) return;
     uresEl.style.setProperty('--uc', hex(color));
@@ -669,6 +728,37 @@ export function createHUD(node, fx) {
     if (caption == null) { replayEl.classList.remove('on'); return; }
     replayEl.querySelector('b').textContent = String(caption);
     retrigger(replayEl, 'on');
+  }
+  /** the tutorial's coach panel: { n, total, title, text, keys: string[] | null, done }; null hides it */
+  function coach(view) {
+    if (!coachEl) return;
+    if (!view) { coachEl.classList.remove('on', 'done'); return; }
+    coachEl.querySelector('.tr-coach-n').textContent = view.n + ' / ' + view.total;
+    coachEl.querySelector('b').textContent = String(view.title);
+    coachEl.querySelector('p').textContent = String(view.text);
+    const keys = coachEl.querySelector('.tr-coach-keys');
+    keys.textContent = '';
+    for (const k of view.keys || []) {
+      const el = document.createElement('i');
+      el.className = 'tr-key';
+      el.textContent = k;
+      keys.appendChild(el);
+    }
+    coachEl.classList.toggle('done', !!view.done);
+    if (!view.done) retrigger(coachEl, 'on'); else coachEl.classList.add('on');
+  }
+  /** the names under the podium: [{ name, isPlayer }] for 1st, 2nd, 3rd; null hides them */
+  function podiumLabel(list) {
+    if (!podlEl) return;
+    if (!list || list.length < 3) { podlEl.classList.remove('on'); return; }
+    const b = podlEl.querySelector('b');
+    b.textContent = String(list[0].name);
+    b.classList.toggle('me', !!list[0].isPlayer);
+    podlEl.querySelectorAll('em').forEach((el, i) => {
+      el.textContent = String(list[i + 1].name);
+      el.classList.toggle('me', !!list[i + 1].isPlayer);
+    });
+    retrigger(podlEl, 'on');
   }
   function screenFx(name, ms) {
     const n = sfx[name];
@@ -731,9 +821,12 @@ export function createHUD(node, fx) {
     ultiWarn,
     ultiHit,
     ultiResult,
+    lapDelta,
     ultiMarks,
     ticker,
     replayLabel,
+    podiumLabel,
+    coach,
     powerEl,
     show() {
       if (visible) return;

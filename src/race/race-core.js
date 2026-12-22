@@ -5,6 +5,8 @@ import { ITEMS, ITEM_BY_ID, ITEM_TUNING, MAX_SLOW_TIME, SLOW_GRACE, pickItemFor 
 import { Particles } from './particles.js';
 import { PickupField } from './pickups.js';
 import { Weapons } from './weapons.js';
+import { Battle, BATTLE } from './battle.js';
+import { BattleDriver } from './battle-ai.js';
 import { PuppetTrack } from './puppet.js';
 import { Kickables } from './kickables.js';
 import { HostNet, ClientNet } from './net.js';
@@ -85,6 +87,13 @@ function byRank(a, b) {
   return b.progress - a.progress || a.index - b.index;
 }
 
+/** Battery battle: the cars still running by batteries (then by hits landed), the knocked-out ones in the order they went */
+function byBattle(a, b) {
+  if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+  if (a.eliminated) return a.elimPos - b.elimPos;
+  return b.batteries - a.batteries || b.zaps - a.zaps || a.index - b.index;
+}
+
 export class RaceCore {
   /**
    * @param {import('../types/contracts.js').RaceOptions} opts { scene, track, playerCarId, playerName, laps, opponents, difficulty, mode }
@@ -105,7 +114,11 @@ export class RaceCore {
     this.track = track;
     // multiplayer role (a network race is always a plain 'race': no new modes, original items, no hazards)
     const netCfg = opts.net && (opts.net.role === 'host' || opts.net.role === 'client') && mode !== 'timetrial' ? opts.net : null;
-    this.mode = mode === 'timetrial' ? 'timetrial' : netCfg ? 'race' : mode === 'elimination' ? mode : 'race';
+    // (a Battery battle needs an arena; it is the one extra mode that also runs over the network)
+    this.mode = mode === 'timetrial' ? 'timetrial' : mode === 'battle' && track.arena ? 'battle'
+      : netCfg ? 'race' : mode === 'elimination' ? mode : 'race';
+    /** @type {Battle | null} the rules of a Battery battle (null in every other mode) */
+    this.battle = null;
     this.stuntTime = Math.max(1, +opts.stuntTime || 120);
     this.laps = Math.max(1, laps | 0);
     this.difficulty = Math.min(MAX_DIFFICULTY, Math.max(0, difficulty | 0));
@@ -151,7 +164,7 @@ export class RaceCore {
       ? netCfg.remotes.filter((r) => r && r.id != null && r.id !== netCfg.localId).slice(0, 7) : [];
     const solo = this.mode === 'timetrial' || this.mode === 'stunt';
     // elimination wants a field: a full grid unless a size is asked for
-    const wantOpp = this.mode === 'elimination' ? (opts.opponents == null ? 7 : Math.max(1, opponents | 0)) : opponents | 0;
+    const wantOpp = this.mode === 'elimination' || this.mode === 'battle' ? (opts.opponents == null ? 7 : Math.max(1, opponents | 0)) : opponents | 0;
     const nOpp = solo ? 0
       : Math.min(MAX_CARS - 1, Math.max(0, wantOpp, remotes.length), Math.max(0, grid.length - 1, remotes.length));
     const total = nOpp + 1;
@@ -160,7 +173,7 @@ export class RaceCore {
     this._lapsEnd = this.mode === 'race' || this.mode === 'timetrial';      // do laps finish the race?
     this.meterOn = this.mode !== 'timetrial';                               // style meter + signature powers (multiplayer too)
     this._levels = !this.netRole;                                            // a second crate upgrades the held item
-    this._hazardsOn = !this.netRole && this.mode !== 'timetrial';
+    this._hazardsOn = !this.netRole && this.mode !== 'timetrial' && this.mode !== 'battle';
     this._pool = null;                                                       // item roulette limits (null = everything; online too)
     // the weekly event's twist (single player only): 'overcharge' fills the meter twice as fast, 'double' hands out
     // level-2 items, 'rockets' rolls only attack items
@@ -232,7 +245,12 @@ export class RaceCore {
     let pool = shuffle(defs.filter((c) => !taken.has(c.id)).map((c) => c.id), rnd);
     if (!pool.length) pool = shuffle(defs.filter((c) => c.id !== pid).map((c) => c.id), rnd);
     if (!pool.length) pool = [pid];
-    const names = shuffle(DRIVER_NAMES.slice(), rnd);
+    let names = shuffle(DRIVER_NAMES.slice(), rnd);
+    // (a cup keeps its bots: the names of the races before come first, in their order)
+    if (Array.isArray(opts.botNames) && opts.botNames.length) {
+      const keep = opts.botNames.filter((n) => typeof n === 'string' && n).slice(0, 11);
+      names = keep.concat(names.filter((n) => !keep.includes(n)));
+    }
     const lvl = this._lvl;
     const base = lvl.skill;
     for (let i = 0; i < nBots; i++) {
@@ -240,10 +258,10 @@ export class RaceCore {
       car.perf = lvl.perf;
       // small spread; cars nearer the front of the grid are a touch better
       const skill = Math.min(1, Math.max(0.05, base + 0.07 - (0.14 * i) / Math.max(1, nBots - 1) + (rnd() - 0.5) * 0.06));
-      const ai = new AIDriver(car, { skill, ease: lvl.ease, push: lvl.push });
+      const ai = this._driver(car, { skill, ease: lvl.ease, push: lvl.push });
       this._addCar(car, ai).skill = skill;
     }
-    if (opts.autopilot) this.states[0].ai = new AIDriver(player, { skill: base });
+    if (opts.autopilot) this.states[0].ai = this._driver(player, { skill: base });
 
     // --- grid: opponents fill the slots the player does not use, in order
     //     (multiplayer: bots in front, the humans share the back rows in random order)
@@ -291,6 +309,7 @@ export class RaceCore {
     this._elimAt = this.elimGrace + this.elimEvery;   // race time of the next knock-out
     this._elimWarn = 0;                               // index into ELIM_WARN
     this._alive = nCars;
+    if (this.mode === 'battle') this.battle = new Battle(this);
 
     // --- pickups + weapons + powers + the light props on the road
     this.weapons = new Weapons(this);
@@ -307,6 +326,36 @@ export class RaceCore {
 
   /** seconds since the race object was created, countdown included (the hazard clock; on a client: the host's clock) */
   get clock() { return this._clock; }
+
+  /** a bot driver for this race: the arena one in a Battery battle, the road one everywhere else */
+  _driver(car, o) {
+    return this.mode === 'battle' ? new BattleDriver(car, { skill: o.skill, race: this }) : new this.deps.AIDriver(car, o);
+  }
+
+  // ------------------------------------------------------------- who is ahead of whom
+  // Items and bots ask "who is ahead of me / behind me, and how far". In a race that is a matter of laps. A Battery
+  // battle has no laps: there, ahead is in front of the car's nose and behind is at its back.
+  /** how far `o` is ahead of `st`, as a part of a lap (0..1) */
+  gapAhead(st, o) {
+    if (this.battle) return this._gapGeo(st, o, 1);
+    const d = (o.progress - st.progress) % 1;
+    return d < 0 ? d + 1 : d;
+  }
+
+  /** how far `o` is behind `st`, as a part of a lap (0..1) */
+  gapBehind(st, o) {
+    if (this.battle) return this._gapGeo(st, o, -1);
+    const d = (st.progress - o.progress) % 1;
+    return d < 0 ? d + 1 : d;
+  }
+
+  _gapGeo(st, o, dir) {
+    const p = st.car.pos, q = o.car.pos, h = st.car.heading;
+    const dx = q.x - p.x, dz = q.z - p.z, dist = Math.hypot(dx, dz);
+    const d = dist / (this.track.length || 500);
+    const front = (dx * Math.sin(h) + dz * Math.cos(h)) * dir;
+    return front >= dist * 0.2 ? Math.min(0.49, d) : Math.min(0.99, 0.5 + d); // (inside a cone of about 80° each side)
+  }
 
   _addCar(car, ai) {
     const st = {
@@ -426,7 +475,7 @@ export class RaceCore {
     st.fireReq = 0;
     st.car.puppet = false;
     st.px = st.car.pos.x; st.pz = st.car.pos.z;
-    st.ai = new this.deps.AIDriver(st.car, { skill: st.finished ? 0.55 : this._lvl.skill });
+    st.ai = this._driver(st.car, { skill: st.finished ? 0.55 : this._lvl.skill });
     st.skill = st.ai.skill || 0;
     this._mpCheckOver();
     return true;
@@ -492,6 +541,9 @@ export class RaceCore {
         ? Math.max(0, this._elimAt - this.time) : null,
       alive: this._alive,
       eliminated: st.eliminated,
+      // Battery battle: this car's batteries and the time left on the clock (null in every other mode)
+      batteries: this.battle ? st.batteries : null,
+      battleLeft: this.battle ? this.battle.timeLeft : null,
       jammed: st.jamTime > 0,
       squashed: st.squashTime > 0,
       giant: st.jumboTime > 0,
@@ -539,7 +591,7 @@ export class RaceCore {
 
   _buildStandings(estimate) {
     const out = [];
-    if (estimate && this.mode === 'elimination') {
+    if (estimate && (this.mode === 'elimination' || this.battle)) {
       // final table: survivors by their place on the road, then the knocked-out cars in the order they went
       for (let i = 0; i < this._order.length; i++) {
         const st = this._order[i];
@@ -583,6 +635,8 @@ export class RaceCore {
       index: st.index,
       eliminated: !!st.eliminated,                       // elimination mode: knocked out
       score: this.mode === 'stunt' ? st.score : null,    // stunt mode: the style total
+      batteries: this.battle ? st.batteries | 0 : null,  // Battery battle: what the car had left, and the hits it landed
+      zaps: this.battle ? st.zaps | 0 : null,
     };
   }
 
@@ -728,7 +782,8 @@ export class RaceCore {
       const st = S[i];
       if (st.eliminated) continue;
       if (!st.pup) this._local(st, dt);
-      this._updateProgress(st, dt);
+      if (this.battle) { if (Number.isFinite(st.car.trackT)) st.lastT = st.car.trackT; } // (no laps, no wrong way)
+      else this._updateProgress(st, dt);
     }
     this._rank();
     if (this.mode === 'elimination') this._elimStep();
@@ -837,12 +892,18 @@ export class RaceCore {
   _goAutopilot() {
     const st = this._pst;
     this.state = 'finished';
-    if (!st.ai && !st.pup) st.ai = new this.deps.AIDriver(st.car, { skill: 0.55 });
+    if (!st.ai && !st.pup && !st.eliminated) st.ai = this._driver(st.car, { skill: 0.55 });
   }
 
   /** host: all humans home → results after a short beat; first human home → everybody else gets 20 s */
   _mpCheckOver() {
     if (this._raceOverFired || this.netRole !== 'host') return;
+    if (this.battle) { // a battle is not a race to the line: it ends when no human is left running
+      if (this.state === 'countdown' || this.battle.over) return;
+      for (let i = 0; i < this.states.length; i++) if (this.states[i].human && !this.states[i].eliminated) return;
+      this._battleEnd('humans');
+      return;
+    }
     let humans = 0, done = 0;
     for (let i = 0; i < this.states.length; i++) {
       const st = this.states[i];
@@ -869,7 +930,7 @@ export class RaceCore {
 
   _finishFx(st) {
     this.state = 'finished';
-    if (!st.ai && !st.pup) st.ai = new this.deps.AIDriver(st.car, { skill: 0.55 }); // autopilot cool-down lap
+    if (!st.ai && !st.pup && !st.eliminated) st.ai = this._driver(st.car, { skill: 0.55 }); // autopilot cool-down lap
     const p = st.car.pos;
     this.fx.burst(p.x, p.y + 1, p.z, 60, 14, 1.1, 0.6, 0.1, 1.0, 0.85, 0.3, 1, 9, 0.8, 0.9, this.random);
   }
@@ -880,6 +941,7 @@ export class RaceCore {
     this.weapons.update(dt, this._clock);
     this.powers.update(dt, this._clock);
     this.itemFx.update(dt, this._clock);
+    if (this.battle) this.battle.update(dt);
     this.fx.update(dt);
     this.smoke.update(dt);
   }
@@ -980,7 +1042,7 @@ export class RaceCore {
 
   _rank() {
     const o = this._order;
-    o.sort(byRank);
+    o.sort(this.battle ? byBattle : byRank);
     for (let i = 0; i < o.length; i++) o[i].position = i + 1;
   }
 
@@ -1405,10 +1467,11 @@ export class RaceCore {
     this._eliminate(this._order[this._alive - 1]); // last place among the cars still racing
   }
 
-  /** knock a car out: a puff, gone from the road, it keeps the place it held */
-  _eliminate(st) {
+  /** knock a car out: a puff, gone from the road, it keeps the place it held (`forced`: the place the host gave it) */
+  _eliminate(st, forced) {
     if (!st || st.eliminated) return;
-    const car = st.car, place = this._alive, p = car.pos, rnd = this.random;
+    const car = st.car, place = forced > 0 ? forced | 0 : this._alive, p = car.pos, rnd = this.random;
+    if (this.battle) st.batteries = 0;
     st.eliminated = true;
     st.elimPos = place;
     st.elimTime = this.time;
@@ -1430,6 +1493,7 @@ export class RaceCore {
     this.fx.burst(p.x, p.y + 0.6, p.z, 40, 13, 0.6, 0.5, 0.06, 1.0, 0.8, 0.3, 1, 8, 1.2, 0.6, rnd);
     this._rank();
     this._emit('eliminated', car, place);
+    if (this.battle) { this._battleAfterOut(st, place); return; }
     if (st === this._pst) { // the player is out: that is the end of the race
       this.state = 'finished';
       this._emit('finish', car, place);
@@ -1441,6 +1505,47 @@ export class RaceCore {
       this._finishedCount = 1;
       this._onFinish(w);
     }
+  }
+
+  // ------------------------------------------------------------- Battery battle
+  /** a car ran out of batteries (it is already off the floor): does that end the battle? */
+  _battleAfterOut(st, place) {
+    const mine = st === this._pst && !this.spectating;
+    if (this._replica) { // the host decides when the battle is over
+      if (mine) { this.state = 'finished'; this._emit('finish', st.car, place); }
+      return;
+    }
+    if (mine) { this.state = 'finished'; this._emit('finish', st.car, place); }
+    if (this._alive <= 1) this._battleEnd('last');
+    else if (this._net) this._mpCheckOver();             // multiplayer: it goes on while a human is still running
+    else if (mine) this._battleEnd('out');               // single player: the cars left are placed as they stand
+  }
+
+  /** the battle is decided: the cars still running are placed by their batteries */
+  _battleEnd(reason) {
+    const B = this.battle;
+    if (!B || B.over || this._replica) return;
+    B.over = true;
+    B.reason = reason;
+    this._rank();
+    for (let i = 0; i < this._order.length; i++) {
+      const st = this._order[i];
+      if (st.eliminated || st.finished) continue;
+      st.finished = true;
+      st.finishTime = this.time;
+      st.item = null; st.itemLevel = 1;
+      st.hitImmune = 1e9; // nothing lands after the bell
+      this._finishedCount++;
+      this._emit('finish', st.car, st.position);
+      if (st === this._pst) this._finishFx(st);
+    }
+    this._emit('battleOver', reason, this._order[0] ? this._order[0].car : null);
+    this._overTimer = this._overTimer < 0 ? RACE_OVER_DELAY : Math.min(this._overTimer, RACE_OVER_DELAY);
+  }
+
+  /** client: the host says this car is out of the battle */
+  _clientOut(st, place) {
+    if (this.battle && !st.eliminated) this._eliminate(st, place);
   }
 
   // ------------------------------------------------------------- items
@@ -1622,6 +1727,7 @@ export class RaceCore {
     by = this._attacker(itemId, by);
     this._emit('hit', car, itemId, by && by !== st ? by.car : null);
     this._credit(st, itemId, by);
+    if (this.battle) this.battle.onHit(st, by);
     return 1;
   }
 
@@ -1652,6 +1758,7 @@ export class RaceCore {
     by = this._attacker(itemId, by);
     this._emit('hit', car, itemId, by && by !== st ? by.car : null);
     this._credit(st, itemId, by);
+    if (this.battle) this.battle.onHit(st, by);
     return 1;
   }
 
@@ -1711,8 +1818,7 @@ export class RaceCore {
     for (let i = 0; i < this.states.length; i++) {
       const o = this.states[i];
       if (o === st || o.eliminated || o.mirageTime > 0) continue;
-      let d = (o.progress - st.progress) % 1;
-      if (d < 0) d += 1;
+      const d = this.gapAhead(st, o);
       if (d < bd) { bd = d; best = o; }
     }
     return best;
@@ -1751,9 +1857,7 @@ export class RaceCore {
       for (let i = 0; i < this.states.length && !behind; i++) {
         const o = this.states[i];
         if (o === st || o.eliminated) continue;
-        let d = (st.progress - o.progress) % 1;
-        if (d < 0) d += 1;
-        behind = d < 30 / len;
+        behind = this.gapBehind(st, o) < 30 / len;
       }
       go = (behind && (wants || due)) || st.itemHeld > 7;
     } else if (id === 'pulse') {
@@ -1821,6 +1925,7 @@ export class RaceCore {
     if (this._disposed) return;
     this._disposed = true;
     if (this.pickups) this.pickups.dispose();
+    if (this.battle) this.battle.dispose();
     this.weapons.dispose();
     this.powers.dispose();
     this.itemFx.dispose();

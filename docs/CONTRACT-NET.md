@@ -77,7 +77,8 @@ net.room                             // last room state
 net.send(type, data, toId)           // relay JSON to everyone else, or to one peer when toId is given
 net.on(event, cb) / net.off          // 'peers' (peers), 'room' (roomState), 'message' (type, data, fromId),
                                      // 'close' ({ reason }) — socket lost / room closed / kicked, 'ping' (ms),
-                                     // 'reward' ({ matchId, drops, balance, career, rank }) — section 5
+                                     // 'reward' ({ matchId, drops, balance, career, rank }) — section 5,
+                                     // 'cup' ({ final, race, standings, you }) — a weekend cup race was counted
 net.sendResult(result)               // host only, once per race: final standings for the match history (section 5)
 net.joinUrls()                       // Promise<string[]>  e.g. ["http://192.168.1.20:5173/?join=ABCD"] from /mp/info (+ location.origin)
 ```
@@ -138,6 +139,12 @@ of the blocks (cosmetic props, kickables.js). The giant's flicks are decided on 
 Jammer travels as a `'h'` hit: the victim's machine flips its own steering, the others draw the static. The Big Paw
 sends `'P'` [owner, target, level] when it starts (clients draw a copy that decides nothing) and `'Q'` [car] for each
 car it squashes; the speed cap reaches a remote victim through `'x'`.
+Battery battle (`mode: 'battle'`, an arena from `ARENAS`; the one extra mode that runs over the network): the host
+owns every battery. `'Y'` [car, count] sets a car's count, `'D'` [id, x, y, z, vx, vz, fromCar] drops a knocked-off
+battery, `'G'` [id, car | -1] is a battery taken (or gone), `'O'` [car, place] is a car knocked out. The slow state
+rows carry the counts too, so a lost event heals. The room's settings name the battle (`mode: 'battle'`, `arenaId`;
+`trackId` stays for race mode), the host's `start` message carries `mode`, and the `result` sent to the relay has
+`mode: 'battle'` with the arena as `trackId`.
 
 ## 3. Lobby UI — owner: ui agent. Files: `src/ui/*`.
 

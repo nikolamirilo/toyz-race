@@ -31,14 +31,55 @@ export function jitter(c, rnd, amt = 0.08) {
   return o;
 }
 
+// ---- mirror mode: the 3D view is flipped on screen (src/main.js), so painted words would read backwards. Text is
+// drawn through textOn(), which draws each word pre-flipped while mirror mode is on; every canvas texture that holds
+// text is kept here and drawn again when the mode changes (tracks are built once and cached).
+let textMirror = false;
+/** @type {Set<{ t: any, draw: Function, g: CanvasRenderingContext2D, w: number, h: number }>} */
+const textTexs = new Set();
+let drawing = null;
+export const isTextMirror = () => textMirror;
+/** g.fillText / g.strokeText (op) of centred text, pre-flipped in mirror mode */
+export function textOn(g, op, text, x, y) {
+  if (drawing) drawing.text = true;
+  if (!textMirror) { g[op](text, x, y); return; }
+  g.save(); g.translate(x, y); g.scale(-1, 1); g[op](text, 0, 0); g.restore();
+}
+/** turns mirror text on or off and redraws every text texture that is still alive */
+export function setTextMirror(on) {
+  on = !!on;
+  if (on === textMirror) return;
+  textMirror = on;
+  for (const r of textTexs) {
+    r.g.setTransform(1, 0, 0, 1, 0, 0);
+    r.g.clearRect(0, 0, r.w, r.h);
+    r.draw(r.g, r.w, r.h);
+    r.t.needsUpdate = true;
+  }
+}
+/** a whole-texture flip for symmetric labels (name tags, bubbles, item boxes) in mirror mode */
+export function flipTexX(t, on = textMirror) {
+  if (!t) return t;
+  t.repeat.x = on ? -Math.abs(t.repeat.x || 1) : Math.abs(t.repeat.x || 1);
+  t.offset.x = on ? 1 : 0;
+  return t;
+}
+
 /** Canvas texture (null in node). */
 export function canvasTex(w, h, draw, opts = {}) {
   if (!HAS_DOM) return null;
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
-  draw(g, w, h);
+  const rec = { t: null, draw, g, w, h, text: false };
+  drawing = rec;
+  try { draw(g, w, h); } finally { drawing = null; }
   const t = new THREE.CanvasTexture(cv);
+  if (rec.text) {
+    rec.t = t;
+    textTexs.add(rec);
+    t.addEventListener('dispose', () => textTexs.delete(rec));
+  }
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = opts.clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   t.anisotropy = opts.aniso ?? 8;

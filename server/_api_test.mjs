@@ -32,6 +32,7 @@ import { RaceCore } from '../src/race/race-core.js';
 import { createGhosts } from '../src/core/ghost.js';
 import { createOnline, ONLINE_KEYS } from '../src/online/index.js';
 import * as CAREER from '../src/online/career.js';
+import * as EXTRAS from '../src/online/extras.js';
 
 /** today's UTC day plus `n` days, as YYYY-MM-DD */
 const C_day = (n) => CAREER.dayKey(new Date(Date.now() + n * 86400000));
@@ -127,7 +128,8 @@ await test('refuses short, long, odd, mixed-alphabet, reserved and rude names', 
 
 console.log('\nTrack rules');
 await test('every track has rules, and the lengths match the built tracks', () => {
-  assert.deepEqual(Object.keys(TRACK_RULES).sort(), TRACKS.map((t) => t.id).sort());
+  assert.deepEqual(Object.keys(TRACK_RULES).sort(), TRACKS.flatMap((t) => [t.id, t.id + '-m']).sort());
+  for (const t of TRACKS) assert.deepEqual(TRACK_RULES[t.id + '-m'], TRACK_RULES[t.id], `${t.id}: the mirror board has the same rules`);
   for (const t of TRACKS) {
     const track = buildTrack(t.id);
     const r = TRACK_RULES[t.id];
@@ -324,10 +326,11 @@ if (!DB_URL) {
 
   await test('migrations create the tables once', async () => {
     const tables = (await sql`select table_name from information_schema.tables where table_schema = ${schema} order by 1`).map((r) => r.table_name);
-    assert.deepEqual(tables, ['car_mastery', 'challenge_days', 'drop_events', 'event_results', 'friend_links', 'garage', 'lap_records', 'match_entries', 'matches',
-      'player_saves', 'players', 'ranked', 'schema_migrations', 'season_progress', 'xp_events']);
+    assert.deepEqual(tables, ['achievements', 'car_mastery', 'challenge_days', 'collection', 'crew_invites', 'crew_members', 'crew_scores', 'crews', 'cup_results',
+      'drop_events', 'event_results', 'friend_links', 'garage', 'ghost_challenge_wins', 'ghost_challenges', 'lap_records', 'match_entries', 'matches',
+      'player_saves', 'player_stats', 'players', 'ranked', 'rivals', 'schema_migrations', 'season_progress', 'xp_events']);
     assert.deepEqual(await migrate(sql), []);
-    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 7);
+    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 8);
   });
 
   let ana, bo;
@@ -572,7 +575,7 @@ if (!DB_URL) {
       const eve = await mk('Evie');
       const buy = (slot, id, carId = 'pipsqueak') => D.call('POST', '/api/me/garage/buy', { token: eve.token, body: { carId, slot, id } });
       const fit = (build, carId = 'pipsqueak') => D.call('PUT', '/api/me/garage/' + carId, { token: eve.token, body: { build } });
-      assert.deepEqual((await D.call('GET', '/api/me/garage', { token: eve.token })).body, { drops: DROPS.welcome, cars: {} });
+      assert.deepEqual((await D.call('GET', '/api/me/garage', { token: eve.token })).body, { drops: DROPS.welcome, cars: {}, paintVouchers: 0 });
       assert.equal((await D.call('GET', '/api/me/garage')).status, 401);
       let r = await buy('engine', 'stage2');
       assert.deepEqual([r.status, r.body.error, r.body.needs], [409, 'needs_part', 'stage1']);
@@ -1008,6 +1011,264 @@ if (!DB_URL) {
         assert.equal(ra.status, 200, JSON.stringify(ra.body));
         assert.equal(rb.status, 200, JSON.stringify(rb.body));
       }
+    });
+
+    // ---- achievements, the collection book, rivals, welcome back, ghost challenges, crews and cups
+    const claimOf = (id, more = {}) => ({ id, mode: 'race', position: 1, total: 8, finished: true, medal: null, carId: 'pipsqueak', trackId: 'garden', event: false, stats: { tricks: 2, hits: 1, ults: 1, items: 3, drifts: 4 }, ...more });
+    const extrasOf = async (pl) => { const r = await D.call('GET', '/api/me/extras', { token: pl.token }); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+    await test('the shared rules: achievements, the collection and the cup calendar', async () => {
+      assert.equal(new Set(EXTRAS.ACHIEVEMENTS.map((a) => a.id)).size, EXTRAS.ACHIEVEMENTS.length);
+      assert.ok(EXTRAS.ACHIEVEMENTS.length >= 40);
+      assert.deepEqual(EXTRAS.reached({ races: 1, wins: 0 }), ['race-1']);
+      assert.equal(EXTRAS.COLLECTION_TOTAL, carsModule.CARS.reduce((n, c) => n + c.paints.length, 0));
+      const d = EXTRAS.lifeDelta({ finished: true, position: 1, total: 8, conditions: 'night', mirror: true, stats: { drifts: 5 } });
+      assert.deepEqual([d.races, d.wins, d.podiums, d.night, d.rain, d.mirror, d.drifts, d.battles], [1, 1, 1, 1, 0, 1, 5, 0]);
+      const b = EXTRAS.lifeDelta({ finished: true, position: 1, total: 4, battle: true });
+      assert.deepEqual([b.races, b.wins, b.battles, b.battleWins], [0, 0, 1, 1]);
+      // a cup is open on Saturday and Sunday (UTC), with four different tracks that are the same all weekend
+      const mon = Date.UTC(2026, 11, 21, 12), sat = Date.UTC(2026, 11, 26, 0, 0, 1), sun = Date.UTC(2026, 11, 27, 23, 59), nextMon = Date.UTC(2026, 11, 28);
+      assert.deepEqual([EXTRAS.cupOf(mon).open, EXTRAS.cupOf(sat).open, EXTRAS.cupOf(sun).open, EXTRAS.cupOf(nextMon).open], [false, true, true, false]);
+      assert.deepEqual(EXTRAS.cupOf(sat).tracks, EXTRAS.cupOf(sun).tracks);
+      assert.equal(new Set(EXTRAS.cupOf(sat).tracks).size, EXTRAS.CUP_RACES);
+      assert.equal(EXTRAS.cupOf(nextMon).weekend, EXTRAS.cupOf(sat).weekend + 1);
+      assert.deepEqual([EXTRAS.crewPoints({ mp: true, position: 1, finished: true }), EXTRAS.crewPoints({ mp: false, position: 5, finished: true }), EXTRAS.crewPoints({ mp: false, finished: false })], [12, 2, 0]);
+    });
+    let ach;
+    await test('a race counts for achievements and the collection book, once', async () => {
+      ach = await mk('Achy');
+      const start = await balance(ach);
+      let r = await D.call('POST', '/api/me/claims', { token: ach.token, body: { claims: [claimOf('ach-000001', { conditions: 'night', mirror: true, paint: 'stock' })] } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual(r.body.career.achievements.map((a) => a.id).sort(), ['race-1', 'win-1']);
+      assert.deepEqual(r.body.career.collection.map((c) => [c.carId, c.paintId, c.have]), [['pipsqueak', 'stock', 1]]);
+      const paid = EXTRAS.ACHIEVEMENT_BY_ID['race-1'].drops + EXTRAS.ACHIEVEMENT_BY_ID['win-1'].drops;
+      // (a daily challenge may pay too: which ones a player has depends on their id)
+      const by = async (reason) => Number((await sql`select coalesce(sum(amount), 0)::int as n from drop_events where player_id = ${ach.id} and reason = ${reason}`)[0].n);
+      assert.deepEqual([await by('achievement'), await by('single')], [paid, singleDrops(cleanClaim(claimOf('ach-000001')))]);
+      assert.ok((await balance(ach)) >= start + paid);
+      assert.equal(await balance(ach), await ledger(ach));
+      // the same claim again changes nothing: no counters, no entry, no drops
+      r = await D.call('POST', '/api/me/claims', { token: ach.token, body: { claims: [claimOf('ach-000001', { paint: 'stock' })] } });
+      assert.deepEqual([r.body.career.achievements.length, r.body.career.collection.length, r.body.settled], [0, 0, ['ach-000001']]);
+      const x = await extrasOf(ach);
+      assert.deepEqual([x.achievements.facts.races, x.achievements.facts.wins, x.achievements.facts.night, x.achievements.facts.mirror, x.achievements.facts.drifts, x.achievements.facts.tracks], [1, 1, 1, 1, 4, 1]);
+      assert.deepEqual(Object.keys(x.achievements.earned).sort(), ['race-1', 'win-1']);
+      assert.deepEqual(x.collection.have, [['pipsqueak', 'stock']]);
+      assert.equal(x.collection.total, EXTRAS.COLLECTION_TOTAL);
+      // a paint job the car does not have is no entry; an unfinished race is none either
+      r = await D.call('POST', '/api/me/claims', { token: ach.token, body: { claims: [claimOf('ach-000002', { paint: 'no-such-paint' }), claimOf('ach-000003', { finished: false, paint: carsModule.CARS[0].paints[1].id, carId: carsModule.CARS[0].id })] } });
+      assert.equal(r.body.career.collection.length, 0);
+      assert.equal((await extrasOf(ach)).achievements.facts.races, 2);
+      assert.equal((await D.call('GET', '/api/me/extras')).status, 401);
+    });
+    await test('filling the collection book pays at a quarter, a half, three quarters and the lot', async () => {
+      const all = EXTRAS.COLLECTION.filter((e) => !(e.carId === 'pipsqueak' && e.paintId === 'stock'));
+      const quarter = Math.ceil(EXTRAS.COLLECTION_TOTAL * 0.25);
+      await sql`insert into collection ${sql(all.slice(0, quarter - 2).map((e) => ({ player_id: ach.id, car_id: e.carId, paint_id: e.paintId })))}`;
+      const next = all[quarter - 2];
+      const before = await balance(ach);
+      const r = await D.call('POST', '/api/me/claims', { token: ach.token, body: { claims: [claimOf('ach-000010', { position: 8, carId: next.carId, paint: next.paintId, stats: null })] } });
+      const got = r.body.career.collection[0];
+      assert.deepEqual([got.have, got.pct >= 25, got.steps.map((s) => s.pct)], [quarter, true, [25]]);
+      assert.ok((await balance(ach)) - before >= EXTRAS.COLLECTION_STEPS[0].drops);
+      assert.equal(await balance(ach), await ledger(ach));
+      const x = await extrasOf(ach);
+      assert.deepEqual(x.collection.steps.map((s) => s.done), [true, false, false, false]);
+      assert.ok(x.achievements.earned['cars-8'] || x.achievements.facts.cars < 8);
+    });
+    await test('back after three days: the next race pays double XP and a free paint shop', async () => {
+      const wb = await mk('Welly');
+      let r = await D.call('POST', '/api/me/claims', { token: wb.token, body: { claims: [claimOf('wel-000001')] } });
+      assert.equal(r.body.career.welcomeBack, null); // a first race is no return
+      assert.equal((await extrasOf(wb)).welcome.due, false);
+      await sql`update players set last_race_at = now() - interval '4 days' where id = ${wb.id}`;
+      assert.equal((await extrasOf(wb)).welcome.due, true);
+      const xp0 = Number((await sql`select xp from players where id = ${wb.id}`)[0].xp);
+      r = await D.call('POST', '/api/me/claims', { token: wb.token, body: { claims: [claimOf('wel-000002', { position: 2 }), claimOf('wel-000003', { position: 2 })] } });
+      const race = CAREER.XP.single[1];
+      assert.deepEqual(r.body.career.welcomeBack, { bonusXp: race, paint: true });
+      // (the first of the two races is doubled, the second is an ordinary one; challenges may add their own XP)
+      const earnedXp = Number((await sql`select coalesce(sum(amount), 0)::int as n from xp_events where player_id = ${wb.id} and reason in ('single', 'welcome') and ref in ('wel-000002', 'wel-000003')`)[0].n);
+      assert.equal(earnedXp, race * 3);
+      assert.ok(Number((await sql`select xp from players where id = ${wb.id}`)[0].xp) >= xp0 + race * 3);
+      let g = await D.call('GET', '/api/me/garage', { token: wb.token });
+      assert.equal(g.body.paintVouchers, 1);
+      // the free paint shop costs nothing; the next one has its price again
+      const drops = g.body.drops;
+      r = await D.call('POST', '/api/me/garage/buy', { token: wb.token, body: { carId: 'pipsqueak', slot: 'paint', id: 'shop' } });
+      assert.deepEqual([r.status, r.body.price, r.body.drops, r.body.paintVouchers], [200, 0, drops, 0]);
+      r = await D.call('POST', '/api/me/garage/buy', { token: wb.token, body: { carId: carsModule.CARS[1].id, slot: 'paint', id: 'shop' } });
+      assert.deepEqual([r.status, r.body.price], [200, PAINT_PRICE]);
+      assert.equal((await extrasOf(wb)).welcome.due, false);
+      assert.equal(await balance(wb), await ledger(wb));
+    });
+    let ria, rob;
+    await test('rivals: an online race moves the head to head of every pair of people in it', async () => {
+      ria = await mk('Ria');
+      rob = await mk('Robb');
+      const race = (first, second, code) => D.api.recordMatch({ roomCode: code, startedAt: new Date(Date.now() - 60000), trackId: 'garden', laps: 3, difficulty: 2, hostId: ria.id, entries: [
+        { playerId: first.id, name: first.name, isBot: false, carId: 'pipsqueak', finished: true, finishMs: 90000, bestLapMs: 30000, lapsDone: 3 },
+        { playerId: null, name: 'Bot', isBot: true, carId: 'pipsqueak', finished: true, finishMs: 91000, bestLapMs: 30000, lapsDone: 3 },
+        { playerId: second.id, name: second.name, isBot: false, carId: 'pipsqueak', finished: true, finishMs: 92000, bestLapMs: 30000, lapsDone: 3 },
+      ] });
+      let saved = await race(ria, rob, 'RIV1');
+      const of = (id) => saved.rewards.find((x) => x.playerId === id).career;
+      assert.deepEqual(of(ria.id).rivals, [{ id: rob.id, name: 'Robb', wins: 1, losses: 0 }]);
+      assert.deepEqual(of(rob.id).rivals, [{ id: ria.id, name: 'Ria', wins: 0, losses: 1 }]);
+      assert.ok(of(ria.id).achievements.some((a) => a.id === 'mpwin-1'));
+      await race(ria, rob, 'RIV2');
+      saved = await race(rob, ria, 'RIV3');
+      saved = await race(ria, rob, 'RIV4');
+      assert.deepEqual(of(ria.id).rivals, [{ id: rob.id, name: 'Robb', wins: 3, losses: 1 }]);
+      assert.ok(of(ria.id).achievements.some((a) => a.id === 'rival-3'));
+      let r = await D.call('GET', '/api/me/rivals', { token: rob.token });
+      assert.deepEqual(r.body.rivals.map((x) => [x.name, x.wins, x.losses]), [['Ria', 1, 3]]);
+      r = await D.call('GET', '/api/me/rivals?ids=' + ria.id + ',not-an-id', { token: rob.token });
+      assert.deepEqual(r.body.rivals.map((x) => x.id), [ria.id]);
+      assert.deepEqual((await D.call('GET', '/api/me/rivals?ids=' + ach.id, { token: rob.token })).body.rivals, []);
+      assert.deepEqual([await D.api.rivalOf(ria.id, rob.id), await D.api.rivalOf(ria.id, ach.id), await D.api.rivalOf('x', rob.id)], [true, false, false]);
+      // a race against bots only, or one that was too short, is no rival race
+      await D.api.recordMatch({ roomCode: 'RIV5', startedAt: new Date(), trackId: 'garden', laps: 3, difficulty: 2, hostId: ria.id, entries: [
+        { playerId: rob.id, name: 'Robb', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 1, bestLapMs: 1, lapsDone: 3 },
+        { playerId: ria.id, name: 'Ria', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 2, bestLapMs: 1, lapsDone: 3 }] });
+      assert.deepEqual((await extrasOf(ria)).rivals.map((x) => [x.wins, x.losses]), [[3, 1]]);
+      assert.equal((await extrasOf(ria)).achievements.facts.mp, 4);
+      assert.equal((await sql`select mode from matches where room_code = 'RIV1'`)[0].mode, 'race');
+    });
+    await test('a battle is saved as a battle and counts as one', async () => {
+      const saved = await D.api.recordMatch({ roomCode: 'BATL', startedAt: new Date(Date.now() - 60000), trackId: 'arena-kitchen', laps: 1, difficulty: 2, hostId: ria.id, mode: 'battle', entries: [
+        { playerId: rob.id, name: 'Robb', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 50000, bestLapMs: null, lapsDone: 0 },
+        { playerId: ria.id, name: 'Ria', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 40000, bestLapMs: null, lapsDone: 0 }] });
+      assert.equal((await sql`select mode from matches where id = ${saved.matchId}`)[0].mode, 'battle');
+      assert.ok(saved.rewards.find((x) => x.playerId === rob.id).career.achievements.some((a) => a.id === 'battle-1'));
+      const f = (await extrasOf(rob)).achievements.facts;
+      assert.deepEqual([f.battles, f.battleWins, f.mp], [1, 1, 4]); // not an online race, and no rival race
+      assert.deepEqual((await extrasOf(rob)).rivals.map((x) => [x.wins, x.losses]), [[1, 3]]);
+    });
+    await test('a ghost challenge: a link to a lap, and its owner hears when it is beaten', async () => {
+      const lap = honest.garden;
+      const own = await mk('Ghosty');
+      const fr = await mk('Chaser');
+      assert.equal((await D.call('POST', '/api/me/challenges', { token: own.token, body: { trackId: 'garden' } })).status, 409); // no lap yet
+      assert.equal((await D.call('POST', '/api/me/challenges', { token: own.token, body: { trackId: 'nowhere' } })).status, 400);
+      assert.equal((await D.call('POST', '/api/laps', { token: own.token, body: stretch(lap, 1.1) })).status, 200);
+      let r = await D.call('POST', '/api/me/challenges', { token: own.token, body: { trackId: 'garden' } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const ch = r.body;
+      assert.match(ch.code, /^[A-Z0-9]{8}$/);
+      assert.deepEqual([ch.track, ch.mirror, ch.name, ch.current, ch.lapMs], ['garden', false, 'Ghosty', true, stretch(lap, 1.1).lapMs]);
+      // asking again gives the same link
+      assert.equal((await D.call('POST', '/api/me/challenges', { token: own.token, body: { trackId: 'garden' } })).body.code, ch.code);
+      r = await D.call('GET', '/api/challenges/' + ch.code); // no profile needed to look
+      assert.deepEqual([r.status, r.body.lapId, r.body.name], [200, ch.lapId, 'Ghosty']);
+      assert.equal((await D.call('GET', '/api/laps/' + ch.lapId + '/ghost')).status, 200);
+      assert.equal((await D.call('GET', '/api/challenges/ZZZZZZZZ')).status, 404);
+      // slower than the owner: not beaten
+      r = await D.call('POST', '/api/laps', { token: fr.token, body: { ...stretch(lap, 1.2), challenge: ch.code } });
+      assert.deepEqual([r.body.challenge.beaten, r.body.challenge.name, r.body.challenge.ownerMs], [false, 'Ghosty', ch.lapMs]);
+      assert.deepEqual((await extrasOf(own)).news.ghost, []);
+      // faster: beaten, once
+      r = await D.call('POST', '/api/laps', { token: fr.token, body: { ...stretch(lap, 1.05), challenge: ch.code } });
+      assert.deepEqual([r.body.challenge.beaten, r.body.challenge.first], [true, true]);
+      const news = (await extrasOf(own)).news.ghost;
+      assert.deepEqual(news.map((n) => [n.name, n.trackId, n.lapMs, n.code]), [['Chaser', 'garden', stretch(lap, 1.05).lapMs, ch.code]]);
+      assert.ok((await extrasOf(fr)).achievements.earned['ghost-1']);
+      assert.equal((await D.call('POST', '/api/me/news/seen', { token: own.token })).status, 204);
+      assert.deepEqual((await extrasOf(own)).news.ghost, []);
+      // the owner's own lap with their own code is nothing; a lap without a code neither
+      r = await D.call('POST', '/api/laps', { token: own.token, body: { ...lap, challenge: ch.code } });
+      assert.equal(r.body.challenge, null);
+      assert.equal((await D.call('POST', '/api/laps', { token: fr.token, body: stretch(lap, 1.3) })).body.challenge, null);
+    });
+    let crewId;
+    await test('crews: start one, find it, join, score for it, leave', async () => {
+      const cap = await mk('Captain');
+      const m1 = await mk('Matey');
+      const m2 = await mk('Stowaway');
+      let r = await D.call('POST', '/api/crews', { token: cap.token, body: { name: 'A', tag: 'TB' } });
+      assert.deepEqual([r.status, r.body.error], [400, 'bad_name']);
+      r = await D.call('POST', '/api/crews', { token: cap.token, body: { name: 'Toy Bandits', tag: '!' } });
+      assert.deepEqual([r.status, r.body.error], [400, 'bad_tag']);
+      r = await D.call('POST', '/api/crews', { token: cap.token, body: { name: 'Toy  Bandits ', tag: 'tb-x' } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      crewId = r.body.crew.id;
+      assert.deepEqual([r.body.crew.name, r.body.crew.tag, r.body.crew.open, r.body.crew.members, r.body.crew.owner, r.body.crew.list.map((x) => x.name)], ['Toy Bandits', 'TBX', true, 1, true, ['Captain']]);
+      assert.deepEqual(r.body.achievements.map((a) => a.id), ['crew']);
+      assert.equal((await D.call('POST', '/api/crews', { token: cap.token, body: { name: 'Second', tag: 'SEC' } })).body.error, 'in_crew');
+      r = await D.call('POST', '/api/crews', { token: m1.token, body: { name: 'toy bandits', tag: 'ZZ' } });
+      assert.deepEqual([r.status, r.body.error, r.body.field], [409, 'taken', 'name']);
+      r = await D.call('POST', '/api/crews', { token: m1.token, body: { name: 'Other Lot', tag: 'tbx' } });
+      assert.deepEqual([r.status, r.body.field], [409, 'tag']);
+      assert.equal((await D.call('POST', '/api/crews', { body: { name: 'No One', tag: 'NO' } })).status, 401);
+      // found by name or by tag; the tag is on the relay's profile
+      assert.deepEqual((await D.call('GET', '/api/crews?q=band')).body.crews.map((c) => c.tag), ['TBX']);
+      assert.deepEqual((await D.call('GET', '/api/crews?q=tbx')).body.crews.map((c) => c.name), ['Toy Bandits']);
+      assert.deepEqual((await D.call('GET', '/api/crews?q=nothing-like-it')).body.crews, []);
+      assert.equal((await D.api.authenticate(cap.token)).tag, 'TBX');
+      assert.equal((await D.api.authenticate(m1.token)).tag, null);
+      // an open crew is joined directly
+      r = await D.call('POST', '/api/crews/' + crewId + '/join', { token: m1.token });
+      assert.deepEqual([r.status, r.body.crew.members, r.body.crew.mine, r.body.crew.owner], [200, 2, true, false]);
+      // closed: by invite only
+      assert.equal((await D.call('PATCH', '/api/me/crew', { token: m1.token, body: { open: false } })).status, 403);
+      assert.equal((await D.call('PATCH', '/api/me/crew', { token: cap.token, body: { open: false } })).body.crew.open, false);
+      assert.deepEqual([(r = await D.call('POST', '/api/crews/' + crewId + '/join', { token: m2.token })).status, r.body.error], [403, 'closed']);
+      assert.equal((await D.call('POST', '/api/me/crew/invites', { token: m1.token, body: { name: 'stowaway' } })).status, 200);
+      assert.equal((await D.call('POST', '/api/me/crew/invites', { token: m1.token, body: { name: 'Matey' } })).body.error, 'self');
+      assert.equal((await D.call('POST', '/api/me/crew/invites', { token: m1.token, body: { name: 'Captain' } })).body.error, 'member');
+      assert.equal((await D.call('POST', '/api/me/crew/invites', { token: m2.token, body: { name: 'Captain' } })).body.error, 'no_crew');
+      assert.deepEqual((await extrasOf(m2)).crewInvites.map((i) => [i.tag, i.by]), [['TBX', 'Matey']]);
+      r = await D.call('POST', '/api/crews/' + crewId + '/join', { token: m2.token });
+      assert.deepEqual([r.status, r.body.crew.members], [200, 3]);
+      assert.deepEqual((await extrasOf(m2)).crewInvites, []);
+      // races score for the crew: an online race by place, single-player races a little, capped a day
+      await D.api.recordMatch({ roomCode: 'CREW', startedAt: new Date(Date.now() - 60000), trackId: 'garden', laps: 3, difficulty: 2, hostId: cap.id, entries: [
+        { playerId: cap.id, name: 'Captain', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 90000, bestLapMs: 30000, lapsDone: 3 },
+        { playerId: m1.id, name: 'Matey', isBot: false, carId: 'pipsqueak', finished: true, finishMs: 91000, bestLapMs: 30000, lapsDone: 3 }] });
+      r = await D.call('POST', '/api/me/claims', { token: m2.token, body: { claims: Array.from({ length: 18 }, (_, i) => claimOf('crw-' + String(i).padStart(6, '0'), { position: 3, stats: null })) } });
+      assert.equal(r.body.career.crewPoints, EXTRAS.CREW.singlePerDay); // 18 races would be 36
+      r = await D.call('GET', '/api/crews/' + crewId, { token: m2.token });
+      const pts = EXTRAS.CREW.mp[0] + EXTRAS.CREW.mp[1] + EXTRAS.CREW.singlePerDay;
+      assert.deepEqual([r.body.crew.points, r.body.crew.rank, r.body.crew.list.map((x) => [x.name, x.points, x.you])],
+        [pts, 1, [['Stowaway', EXTRAS.CREW.singlePerDay, true], ['Captain', EXTRAS.CREW.mp[0], false], ['Matey', EXTRAS.CREW.mp[1], false]]]);
+      r = await D.call('GET', '/api/crews', { token: m2.token });
+      assert.deepEqual([r.body.crews.map((c) => [c.tag, c.points, c.you]), r.body.mine.tag], [[['TBX', pts, true]], 'TBX']);
+      assert.equal((await extrasOf(cap)).crew.tag, 'TBX');
+      // the owner removes a member; a member cannot
+      assert.equal((await D.call('DELETE', '/api/me/crew/members/' + m2.id, { token: m1.token })).status, 403);
+      assert.equal((await D.call('DELETE', '/api/me/crew/members/' + m2.id, { token: cap.token })).body.crew.members, 2);
+      // the owner leaves: the longest member takes over; the last one out closes the crew
+      assert.equal((await D.call('DELETE', '/api/me/crew', { token: cap.token })).status, 204);
+      r = await D.call('GET', '/api/crews/' + crewId, { token: m1.token });
+      assert.deepEqual([r.body.crew.members, r.body.crew.owner], [1, true]);
+      assert.equal((await extrasOf(cap)).crew, null);
+      assert.equal((await D.call('DELETE', '/api/me/crew', { token: m1.token })).status, 204);
+      assert.equal((await D.call('GET', '/api/crews/' + crewId)).status, 404);
+      assert.equal((await sql`select count(*)::int as n from crew_scores where crew_id = ${crewId}`)[0].n, 0);
+    });
+    await test('a weekend cup: the best finish of the weekend is kept, and it pays once', async () => {
+      const c1 = await mk('Cupper'), c2 = await mk('Saucer');
+      const weekend = EXTRAS.cupOf().weekend;
+      const table = (a, b) => [{ playerId: a.id, name: a.name, points: 34 }, { playerId: null, name: 'Bot Bo', points: 30 }, { playerId: b.id, name: b.name, points: 21 }, { playerId: null, name: 'Bot Al', points: 12 }];
+      const xp = async (pl) => Number((await sql`select xp from players where id = ${pl.id}`)[0].xp);
+      const x1 = await xp(c1), x2 = await xp(c2), d2 = await balance(c2);
+      let out = await D.api.recordCup({ weekend, roomCode: 'CUP1', standings: table(c1, c2) });
+      assert.deepEqual(out.map((o) => [o.playerId, o.place, o.trophy, o.xp, o.drops]), [[c1.id, 1, 'gold', EXTRAS.CUP_XP[0], EXTRAS.CUP_DROPS[0]], [c2.id, 3, 'bronze', EXTRAS.CUP_XP[2], EXTRAS.CUP_DROPS[2]]]);
+      assert.ok(out[0].achievements.some((a) => a.id === 'cup-podium'));
+      // again: Saucer wins this time and is paid the difference; Cupper's worse finish changes nothing
+      out = await D.api.recordCup({ weekend, roomCode: 'CUP2', standings: table(c2, c1) });
+      assert.deepEqual(out.map((o) => [o.place, o.best, o.bestTrophy, o.xp, o.drops]), [[1, 1, 'gold', EXTRAS.CUP_XP[0] - EXTRAS.CUP_XP[2], EXTRAS.CUP_DROPS[0] - EXTRAS.CUP_DROPS[2]], [3, 1, 'gold', 0, 0]]);
+      assert.equal(await xp(c1), x1 + EXTRAS.CUP_XP[0]);
+      assert.equal(await xp(c2), x2 + EXTRAS.CUP_XP[0]);
+      const achDrops = Number((await sql`select coalesce(sum(amount), 0)::int as n from drop_events where player_id = ${c2.id} and reason = 'achievement'`)[0].n);
+      assert.equal(await balance(c2), d2 + EXTRAS.CUP_DROPS[0] + achDrops);
+      assert.equal(await balance(c2), await ledger(c2));
+      const r = await D.call('GET', '/api/cups/current', { token: c1.token });
+      assert.deepEqual([r.status, r.body.weekend, r.body.tracks.length, r.body.best, r.body.entries.map((e) => [e.name, e.place, e.you]).sort()],
+        [200, weekend, EXTRAS.CUP_RACES, { place: 1, points: 34, trophy: 'gold' }, [['Cupper', 1, true], ['Saucer', 1, false]]]);
+      assert.deepEqual((await extrasOf(c1)).cup.trophies.map((t) => [t.weekend, t.trophy]), [[weekend, 'gold']]);
+      assert.equal((await D.call('GET', '/api/cups/current')).body.best, null);
+      assert.deepEqual(await D.api.recordCup({ weekend, standings: [] }), []);
     });
     await D.stop();
   }
