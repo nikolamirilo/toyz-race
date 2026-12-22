@@ -26,12 +26,14 @@ export const DEFAULT_LAPS = 8;
 /** Field size: up to 12 cars (11 opponents), 8 by default (7 opponents). */
 export const MAX_OPPONENTS = 11;
 export const DEFAULT_OPPONENTS = 7;
-export const MODE_LABEL = { race: 'Single Race', championship: 'Championship', timetrial: 'Time Trial', elimination: 'Elimination' };
+export const MODE_LABEL = { race: 'Single Race', championship: 'Championship', timetrial: 'Time Trial', elimination: 'Elimination', battle: 'Battery Battle' };
 /** What each mode asks for on the track screen. */
 export const MODE_ROWS = {
   race: { laps: true, opponents: true, difficulty: true, go: 'Start race' },
   timetrial: { laps: true, go: 'Start time trial' },
   elimination: { opponents: true, difficulty: true, go: 'Start elimination' },
+  // Battery battle: an arena in place of a track, no laps, no lap records, no mirror
+  battle: { opponents: true, difficulty: true, go: 'Start battle', arena: true },
 };
 /** multiplayer: cars on the grid (humans + bots); the relay lets up to 8 humans into a room */
 export const MAX_SEATS = MAX_OPPONENTS + 1;
@@ -52,6 +54,11 @@ export const MP_RANKED_I = 2;
 export const MP_HOST_I = 3;
 export const MP_CODE_I = 4;
 export const MP_JOIN_I = 5;
+// ... and after the small buttons at the foot (6 back, 7 history, 8 friends): the second row of public games
+export const MP_BATTLE_I = 9;
+export const MP_CUP_I = 10;
+/** the host's setting rows in the lobby, between the vote and "Start": mode, track, laps, difficulty, conditions, mirror, bots */
+export const LOBBY_HOST_ROWS = 7;
 
 /** Room codes are 4 letters. Accepts a pasted join link too (…?join=ABCD). */
 export function cleanCode(v) {
@@ -70,12 +77,12 @@ export const range = (a, b) => {
 };
 
 /** `online` (optional): the online client (src/online/index.js); with it the menu has leaderboards and a profile. */
-export function createMenuModel({ tracks, cars, items, handlers, store, bump, progress = null, online = null, presence = null }) {
+export function createMenuModel({ tracks, arenas = [], cars, items, handlers, store, bump, progress = null, online = null, presence = null }) {
   const { settings, sel, records } = store;
   const h = handlers || {};
   const sound = (n) => { if (h.onUiSound) h.onUiSound(n); };
   /** the mp screen row a flow came from (and goes back to) */
-  const mpIndexOf = (purpose) => (purpose === 'join' ? MP_JOIN_I : purpose === 'quick' || purpose === 'cup' || purpose === 'battle' ? MP_QUICK_I : purpose === 'ranked' ? MP_RANKED_I : MP_HOST_I);
+  const mpIndexOf = (purpose) => (purpose === 'join' ? MP_JOIN_I : purpose === 'battle' ? MP_BATTLE_I : purpose === 'cup' ? MP_CUP_I : purpose === 'quick' ? MP_QUICK_I : purpose === 'ranked' ? MP_RANKED_I : MP_HOST_I);
   /** purposes that go through the relay's public rooms, and the mode each asks for */
   const QUICK_MODES = { quick: 'casual', ranked: 'ranked', cup: 'cup', battle: 'battle' };
   const QUICK_BUSY = { quick: 'Finding a race', ranked: 'Finding a ranked race', cup: 'Finding a cup', battle: 'Finding a battle' };
@@ -84,6 +91,8 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   if (!MODE_LABEL[sel.mode]) sel.mode = 'race';
   if (!cars.some((c) => c.id === sel.carId)) sel.carId = cars.length ? cars[0].id : null;
   if (!tracks.some((t) => t.id === sel.trackId)) sel.trackId = tracks.length ? tracks[0].id : null;
+  if (!arenas.some((t) => t.id === sel.arenaId)) sel.arenaId = arenas.length ? arenas[0].id : null;
+  if (sel.mode === 'battle' && !arenas.length) sel.mode = 'race';
   if (!(Number.isInteger(sel.laps) && sel.laps >= MIN_LAPS && sel.laps <= MAX_LAPS)) sel.laps = null;
   if (!(Number.isInteger(sel.opponents) && sel.opponents >= 1 && sel.opponents <= MAX_OPPONENTS)) sel.opponents = DEFAULT_OPPONENTS;
   if (!DIFFICULTIES.some((d) => d.value === sel.difficulty)) sel.difficulty = DEFAULT_DIFFICULTY;
@@ -102,7 +111,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   let openCar = sel.carId; // last highlighted car that can actually be driven
 
   const m = {
-    tracks, cars, items, settings, sel, records, store, sound, handlers: h,
+    tracks, arenas, cars, items, settings, sel, records, store, sound, handlers: h,
     nav: new Nav({ sound, onChange: bump }),
     visible: false,
     shownAt: 0,
@@ -138,8 +147,10 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
 
   // ---- selection helpers
   m.carIndex = () => Math.max(0, cars.findIndex((c) => c.id === sel.carId));
-  m.trackList = () => tracks;
-  m.trackIndex = () => Math.max(0, tracks.findIndex((t) => t.id === sel.trackId));
+  // (a Battery battle is fought in an arena: its track screen lists those, and remembers its own choice)
+  const inArena = () => sel.mode === 'battle' && !mp.purpose;
+  m.trackList = () => (inArena() ? arenas : tracks);
+  m.trackIndex = () => Math.max(0, m.trackList().findIndex((t) => t.id === (inArena() ? sel.arenaId : sel.trackId)));
   m.curTrack = () => m.trackList()[m.trackIndex()];
   m.curLaps = () => sel.laps || DEFAULT_LAPS;
 
@@ -215,10 +226,11 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   };
 
   m.emitPreview = () => {
-    const lobbyTrack = m.current === 'lobby' && mp.lobby.settings.trackId;
+    const ls = mp.lobby.settings;
+    const lobbyTrack = m.current === 'lobby' && (ls.mode === 'battle' && ls.arenaId ? ls.arenaId : ls.trackId);
     // paintId is null on the multiplayer screens (cars race in their stock colours there)
     const boardTrack = m.current === 'boards' && m.ob ? m.ob.trackId : null;
-    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || boardTrack || sel.trackId, paintId: mp.purpose || m.current === 'lobby' || m.current === 'mp' ? null : m.paintId() });
+    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || boardTrack || (inArena() && m.current === 'track' ? sel.arenaId : sel.trackId), paintId: mp.purpose || m.current === 'lobby' || m.current === 'mp' ? null : m.paintId() });
   };
   m.emitSettings = () => {
     store.saveSettings();
@@ -293,6 +305,9 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   };
   /** the relay can match players into public rooms */
   m.hasQuick = () => mp.features.includes('quick');
+  /** Quick battle: a relay that knows battle rooms, and a build with arenas */
+  m.hasQuickBattle = () => m.hasQuick() && mp.features.includes('battle') && arenas.length > 0;
+  m.hasCup = () => m.hasQuick() && mp.features.includes('cup') && !!m.openCup;
   /** ranked needs a profile: the rating belongs to it */
   m.canRanked = () => m.hasQuick() && !!(m.online && m.online.profile);
   m.mpFirstIndex = () => (m.hasQuick() ? MP_QUICK_I : MP_HOST_I);
@@ -318,11 +333,11 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     bump();
   };
   m.setTrack = (i) => {
-    const n = tracks.length;
+    const list = m.trackList(), n = list.length, key = inArena() ? 'arenaId' : 'trackId';
     if (!n) return;
     i = ((i % n) + n) % n;
-    if (tracks[i].id === sel.trackId) return;
-    sel.trackId = tracks[i].id;
+    if (list[i].id === sel[key]) return;
+    sel[key] = list[i].id;
     store.saveSel();
     sound('ui-move');
     m.emitPreview();
@@ -340,7 +355,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
       opponents: mode === 'timetrial' ? 0 : sel.opponents,
       difficulty: sel.difficulty,
       playerName: settings.playerName,
-      mirror: mode !== 'championship' && m.mirrorOn(),
+      mirror: mode !== 'championship' && mode !== 'battle' && m.mirrorOn(),
       conditions: sel.conditions || 'random',
     };
   };
@@ -483,15 +498,19 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
 
   // ---- multiplayer: lobby
   // host: link, track, laps, difficulty, bots, start, car, leave    guest: link, car, leave
-  m.lobbyDefaultIndex = () => (mp.lobby.isHost ? 5 : 1);
-  m.lobbyCarIndex = () => (mp.lobby.isHost ? 6 : 1);
+  // (the rows keep their place when hidden, so these hold whatever the mode: see Lobby in Menu.jsx)
+  const lobbyVotes = () => (mp.lobby.vote && Array.isArray(mp.lobby.vote.options) ? mp.lobby.vote.options.length : 0);
+  const lobbyOwner = () => !!mp.lobby.isHost && !mp.lobby.quick;
+  m.lobbyDefaultIndex = () => (lobbyVotes() ? 1 : lobbyOwner() ? 1 + LOBBY_HOST_ROWS : 1); // a vote, else Start (host) / the car (guest)
+  m.lobbyCarIndex = () => 1 + lobbyVotes() + (lobbyOwner() ? LOBBY_HOST_ROWS + 1 : 0);
   m.lobbyChange = (key, v) => {
     const st = mp.lobby.settings;
     if (st[key] === v) return;
     st[key] = v;
     mp.editAt = performance.now();
     bump();
-    if (key === 'trackId') m.emitPreview();
+    if (key === 'mode' && v === 'battle' && !arenas.some((a) => a.id === st.arenaId)) st.arenaId = arenas.length ? arenas[0].id : null;
+    if (key === 'trackId' || key === 'arenaId' || key === 'mode') m.emitPreview();
     if (h.onMpSettings) h.onMpSettings(Object.assign({}, st));
   };
   m.lobbyStart = () => { if (h.onMpStart) h.onMpStart(Object.assign({}, mp.lobby.settings)); };
@@ -520,7 +539,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
   const applyLobby = (p, full) => {
     const lb = mp.lobby;
     const d = p || {};
-    const prevTrack = lb.settings.trackId;
+    const prevTrack = lb.settings.mode === 'battle' ? lb.settings.arenaId : lb.settings.trackId;
     if ('code' in d) lb.code = String(d.code == null ? '' : d.code).toUpperCase();
     if (Array.isArray(d.joinUrls)) lb.joinUrls = d.joinUrls.filter((u) => typeof u === 'string' && u);
     if ('isHost' in d) lb.isHost = !!d.isHost;
@@ -531,7 +550,7 @@ export function createMenuModel({ tracks, cars, items, handlers, store, bump, pr
     if ('quick' in d) lb.quick = d.quick ? Object.assign({}, d.quick) : null;
     if ('vote' in d) lb.vote = d.vote ? Object.assign({}, d.vote, { options: (d.vote.options || []).map((o) => Object.assign({}, o)) }) : null;
     bump();
-    if (m.current === 'lobby' && lb.settings.trackId !== prevTrack) m.emitPreview();
+    if (m.current === 'lobby' && (lb.settings.mode === 'battle' ? lb.settings.arenaId : lb.settings.trackId) !== prevTrack) m.emitPreview();
     if (m.lobbyChanged && (full || Array.isArray(d.players) || 'isHost' in d)) m.lobbyChanged(lb.players, lb.isHost); // (extrasModel.js)
   };
 

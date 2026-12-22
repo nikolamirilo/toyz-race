@@ -12,6 +12,7 @@ import { desert } from './desert.js';
 import { blocky } from './blocky.js';
 import { galaxy } from './galaxy.js';
 import { forest } from './forest.js';
+import { ARENA_DEFS } from './arenas.js';
 
 const DEFS = [garden, kitchen, snow, toyshop, bedroom, beach, desert, blocky, galaxy, forest];
 
@@ -48,8 +49,12 @@ const meta = (d) => {
 /** Track catalogue for menus (single race, championship, time trial, multiplayer). */
 export const TRACKS = DEFS.map(meta);
 
+/** Battery battle arenas: closed floors with no laps. Not in TRACKS, so no other mode offers them. */
+export const ARENAS = ARENA_DEFS.map(meta);
+export const isArena = (id) => ARENA_DEFS.some((d) => d.id === id);
+
 /** Build a fresh Track (see CONTRACT.md). Unknown ids fall back to the first track. */
 export function buildTrack(id) {
-  const def = DEFS.find((d) => d.id === id) || DEFS[0];
+  const def = DEFS.find((d) => d.id === id) || ARENA_DEFS.find((d) => d.id === id) || DEFS[0];
   return createTrack(def);
 }

@@ -22,7 +22,7 @@ export interface CarControls {
 
 // ---------------------------------------------------------------- race
 
-export type RaceMode = 'race' | 'timetrial' | 'elimination' | 'stunt';
+export type RaceMode = 'race' | 'timetrial' | 'elimination' | 'stunt' | 'battle';
 export type RaceState = 'countdown' | 'racing' | 'finished';
 /** 0 Easy .. 5 Extreme */
 export type Difficulty = 0 | 1 | 2 | 3 | 4 | 5;
@@ -96,8 +96,11 @@ export interface StandingsEntry {
   isHuman: boolean;
   /** grid index of the car in race.cars */
   index: number;
-  /** elimination mode: knocked out */
+  /** elimination mode / Battery battle: knocked out */
   eliminated: boolean;
+  /** Battery battle: the batteries the car had left and the hits it landed (null in every other mode) */
+  batteries?: number | null;
+  zaps?: number | null;
   /** stunt mode: the style total, else null */
   score: number | null;
 }

@@ -150,6 +150,26 @@ if (S.spotlight) {
   pool.rotation.x = -Math.PI / 2; pool.position.copy(at([0, 0.02, 0])); scene.add(pool);
 }
 
+/** a toy battery cell, glowing in the colour the game gives a car with `n` of them left (race/battle.js) */
+const CELL_COL = ['#ff4a3d', '#ff4a3d', '#ffc928', '#55e07a', '#55e07a', '#55e07a'];
+function cell(color, size = 1) {
+  const gp = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.55, roughness: 0.35 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.13 * size, 0.13 * size, 0.4 * size, 18), mat);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06 * size, 0.06 * size, 0.09 * size, 12), new THREE.MeshStandardMaterial({ color: '#e9edf5', roughness: 0.4 }));
+  cap.position.y = 0.24 * size;
+  gp.add(body, cap);
+  return gp;
+}
+for (const p of S.loose || []) {
+  const c = cell('#55e07a', 1.5);
+  c.position.copy(at(p)); c.rotation.set(0.5, 0.3, -0.7);
+  scene.add(c);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: SOFT, color: '#55e07a', transparent: true, opacity: 0.28, depthWrite: false, fog: false }));
+  glow.position.copy(c.position); glow.scale.setScalar(1.7); scene.add(glow);
+  const l = new THREE.PointLight('#55e07a', 8, 6, 1.6); l.position.copy(c.position); scene.add(l);
+}
+
 let focusPos = at([0, 0, 0]);
 for (const c of S.cars) {
   const heading = baseHeading + (c.yaw || 0) + (c.slide || 0);
@@ -176,6 +196,11 @@ for (const c of S.cars) {
   car.mesh.traverse((x) => { if (x.isMesh) { x.castShadow = true; x.receiveShadow = true; } });
   scene.add(car.mesh);
   if (c.smoke) smoke(pos, heading, c.smoke, '#efe9df', false);
+  for (let k = 0; k < (c.cells || 0); k++) { // its batteries, in a row over the roof
+    const b = cell(CELL_COL[c.cells], 1.35);
+    b.position.copy(pos).addScaledVector(r, (k - (c.cells - 1) / 2) * 0.52).add(new THREE.Vector3(0, 1.6, 0));
+    scene.add(b);
+  }
   if (c.knocked) {
     smoke(pos, heading, 1.6, '#15151a', true);
     const red = new THREE.PointLight('#ff2a3a', 120, 10, 1.4);

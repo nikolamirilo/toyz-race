@@ -377,9 +377,8 @@ export class Weapons {
     let best = null, bd = maxFrac;
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
-      if (o === st || o === a || o === b || o.mirageTime > 0) continue;
-      let d = (o.progress - st.progress) % 1;
-      if (d < 0) d += 1;
+      if (o === st || o === a || o === b || o.eliminated || o.mirageTime > 0) continue;
+      const d = this.race.gapAhead(st, o);
       if (d < bd) { bd = d; best = o; }
     }
     return best;
@@ -513,8 +512,7 @@ export class Weapons {
     for (let i = 0; i < S.length; i++) {
       const o = S[i];
       if (o === st || o === skip || o.finished || o.mirageTime > 0) continue;
-      let d = (o.progress - st.progress) % 1;
-      if (d < 0) d += 1;
+      const d = race.gapAhead(st, o);
       if (d >= bd) continue;
       const dx = o.car.pos.x - p.x, dz = o.car.pos.z - p.z;
       if (dx * dx + dz * dz > far * far) continue;
@@ -1027,9 +1025,9 @@ export class Weapons {
       if (tg) {
         const tp = tg.car.pos;
         const ddx = tp.x - r.pos.x, ddz = tp.z - r.pos.z;
-        if (ddx * ddx + ddz * ddz < 34 * 34) { ax = tp.x; az = tp.z; }
+        if (race.battle || ddx * ddx + ddz * ddz < 34 * 34) { ax = tp.x; az = tp.z; }
       }
-      if (ax !== ax) {
+      if (ax !== ax && !race.battle) { // (an arena has no road to follow: there a rocket without a target flies straight)
         let lt = (r.t + 16 / len) % 1;
         if (lt < 0) lt += 1;
         const sp = track.sample(lt, undefined, r.branch);   // (along the road it is flying over: a branch, maybe)
@@ -1559,9 +1557,7 @@ export class Weapons {
         for (let i = 0; i < S.length && !behind; i++) {
           const o = S[i];
           if (o === st || gone(o)) continue;
-          let d = (st.progress - o.progress) % 1;
-          if (d < 0) d += 1;
-          behind = d < lim;
+          behind = race.gapBehind(st, o) < lim;
         }
         return (behind && (due || wants)) || held > 8;
       }

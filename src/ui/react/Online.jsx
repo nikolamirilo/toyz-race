@@ -239,7 +239,8 @@ export function Garage({ m, kit }) {
 const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 export function Matches({ m, kit }) {
   const { mh, tracks, cars } = m;
-  const trackName = (id) => (tracks.find((t) => t.id === id) || { name: id }).name;
+  // (a Battery battle is saved with its arena)
+  const trackName = (id) => (tracks.find((t) => t.id === id) || m.arenas.find((t) => t.id === id) || { name: id }).name;
   const carName = (id) => (cars.find((c) => c.id === id) || { name: id }).name;
   const list = {
     id: 'list',

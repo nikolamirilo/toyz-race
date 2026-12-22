@@ -32,6 +32,8 @@ const ICONS = {
       <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
     </Svg>
   ),
+  // battery with a bolt
+  battle: () => <Svg><rect x="3" y="7.5" width="16" height="9" rx="2" /><path d="M21 10.5v3M12 9.5l-2.2 3h3.4l-2.2 3" /></Svg>,
   // stopwatch
   tt: () => <Svg><circle cx="12" cy="13.5" r="7.5" /><path d="M10 2.5h4M12 2.5V6M12 13.5l3-3" /></Svg>,
   // wrench

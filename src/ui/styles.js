@@ -394,6 +394,30 @@ html.tr-mirror .tr-h-map{transform:scaleX(-1)}
 .tr-h-score b.pop{animation:tr-pop2 .28s cubic-bezier(.2,1.6,.4,1)}
 @keyframes tr-pop2{0%{transform:scale(1.16)}100%{transform:scale(1)}}
 .tr-hud.stunt .tr-h-pos,.tr-hud.stunt .tr-h-lap,.tr-hud.stunt .tr-h-item{display:none !important}
+/* ---- Battery battle: the player's cells where the lap counter is, the clock at the top */
+.tr-h-bat{position:absolute; left:calc(1.7em + var(--sal)); top:calc(7.6em + var(--sat)); display:none; align-items:center; gap:.7em; padding:.42em .9em .38em .8em; background:rgba(11,15,34,.72); border:.14em solid var(--ink); border-radius:.6em}
+.tr-h-bat small{font-size:.8em; letter-spacing:.14em; color:var(--yellow)}
+.tr-hud.battle .tr-h-bat{display:flex}
+.tr-hud.battle .tr-h-lap,.tr-hud.battle .tr-h-times{display:none !important}
+.tr-hud.battle .tr-h-timer{display:flex}
+.tr-h-cells{display:flex; gap:.3em; padding-top:.2em}
+.tr-h-cells i{position:relative; width:.66em; height:1.3em; border-radius:.16em; border:.1em solid rgba(255,255,255,.3); background:rgba(255,255,255,.07)}
+.tr-h-cells i::before{content:""; position:absolute; left:26%; right:26%; top:-.3em; height:.2em; border-radius:.08em .08em 0 0; background:rgba(255,255,255,.3)}
+.tr-h-cells i.on{background:#55e07a; border-color:#d8ffe2; box-shadow:0 0 .5em rgba(85,224,122,.65)}
+.tr-h-cells i.on::before{background:#d8ffe2}
+.tr-h-bat[data-n="2"] i.on{background:#ffc928; border-color:#fff3c4; box-shadow:0 0 .5em rgba(255,201,40,.65)}
+.tr-h-bat[data-n="1"] i.on{background:#ff4a3d; border-color:#ffd2cd; box-shadow:0 0 .6em rgba(255,74,61,.8); animation:tr-danger .5s ease-in-out infinite}
+.tr-h-bat.pop[data-d="down"]{animation:tr-bat-loss .5s ease-out}
+.tr-h-bat.pop[data-d="up"]{animation:tr-bat-gain .45s ease-out}
+@keyframes tr-bat-loss{0%{transform:translateX(0); border-color:#ff4a3d; background:rgba(120,20,20,.85)}20%{transform:translateX(-.35em)}40%{transform:translateX(.3em)}60%{transform:translateX(-.2em)}100%{transform:none}}
+@keyframes tr-bat-gain{0%{transform:scale(1); border-color:#55e07a}40%{transform:scale(1.14)}100%{transform:none}}
+.tr-h-timer em{display:none; font-style:normal; font-size:.8em; letter-spacing:.1em; color:rgba(255,255,255,.78); padding-left:.7em; margin-left:.1em; border-left:.1em solid rgba(255,255,255,.22)}
+.tr-hud.battle .tr-h-timer em{display:block}
+.tr-hud.battle .tr-h-timer b{min-width:2.4em}
+.tr-h-timer.sd{border-color:#ff4a3d; background:rgba(60,12,16,.86)}
+.tr-h-timer.sd small{color:#ff9d94}
+.tr-res-cells{display:inline-flex; gap:.22em; vertical-align:middle}
+.tr-res-cells i{width:.5em; height:.95em; border-radius:.12em; background:#55e07a; border:.08em solid #d8ffe2}
 /* ---- elimination countdown */
 .tr-h-elim{display:none; align-items:center; gap:.6em; padding:.2em .7em .16em .9em; background:rgba(11,15,34,.8); border:.14em solid var(--ink); border-radius:.7em; transform:skewX(-8deg); white-space:nowrap}
 .tr-h-elim.on{display:flex}
@@ -761,6 +785,9 @@ html.tr-touch .tr-ph-st{width:44px; height:44px}
 .tr-mp-quick .tr-btn{flex-direction:column; align-items:flex-start; gap:.15em}
 .tr-mp-quick .tr-btn.tr-go{align-items:flex-start}
 .tr-mp-quick .tr-btn-s{font-size:.78em}
+.tr-mp-quick.two{grid-template-columns:1fr 1fr; margin-top:-.2em}
+.tr-mp-quick.two.solo{grid-template-columns:1fr}
+.tr-mp-quick.two .tr-btn{padding-top:.5em; padding-bottom:.5em}
 .tr-quick-bar{display:flex; align-items:center; gap:.8em; margin:0 .2em .55em; padding:.45em .7em; border-radius:.6em; background:rgba(255,107,26,.12); border:.08em solid rgba(255,107,26,.5)}
 .tr-quick-bar.ranked{background:rgba(255,208,46,.1); border-color:rgba(255,208,46,.55)}
 .tr-quick-mode{font-weight:800; text-transform:uppercase; letter-spacing:.12em; font-size:.78em; color:var(--orange)}
@@ -1055,6 +1082,8 @@ html.tr-touch .tr-ph-st{width:44px; height:44px}
 .tr-cup-past .tr-trophy{height:3em; width:auto}
 .tr-cup-past small{font-size:.62em; font-weight:600; color:#8f98b3; line-height:1.2}
 /* the notice bar of the main menu */
+.tr-hub.three{grid-template-columns:1.7fr 1fr 1fr 1fr}
+.tr-hub.three .tr-tile-mode .tr-tile-s{font-size:.78em}
 .tr-hub.noted{grid-template-rows:auto 1fr 1fr auto}
 .tr-hub.noted > .tr-hub-low{grid-row:4}
 .tr-hubnote{grid-column:1 / -1; grid-row:1; align-self:start; display:flex; align-items:center; gap:.8em; padding:.45em .55em .45em .8em; border-radius:.9em; background:rgba(22,27,46,.97); border:.08em solid rgba(25,211,197,.55); box-shadow:0 .4em 1.1em rgba(0,0,0,.35); animation:tr-rowin .35s ease-out both}
@@ -1553,6 +1582,7 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-wordmark{left:calc(1.6em + var(--sal)); top:calc(.8em + var(--sat)); font-size:1.5em}
   .tr-hub{left:calc(1.6em + var(--sal)); right:calc(1.6em + var(--sar)); top:calc(3.9em + var(--sat)); bottom:calc(2.6em + var(--sab)); grid-template-columns:1.6fr 1fr 1fr; gap:.6em}
   .tr-hub-low{grid-template-columns:1.6fr 1fr 1fr; min-height:3.4em}
+  .tr-hub.three{grid-template-columns:1.35fr 1fr 1fr 1fr}
   .tr-tile{padding:.65em .85em; border-radius:.9em; gap:.3em}
   .tr-tile.tr-focus{outline-width:.15em; outline-offset:.14em; transform:translateY(-.12em)}
   .tr-tile-s{display:none}
@@ -1676,6 +1706,9 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-h-lap{left:calc(1.1em + var(--sal)); top:calc(4.4em + var(--sat)); padding:.2em .7em .16em .6em}
   .tr-h-lap small{font-size:.7em}
   .tr-h-lap b{font-size:1.15em}
+  .tr-h-bat{left:calc(1.1em + var(--sal)); top:calc(4.4em + var(--sat)); padding:.3em .7em .26em .6em; gap:.5em}
+  .tr-h-bat small{font-size:.7em}
+  .tr-h-cells i{width:.56em; height:1.1em}
   .tr-h-times{right:calc(1em + var(--sar)); top:calc(.6em + var(--sat)); padding:.35em .7em .3em; gap:.04em .6em}
   .tr-h-times small{font-size:.62em}
   .tr-h-times b{font-size:1em; min-width:4.3em}

@@ -52,9 +52,9 @@ function App({ hub, menu, overlays, chat, kit, bump, onMount, online, presence, 
 /** presence: friends' status, invites and the party (src/online/presence.js); absent — no friends screen. */
 /**
  * @param {HTMLElement} root
- * @param {{ tracks?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any, online?: any, presence?: any }} [opts]
+ * @param {{ tracks?: any[], arenas?: any[], cars?: any[], items?: any[], handlers?: Record<string, Function>, progress?: any, online?: any, presence?: any }} [opts]
  */
-export function createUI(root, { tracks = [], cars = [], items = [], handlers = {}, progress = null, online = null, presence = null } = {}) {
+export function createUI(root, { tracks = [], arenas = [], cars = [], items = [], handlers = {}, progress = null, online = null, presence = null } = {}) {
   // Headless (node) fallback: same API, no DOM.
   if (typeof document === 'undefined' || !root) return createHeadlessUI();
   const store = createStore();
@@ -78,7 +78,7 @@ export function createUI(root, { tracks = [], cars = [], items = [], handlers = 
   };
 
   let touchc = null;
-  const menu = createMenuModel({ tracks, cars, items, handlers, store, bump, progress, online, presence });
+  const menu = createMenuModel({ tracks, arenas, cars, items, handlers, store, bump, progress, online, presence });
   const overlays = createOverlays({ handlers, bump });
   const { pause, results } = overlays;
   const sound = (n) => { if (handlers.onUiSound) handlers.onUiSound(n); };

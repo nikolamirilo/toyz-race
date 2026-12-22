@@ -32,6 +32,17 @@ export const SCENES = {
       { car: 'gruffstomper', side: 1.0, ahead: -0.4, yaw: 2.0, flip: 1.25, knocked: true },
     ],
   },
+  // Battery battle: cars squaring up on the table top, their batteries over them, one knocked loose
+  battle: {
+    track: 'arena-table', t: 0.3, fov: 32, cam: [2.9, 1.25, 6.6], look: [-0.2, 0.95, 0], dutch: -0.04, focus: 6.8, blur: 0.4, bloom: 0.05, exp: 0.62, env: 0.3,
+    loose: [[0.35, 1.75, 0.9]],
+    cars: [
+      { car: 'brassknuckle', side: -1.7, ahead: 0.6, yaw: 0.7, steer: -0.3, cells: 3, smoke: 0.2 },
+      { car: 'neonnoodle', side: 1.5, ahead: 0.5, yaw: -1.15, roll: 0.16, steer: 0.4, cells: 1 },
+      { car: 'hopscotch', side: -4.6, ahead: -5.2, yaw: 0.3, cells: 2 },
+      { car: 'ionwisp', side: 3.2, ahead: -7.4, yaw: -0.4, cells: 3 },
+    ],
+  },
   // one car chasing its own translucent ghost
   tt: {
     track: 'forest', t: 0.45, fov: 30, cam: [-2.6, 1.2, -4.9], look: [0.4, 0.45, 1.6], dutch: 0.05, focus: 5.4, blur: 0.3,

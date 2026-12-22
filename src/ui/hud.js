@@ -66,6 +66,8 @@ export function createHUD(node, fx) {
   const draftEl = q('.tr-h-draft');
   const draftFill = q('.tr-h-draft span i');
   const timerEl = q('.tr-h-timer');
+  const batEl = q('.tr-h-bat');
+  const cellEls = Array.from(node.querySelectorAll('.tr-h-cells i'));
   const elimEl = q('.tr-h-elim');
   const ghostEl = q('.tr-h-ghost');
   const jamEl = q('.tr-h-jam');
@@ -519,6 +521,35 @@ export function createHUD(node, fx) {
       }
       fill('combof', comboFill, d.comboTime == null ? 1 : d.comboTime);
     } else last.combon = 0;
+
+    // Battery battle: the player's cells, the clock, the cars still running
+    const bt = d.battle || null;
+    flag('battle', node, 'battle', !!bt);
+    if (bt) {
+      const n = bt.batteries | 0;
+      if (last.batn !== n) {
+        if (last.batn != null) { batEl.setAttribute('data-d', n > last.batn ? 'up' : 'down'); retrigger(batEl, 'pop'); }
+        last.batn = n;
+        batEl.setAttribute('data-n', String(n));
+        for (let i = 0; i < cellEls.length; i++) cellEls[i].className = i < n ? 'on' : '';
+      }
+      const sec = Math.max(0, Math.ceil((bt.left || 0) - 1e-6));
+      if (last.batt !== sec) {
+        last.batt = sec;
+        text.tleft.data = Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60);
+        flag('tlow', timerEl, 'low', sec <= 10);
+      }
+      const sd = !!bt.sudden;
+      if (last.bats !== sd) {
+        last.bats = sd;
+        timerEl.classList.toggle('sd', sd);
+        text.tlabel.data = sd ? 'SUDDEN DEATH' : 'TIME';
+      }
+      if (last.bata !== bt.alive) { last.bata = bt.alive; text.talive.data = bt.alive + ' LEFT'; }
+    } else if (last.batn != null) { // back to a race: the timer is the stunt one again
+      last.batn = last.batt = last.bata = null;
+      if (last.bats) { last.bats = false; timerEl.classList.remove('sd'); text.tlabel.data = 'TIME'; }
+    }
 
     // elimination countdown
     const el = d.elim || null;

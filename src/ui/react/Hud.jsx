@@ -20,6 +20,8 @@ export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ funct
           <i className="tr-h-posd" />
         </div>
         <div className="tr-h-lap"><small>LAP</small><b data-r="lap">1 / 3</b><em className="tr-h-lapd" /></div>
+        {/* Battery battle: the player's cells take the place of the lap counter */}
+        <div className="tr-h-bat"><small>BATTERIES</small><span className="tr-h-cells">{times(5, (i) => <i key={i} />)}</span></div>
         {/* stunt mode (timeLeft != null): the score takes the place of position + lap */}
         <div className="tr-h-score"><small>SCORE</small><b data-r="score">0</b></div>
         <div className="tr-h-top">
@@ -37,7 +39,7 @@ export const Hud = memo(/** @param {{ nodeRef: any, fxRef: any }} props */ funct
               </span>
             </div>
           </div>
-          <div className="tr-h-timer"><small>TIME</small><b data-r="tleft">0:00.0</b></div>
+          <div className="tr-h-timer"><small data-r="tlabel">TIME</small><b data-r="tleft">0:00.0</b><em data-r="talive">8 LEFT</em></div>
           <div className="tr-h-elim">
             <small data-r="elimt">KNOCKOUT IN</small><b data-r="elims">0</b><em data-r="elima">8 LEFT</em>
           </div>

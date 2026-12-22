@@ -6,7 +6,7 @@ import { fmtTime, isTouch } from '../util.js';
 import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
 import { MIRROR_SUFFIX } from '../../tracks/rules.js';
 import { CONDITION_CHOICES } from '../../core/weather.js';
-import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, QUICK_CARS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, range, isOffline } from './menuModel.js';
+import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, QUICK_CARS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, MP_BATTLE_I, MP_CUP_I, range, isOffline } from './menuModel.js';
 import { powerIconSvg } from '../gameIcons.js';
 import { itemArtSvg } from '../itemArt.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
@@ -75,6 +75,7 @@ function Main({ m, kit }) {
   const modes = [
     kit.button('champ', 'Championship', m.tracks.length + ' tracks · points 10-8-6-5-4-3-2-1', () => m.pickMode('championship'), null, { icon: 'champ' }),
     kit.button('elim', 'Elimination', 'Last place is knocked out on a timer', () => m.pickMode('elimination'), null, { icon: 'elim' }),
+    m.arenas.length ? kit.button('battle', 'Battery Battle', 'Knock batteries off · last car running wins', () => m.pickMode('battle'), null, { icon: 'battle' }) : null,
     kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial'), null, { icon: 'tt' }),
     // Multiplayer needs the relay server: while offline it stays visible but cannot be selected.
     MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? offNote : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline, icon: 'mp' }),
@@ -131,14 +132,17 @@ function Main({ m, kit }) {
 
   const at = (it) => items.indexOf(it);
   const off = note ? 1 : 0; // the notice takes the grid's first row
+  // the mode tiles fill two rows beside the hero: two columns of them, three when there are more than four
+  // (the last one takes what is left of its row)
+  const cols = modes.length > 4 ? 3 : 2;
   const modeStyle = (k) => {
-    const last = k === modes.length - 1 && modes.length % 2 === 1;
-    return { gridRow: 1 + off + Math.floor(k / 2), gridColumn: last ? '2 / 4' : 2 + (k % 2) };
+    const last = k === modes.length - 1 && modes.length % cols !== 0;
+    return { gridRow: 1 + off + Math.floor(k / cols), gridColumn: last ? `${2 + (k % cols)} / ${2 + cols}` : 2 + (k % cols) };
   };
   return (
     <Screen name="main" cls="tr-hubscr">
       <div className="tr-wordmark" role="img" aria-label="Toyz Race">TOYZ <span>RACE</span></div>
-      <div className={cx('tr-hub', note && 'noted')} ref={hub}>
+      <div className={cx('tr-hub', note && 'noted', cols === 3 && 'three')} ref={hub}>
         {note ? <Notice n={note} more={notes.length - 1} act={noteAct} close={noteClose} items={items} nav={m.nav} /> : null}
         <HubTile it={hero} i={at(hero)} nav={m.nav} cls="tr-tile-hero" style={{ gridRow: `${1 + off} / ${3 + off}`, gridColumn: 1 }}>
           <img className="tr-tile-pic" src="modes/race.webp" alt="" draggable={false} decoding="async" />
@@ -164,7 +168,7 @@ function Main({ m, kit }) {
 }
 
 /** Tiles with a picture: staged photos from the game itself, made by `npm run mode-art` (scripts/mode-art/). */
-const TILE_ART = new Set(['champ', 'elim', 'tt', 'mp', 'garage', 'boards']);
+const TILE_ART = new Set(['champ', 'elim', 'battle', 'tt', 'mp', 'garage', 'boards']);
 
 /** One hub tile: picture, icon, label and line of detail, or custom children (the hero). */
 function HubTile({ it, i, nav, cls, style = undefined, children = null }) {
@@ -368,7 +372,8 @@ function TrackPicker({ m, tracks, ti, gb }) {
   const touch = useRef(null);
   if (!t) return null;
   const go = (i) => (e) => { e.stopPropagation(); m.nav.focus(0, true); m.setTrack(i); };
-  const medal = m.progress ? m.trackMedal(t.id).medal : null;
+  const isArena = m.arenas.includes(t); // a Battery battle arena: no lap medals, no difficulty
+  const medal = m.progress && !isArena ? m.trackMedal(t.id).medal : null;
   return (
     <div
       className={cx('tr-trkpick', gb.focused && 'tr-focus')}
@@ -383,16 +388,16 @@ function TrackPicker({ m, tracks, ti, gb }) {
         if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) { m.nav.focus(0, true); m.setTrack(ti + (dx < 0 ? 1 : -1)); }
       }}
     >
-      <i className="tr-pick-arr l" role="button" aria-label="Previous track" onClick={go(ti - 1)}>◀</i>
+      <i className="tr-pick-arr l" role="button" aria-label={isArena ? 'Previous arena' : 'Previous track'} onClick={go(ti - 1)}>◀</i>
       <div className="tr-pick-mid" key={t.id}>
         <span className="tr-trknum">{ti + 1}</span>
         <span className="tr-pick-txt">
           <span className="tr-trkname">{t.name}</span>
-          <span className="tr-pick-sub"><Stars n={t.difficulty} /><span className="tr-pick-n">{ti + 1} / {tracks.length}</span></span>
+          <span className="tr-pick-sub">{isArena ? null : <Stars n={t.difficulty} />}<span className="tr-pick-n">{ti + 1} / {tracks.length}</span></span>
         </span>
-        {m.progress ? <Medal kind={medal} /> : null}
+        {m.progress && !isArena ? <Medal kind={medal} /> : null}
       </div>
-      <i className="tr-pick-arr r" role="button" aria-label="Next track" onClick={go(ti + 1)}>▶</i>
+      <i className="tr-pick-arr r" role="button" aria-label={isArena ? 'Next arena' : 'Next track'} onClick={go(ti + 1)}>▶</i>
       <span className="tr-pick-dots">
         {tracks.map((tr, i) => <i key={tr.id} className={i === ti ? 'on' : ''} role="button" aria-label={tr.name} onClick={go(i)} />)}
       </span>
@@ -423,7 +428,8 @@ function TrackSelect({ m, kit }) {
   const need = MODE_ROWS[mode];
   const laps = m.curLaps();
   const mirror = m.mirrorState();
-  const mOn = mirror.open && !!sel.mirror;
+  const arena = !!need.arena; // Battery battle: an arena, no laps, no records, no mirror
+  const mOn = !arena && mirror.open && !!sel.mirror;
   const bid = t ? (mOn ? t.id + MIRROR_SUFFIX : t.id) : null;
 
   const grid = {
@@ -437,30 +443,31 @@ function TrackSelect({ m, kit }) {
     kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); }, hidden: !need.laps }),
     kit.selector('opp', 'Opponents', { options: () => range(1, MAX_OPPONENTS), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: !need.opponents }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: !need.difficulty, cls: 'tr-diff' }),
-    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => sel.conditions || 'random', set: (v) => { sel.conditions = v; m.store.saveSel(); } }),
+    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => sel.conditions || 'random', set: (v) => { sel.conditions = v; m.store.saveSel(); }, hidden: arena }),
     // mirror mode: every turn goes the other way (own leaderboards); locked until driver level 10
     kit.selector('mirror', 'Mirror', {
       options: () => (mirror.open ? [{ value: false, label: 'Off' }, { value: true, label: 'On' }] : [{ value: false, label: 'Locked' }]),
-      get: () => mirror.open && !!sel.mirror, set: (v) => { sel.mirror = !!v; m.store.saveSel(); }, cls: 'tr-mirror-row',
+      get: () => mirror.open && !!sel.mirror, set: (v) => { sel.mirror = !!v; m.store.saveSel(); }, cls: 'tr-mirror-row', hidden: arena,
     }),
   ];
   const go = kit.button('go', need.go, null, m.startRace, 'tr-go');
   const items = [grid, ...rows, go];
   useItems(m, items);
   const gb = m.nav.bind(grid, 0);
-  const bl = t ? records.getBestLap(bid) : null;
-  const br = t ? records.getBestRace(bid, laps) : null;
-  const md = t ? m.trackMedal(bid) : { medal: null, targets: null, best: null };
+  const bl = t && !arena ? records.getBestLap(bid) : null;
+  const br = t && !arena ? records.getBestRace(bid, laps) : null;
+  const md = t && !arena ? m.trackMedal(bid) : { medal: null, targets: null, best: null };
   const feats = t && Array.isArray(t.features) ? t.features.filter((f) => typeof f === 'string' && f).slice(0, 6) : [];
   const fmtTarget = (v) => (v == null ? '—' : fmtTime(v));
-  const note = mode === 'elimination' ? (sel.opponents + 1) + ' cars · every few seconds the car in last place is out' : '';
+  const note = mode === 'elimination' ? (sel.opponents + 1) + ' cars · every few seconds the car in last place is out'
+    : arena ? (sel.opponents + 1) + ' cars, 3 batteries each. A hit knocks one loose: drive over it to take it. No batteries left and you are out. The last minute is sudden death.' : '';
 
   return (
     <Screen name="tracksel" cls="tr-left">
       <div className="tr-side">
         <div className="tr-head">
           <BackBtn onBack={m.back} />
-          <h2>Choose a track</h2>
+          <h2>{arena ? 'Choose an arena' : 'Choose a track'}</h2>
           <span className="tr-chip o">{MODE_LABEL[mode]}</span>
         </div>
         <TrackPicker m={m} tracks={tracks} ti={ti} gb={gb} />
@@ -474,9 +481,11 @@ function TrackSelect({ m, kit }) {
               </div>
             </div>
             <div className="tr-td-meta">
-              <div className="tr-meta"><small>Difficulty</small><b><Stars n={t.difficulty} /></b></div>
-              <div className="tr-meta"><small>Length</small><b>{t.lengthLabel || '—'}</b></div>
-              <div className="tr-meta"><small>Best lap</small><b className="rec">{bl != null ? fmtTime(bl) : '-:--.--'}</b></div>
+              {arena ? <div className="tr-meta"><small>Time limit</small><b>3:00</b></div> : null}
+              {arena ? <div className="tr-meta"><small>Batteries</small><b>3 each, 5 at most</b></div> : null}
+              {arena ? null : <div className="tr-meta"><small>Difficulty</small><b><Stars n={t.difficulty} /></b></div>}
+              {arena ? null : <div className="tr-meta"><small>Length</small><b>{t.lengthLabel || '—'}</b></div>}
+              {arena ? null : <div className="tr-meta"><small>Best lap</small><b className="rec">{bl != null ? fmtTime(bl) : '-:--.--'}</b></div>}
               {need.laps ? <div className="tr-meta"><small>{'Best race (' + laps + ' laps)'}</small><b className="rec">{br != null ? fmtTime(br) : '-:--.--'}</b></div> : null}
             </div>
             {md.targets ? (
@@ -489,7 +498,7 @@ function TrackSelect({ m, kit }) {
             ) : null}
             {note ? <div className="tr-td-note">{note}</div> : null}
             {mOn ? <div className="tr-td-note">Mirror: every turn goes the other way. Mirror laps have their own records.</div> : null}
-            {!mirror.open && mode !== 'championship' ? <div className="tr-td-note">{'Mirror tracks: ' + mirror.hint}</div> : null}
+            {!mirror.open && mode !== 'championship' && !arena ? <div className="tr-td-note">{'Mirror tracks: ' + mirror.hint}</div> : null}
           </div>
         ) : null}
         <div className="tr-bottom">
@@ -497,7 +506,7 @@ function TrackSelect({ m, kit }) {
           <div><Item it={go} i={4} nav={m.nav} /></div>
         </div>
       </div>
-      <Hints list={[[['←', '→'], 'Change track'], [['↑', '↓'], 'Select'], [['ENTER'], 'Start'], [['ESC'], 'Back']]} />
+      <Hints list={[[['←', '→'], arena ? 'Change arena' : 'Change track'], [['↑', '↓'], 'Select'], [['ENTER'], 'Start'], [['ESC'], 'Back']]} />
     </Screen>
   );
 }
@@ -680,7 +689,21 @@ function Multiplayer({ m, kit }) {
   const hist = kit.button('history', 'Match history', null, () => m.openMatches('mp'), 'tr-small', { hidden: !onlineNames(m) });
   const social = onlineNames(m) && !!m.openFriends;
   const friends = kit.button('friends', 'Friends', null, () => m.openFriends('mp'), 'tr-small', { hidden: !social });
-  useItems(m, mp.busy ? [cancel] : [name, quick, ranked, host, code, join, back, hist, friends]);
+  // the second row of public games: a Battery battle with whoever is online, and the weekend cup
+  const battleOn = m.hasQuickBattle(), cupOn = m.hasCup();
+  const cupInfo = cupOn && m.cupInfo ? m.cupInfo() : null;
+  const battle = kit.button('qbattle', 'Quick battle', 'Battery battle in an arena', () => m.mpToCar('battle'), null, { hidden: !battleOn });
+  const cup = kit.button('cup', 'Weekend cup', cupInfo && cupInfo.open ? 'On now · four races' : 'Saturday and Sunday', () => m.openCup('mp'), null, { hidden: !cupOn });
+  if (quickOn && !mp.busy) {
+    // two rows of two, then Host: the arrow keys follow what is on screen (the second row comes last in the list)
+    const to = (id) => () => { m.nav.focus(m.nav.indexOf(id)); return true; };
+    const row2 = battleOn || cupOn;
+    quick.right = to('ranked'); ranked.left = to('quick');
+    if (battleOn) { quick.down = to('qbattle'); battle.up = to('quick'); battle.down = to('host'); if (cupOn) battle.right = to('cup'); else ranked.down = to('qbattle'); }
+    if (cupOn) { ranked.down = to('cup'); cup.up = to('ranked'); cup.down = to('host'); if (battleOn) cup.left = to('qbattle'); else quick.down = to('cup'); }
+    if (row2) host.up = to(battleOn ? 'qbattle' : 'cup');
+  }
+  useItems(m, mp.busy ? [cancel] : [name, quick, ranked, host, code, join, back, hist, friends, battle, cup]);
   useLayoutEffect(() => {
     m.refs.codeInput = code.input.current;
     return () => { m.refs.codeInput = null; };
@@ -694,6 +717,7 @@ function Multiplayer({ m, kit }) {
         <div className="tr-mp-form">
           <div className="tr-rows"><Item it={name} i={0} nav={mpNav} /></div>
           {quickOn ? <div className="tr-mp-quick"><Item it={quick} i={1} nav={mpNav} /><Item it={ranked} i={2} nav={mpNav} /></div> : null}
+          {quickOn && (battleOn || cupOn) ? <div className={cx('tr-mp-quick two', !(battleOn && cupOn) && 'solo')}>{battleOn ? <Item it={battle} i={MP_BATTLE_I} nav={mpNav} /> : null}{cupOn ? <Item it={cup} i={MP_CUP_I} nav={mpNav} /> : null}</div> : null}
           {quickOn ? <div className="tr-mp-or"><span>or with friends</span></div> : null}
           <div><Item it={host} i={3} nav={mpNav} /></div>
           <div className="tr-mp-or"><span>or join a friend</span></div>
@@ -750,12 +774,13 @@ export const voteSub = (o, vote) => (o.votes ? o.votes + (o.votes === 1 ? ' vote
 export function startsIn(q, now) {
   return q && q.startsAt ? Math.max(0, Math.ceil((q.startsAt - now) / 1000)) : null;
 }
+const QUICK_LABEL = { casual: 'Quick race', ranked: 'Ranked', battle: 'Quick battle', cup: 'Weekend cup' };
 function QuickBar({ q, humans }) {
   const now = useNow(250);
   const left = startsIn(q, now);
   return (
     <div className={cx('tr-quick-bar', q.mode === 'ranked' && 'ranked')}>
-      <span className="tr-quick-mode">{q.mode === 'ranked' ? 'Ranked' : 'Quick race'}</span>
+      <span className="tr-quick-mode">{QUICK_LABEL[q.mode] || QUICK_LABEL.casual}</span>
       <span className="tr-quick-seats">{humans + ' / ' + (q.seats || humans) + ' players · bots fill the rest'}</span>
       <b className={cx('tr-quick-t', left != null && left <= 5 && 'soon')}>{left == null ? 'Racing' : left === 0 ? 'Starting…' : 'Starts in ' + left + ' s'}</b>
     </div>
@@ -795,16 +820,24 @@ function Lobby({ m, kit }) {
     },
     skip: () => !mp.lobby.joinUrls.length,
   };
+  // Battery battle: an arena in place of a track; no laps, weather or mirror (those rows keep their place, hidden)
+  const battle = st.mode === 'battle' && m.arenas.length > 0;
   const hostRows = [
     // read the live settings (not this render's copy): a lobby update can replace the object between two clicks
-    kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => mp.lobby.settings.trackId, set: (v) => m.lobbyChange('trackId', v), wrap: true }),
-    kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: () => mp.lobby.settings.laps, set: (v) => m.lobbyChange('laps', v) }),
+    kit.selector('gmode', 'Mode', {
+      options: () => [{ value: 'race', label: 'Race' }, { value: 'battle', label: 'Battery Battle' }],
+      get: () => (mp.lobby.settings.mode === 'battle' ? 'battle' : 'race'), set: (v) => m.lobbyChange('mode', v), hidden: !m.arenas.length, wrap: true,
+    }),
+    battle
+      ? kit.selector('track', 'Arena', { options: () => m.arenas.map((t) => ({ value: t.id, label: t.name })), get: () => mp.lobby.settings.arenaId, set: (v) => m.lobbyChange('arenaId', v), wrap: true })
+      : kit.selector('track', 'Track', { options: () => tracks.map((t) => ({ value: t.id, label: t.name })), get: () => mp.lobby.settings.trackId, set: (v) => m.lobbyChange('trackId', v), wrap: true }),
+    kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: () => mp.lobby.settings.laps, set: (v) => m.lobbyChange('laps', v), hidden: battle }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => mp.lobby.settings.difficulty, set: (v) => m.lobbyChange('difficulty', v) }),
-    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => mp.lobby.settings.conditions || 'random', set: (v) => m.lobbyChange('conditions', v) }),
+    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => mp.lobby.settings.conditions || 'random', set: (v) => m.lobbyChange('conditions', v), hidden: battle }),
     // mirror: the host's choice, for everybody in the room (only offered once the host has it unlocked)
     kit.selector('mirror', 'Mirror', {
       options: () => (m.mirrorState().open ? [{ value: false, label: 'Off' }, { value: true, label: 'On' }] : [{ value: false, label: 'Locked' }]),
-      get: () => !!mp.lobby.settings.mirror, set: (v) => m.lobbyChange('mirror', !!v),
+      get: () => !!mp.lobby.settings.mirror, set: (v) => m.lobbyChange('mirror', !!v), hidden: battle,
     }),
     kit.selector('bots', 'Bots', {
       options: () => range(0, MAX_SEATS - 1).map((o) => ({ value: o.value, label: o.value ? 'Up to ' + o.value : 'None' })),
@@ -815,7 +848,7 @@ function Lobby({ m, kit }) {
   const pub = lb.quick || null; // a public room (Quick race / Ranked): the timer starts it, nobody owns the settings
   const vote = lb.vote && lb.vote.options && lb.vote.options.length ? lb.vote : null;
   const voteRows = vote ? vote.options.map((o, i) => kit.button('vote' + i, o.name, voteSub(o, vote), () => m.lobbyVote(o.id), cx('tr-vote', vote.mine === o.id && 'mine'))) : [];
-  const start = kit.button('start', 'Start race', null, m.lobbyStart, 'tr-go');
+  const start = kit.button('start', battle ? 'Start battle' : 'Start race', null, m.lobbyStart, 'tr-go');
   const car = kit.button('car', 'Change car', null, m.lobbyChangeCar, 'tr-small');
   const leave = kit.button('leave', 'Leave', null, m.lobbyLeave, 'tr-small');
   const social = onlineNames(m) && !!m.openFriends && !!m.online.profile;
@@ -840,7 +873,8 @@ function Lobby({ m, kit }) {
   const diffLabel = (DIFFICULTIES[st.difficulty] || DIFFICULTIES[1]).label;
   const shown = touch ? Math.min(urls.length, 1) : urls.length;
   const status = lb.status == null ? '' : String(lb.status);
-  const trackName = (tracks.find((x) => x.id === st.trackId) || {}).name || '—';
+  const trackName = ((battle ? m.arenas.find((x) => x.id === st.arenaId) : tracks.find((x) => x.id === st.trackId)) || {}).name || '—';
+  const pubLabel = pub ? QUICK_LABEL[pub.mode] || QUICK_LABEL.casual : '';
   const seats = [];
   humans.forEach((p, i) => {
     const c = cars.find((x) => x.id === p.carId);
@@ -861,7 +895,7 @@ function Lobby({ m, kit }) {
       <div className="tr-side">
         <div className="tr-head">
           <h2>Lobby</h2>
-          {pub ? <span className="tr-chip o">{pub.mode === 'ranked' ? 'Ranked' : 'Quick race'}</span>
+          {pub ? <span className="tr-chip o">{pubLabel}</span>
             : <span className={'tr-chip ' + (isHost ? 'y' : '')}>{isHost ? 'Host' : 'Guest'}</span>}
           <span className="tr-lb-status" style={status ? undefined : { display: 'none' }}>{status}</span>
         </div>
@@ -892,7 +926,7 @@ function Lobby({ m, kit }) {
         <div className={cx('tr-lb-b', pub && 'pub', owner && 'owner')}>
           {vote ? (
             <div className="tr-card tr-vote-card">
-              <h3><span>{pub ? 'Vote for the track' : 'Next track'}</span><span>{vote.voters + ' / ' + vote.total + ' voted'}</span></h3>
+              <h3><span>{battle ? (pub ? 'Vote for the arena' : 'Next arena') : pub ? 'Vote for the track' : 'Next track'}</span><span>{vote.voters + ' / ' + vote.total + ' voted'}</span></h3>
               <div className="tr-vote-rows">{voteRows.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={m.nav} />)}</div>
               {vote.go ? <VoteGo /> : null}
             </div>
@@ -900,14 +934,15 @@ function Lobby({ m, kit }) {
           {owner ? <div className="tr-rows tr-cells">{hostRows.map((it) => <Item key={it.id} it={it} i={at(it.id)} nav={m.nav} />)}</div> : null}
           <div className="tr-card tr-lb-guest">
             <div className="tr-td-meta">
-              <div className="tr-meta"><small>Track</small><b>{pub && vote ? 'By vote' : trackName}</b></div>
-              <div className="tr-meta"><small>Laps</small><b>{String(st.laps)}</b></div>
-              {st.mirror && !pub ? <div className="tr-meta"><small>Mirror</small><b>On</b></div> : null}
-              {!pub && st.conditions && st.conditions !== 'random' ? <div className="tr-meta"><small>Conditions</small><b>{(CONDITION_CHOICES.find((c) => c.value === st.conditions) || { label: '' }).label}</b></div> : null}
+              {battle ? <div className="tr-meta"><small>Mode</small><b>Battery Battle</b></div> : null}
+              <div className="tr-meta"><small>{battle ? 'Arena' : 'Track'}</small><b>{pub && vote ? 'By vote' : trackName}</b></div>
+              {battle ? null : <div className="tr-meta"><small>Laps</small><b>{String(st.laps)}</b></div>}
+              {st.mirror && !pub && !battle ? <div className="tr-meta"><small>Mirror</small><b>On</b></div> : null}
+              {!pub && !battle && st.conditions && st.conditions !== 'random' ? <div className="tr-meta"><small>Conditions</small><b>{(CONDITION_CHOICES.find((c) => c.value === st.conditions) || { label: '' }).label}</b></div> : null}
               <div className="tr-meta"><small>Difficulty</small><b>{diffLabel}</b></div>
               <div className="tr-meta"><small>Bots</small><b>{pub ? 'Fill to ' + QUICK_CARS : st.bots ? 'Up to ' + st.bots : 'None'}</b></div>
             </div>
-            <div className="tr-lb-wait">{pub ? (pub.startsAt ? 'The race starts on its own' : 'A race is running') : 'Waiting for host'}<i>.</i><i>.</i><i>.</i></div>
+            <div className="tr-lb-wait">{pub ? (pub.startsAt ? (battle ? 'The battle starts on its own' : 'The race starts on its own') : battle ? 'A battle is running' : 'A race is running') : 'Waiting for host'}<i>.</i><i>.</i><i>.</i></div>
           </div>
           {owner ? <div><Item it={start} i={at('start')} nav={m.nav} /></div> : null}
           <div className="tr-lb-foot">

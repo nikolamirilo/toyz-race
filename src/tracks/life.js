@@ -438,7 +438,7 @@ export function addLife(ctx) {
   const rnd = makeRng(0x7a11fe ^ String(ctx.def.id || '').split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 7));
   const group = new THREE.Group();
   group.name = 'life';
-  const fns = [crowd(ctx, rnd, group)];
+  const fns = ctx.def.arena ? [] : [crowd(ctx, rnd, group)]; // (an arena has no start line to stand at)
   const own = MAPS[ctx.def.id];
   if (own) { const f = own(ctx, rnd, group); if (f) fns.push(f); }
   ctx.add(group);
