@@ -503,10 +503,10 @@ await test('quick: players fill the oldest open room; a full one starts soon; a 
     ratingOf: async (id) => ratings[id] ?? 1000,
   });
   const info = await (await fetch(`http://127.0.0.1:${s.port}/mp/info`)).json();
-  assert.deepEqual(info.features, ['quick', 'presence', 'party', 'battle', 'cup', 'rematch']);
+  assert.deepEqual(info.features, ['quick', 'presence', 'party', 'battle', 'cup', 'rematch', 'couch']);
   const u = `http://127.0.0.1:${s.port}`;
   const nets = Array.from({ length: 7 }, () => createNet({ url: u, WebSocketImpl: WebSocket }));
-  assert.deepEqual(await nets[0].features(), ['quick', 'presence', 'party', 'battle', 'cup', 'rematch']);
+  assert.deepEqual(await nets[0].features(), ['quick', 'presence', 'party', 'battle', 'cup', 'rematch', 'couch']);
   const first = await nets[0].quick({ name: 'Q0' });
   assert.equal(nets[0].isHost, true);
   const q = nets[0].room.quick;
@@ -710,6 +710,82 @@ await test('quick on a relay that does not know it: the server just never answer
   const n = createNet({ url: `http://127.0.0.1:${mute.address().port}`, WebSocketImpl: WebSocket, timeout: 200 });
   assert.deepEqual(await n.features(), []);
   await new Promise((r) => mute.close(r));
+});
+
+console.log('split screen (couch rooms)');
+
+await test('couch room: phones join only with a seat secret, messages pass, results are never taken', async () => {
+  const results = [];
+  const s = await startServer({ onResult: async (r) => { results.push(r); return null; } });
+  const tv = rawClient(s.port);
+  await tv.open;
+  tv.send({ t: 'host', kind: 'couch', keys: ['seat1key', 'seat2key'], name: 'Screen', meta: {} });
+  const w = await tv.next('welcome');
+  assert.equal(w.isHost, true);
+  // no secret, or a wrong one: the room "does not exist"
+  for (const key of [undefined, 'wrongkey1']) {
+    const bad = rawClient(s.port);
+    await bad.open;
+    bad.send({ t: 'join', code: w.code, name: 'X', key });
+    assert.equal((await bad.next('error')).code, 'unknown');
+    await bad.waitClose();
+  }
+  const p1 = rawClient(s.port);
+  await p1.open;
+  p1.send({ t: 'join', code: w.code.toLowerCase(), name: 'Mia', key: 'seat1key', auth: 'some-token' });
+  const pw = await p1.next('welcome');
+  assert.equal(pw.isHost, false);
+  // phone -> screen
+  p1.send({ t: 'msg', type: 'pad-in', data: { s: 1, st: 0.5 }, to: w.id });
+  const got = await tv.next((m) => m.t === 'msg' && m.type === 'pad-in');
+  assert.deepEqual([got.from, got.data], [pw.id, { s: 1, st: 0.5 }]);
+  // screen -> phone
+  tv.send({ t: 'msg', type: 'pad-seat', data: { seat: 1 }, to: pw.id });
+  assert.equal((await p1.next((m) => m.t === 'msg' && m.type === 'pad-seat')).data.seat, 1);
+  // a race result from the screen is ignored
+  tv.send({ t: 'room', patch: { locked: true } });
+  tv.send({ t: 'result', trackId: 'bedroom', laps: 3, entries: [] });
+  await sleep(100);
+  assert.equal(results.length, 0);
+  // new secrets (fewer players): the old one stops working
+  tv.send({ t: 'couch-keys', keys: ['seat2key'] });
+  await sleep(50);
+  const late = rawClient(s.port);
+  await late.open;
+  late.send({ t: 'join', code: w.code, name: 'Late', key: 'seat1key' });
+  assert.equal((await late.next('error')).code, 'unknown');
+  // the screen leaves: the phones are told and the room is gone
+  tv.send({ t: 'leave' });
+  await p1.next('closed');
+  assert.equal(s.relay.rooms.size, 0);
+  await s.stop();
+});
+
+await test('couch room: at most 6 phones, and a flooding phone has its extra frames dropped', async () => {
+  const s = await startServer();
+  const keys = ['k1aaaaaa', 'k2aaaaaa', 'k3aaaaaa', 'k4aaaaaa', 'k5aaaaaa', 'k6aaaaaa'];
+  const tv = rawClient(s.port);
+  await tv.open;
+  tv.send({ t: 'host', kind: 'couch', keys, name: 'Screen' });
+  const w = await tv.next('welcome');
+  const phones = [];
+  for (const key of keys) {
+    const p = rawClient(s.port);
+    await p.open;
+    p.send({ t: 'join', code: w.code, name: 'P', key });
+    await p.next('welcome');
+    phones.push(p);
+  }
+  const extra = rawClient(s.port);
+  await extra.open;
+  extra.send({ t: 'join', code: w.code, name: 'P7', key: 'k1aaaaaa' });
+  assert.equal((await extra.next('error')).code, 'full');
+  tv.drain();
+  for (let i = 0; i < 300; i++) phones[0].send({ t: 'msg', type: 'pad-in', data: { s: i }, to: w.id });
+  await sleep(300);
+  const n = tv.inbox.filter((m) => m.t === 'msg').length;
+  assert.ok(n >= 100 && n <= 121, `forwarded ${n} of 300`);
+  await s.stop();
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
