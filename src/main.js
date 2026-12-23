@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TRACKS, ARENAS, isArena, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh, setCarDetail, setCarShadows, refreshCarMaterials } from './cars/index.js';
-import { addDirt, rinseDirt, getDirt, setDirt, savedDirt, saveDirt } from './cars/dirt.js';
+import { addDirt, rinseDirt, getDirt, setDirt, savedDirt, saveDirt, prepareDirt } from './cars/dirt.js';
 import { createWheelBatch } from './cars/wheelbatch.js';
 import { NITRO_COLORS } from './cars/car.js';
 import { ITEMS, Race } from './race/index.js';
@@ -408,6 +408,7 @@ function startRace(config) {
   game.photoAt = 0;
   applyLooks(race);
   if (ONLINE) setDirt(race.player.mesh, savedDirt(config.carId)); // as dirty as it was left, until washed in the garage
+  for (const c of race.cars) if (c.mesh) prepareDirt(c.mesh); // every car's dirt coat, warmed with the rest below
   game.paint = paint;
   if (ONLINE && !config.challenge && online.challenge) online.setChallenge(null); // a "beat my lap" link holds for its own races only
   if (track.setHazardsEnabled) track.setHazardsEnabled(!timetrial && !networked);
