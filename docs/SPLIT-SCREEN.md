@@ -79,7 +79,7 @@ grid has one spare cell, that cell shows the **mini-map and the standings** inst
 | Players | Grid (columns × rows) | One view on a 16:9 TV | Spare cell |
 | --- | --- | --- | --- |
 | 1 | 1 × 1 | 16:9 (full screen) | — |
-| 2 | 1 × 2 (top / bottom) | 32:9 | — |
+| 2 | 2 × 1 (side by side) | 8:9 | — |
 | 3 | 2 × 2 | 16:9 | map + standings |
 | 4 | 2 × 2 | 16:9 | — |
 | 5 | 3 × 2 | 1.19 : 1 | map + standings |
@@ -87,21 +87,23 @@ grid has one spare cell, that cell shows the **mini-map and the standings** inst
 
 ```
  2 players        3 players        4 players        5 players            6 players
-┌────────────┐   ┌─────┬─────┐   ┌─────┬─────┐   ┌───┬───┬───┐       ┌───┬───┬───┐
-│     P1     │   │ P1  │ P2  │   │ P1  │ P2  │   │P1 │P2 │P3 │       │P1 │P2 │P3 │
-├────────────┤   ├─────┼─────┤   ├─────┼─────┤   ├───┼───┼───┤       ├───┼───┼───┤
-│     P2     │   │ P3  │ map │   │ P3  │ P4  │   │P4 │P5 │map│       │P4 │P5 │P6 │
-└────────────┘   └─────┴─────┘   └─────┴─────┘   └───┴───┴───┘       └───┴───┴───┘
+┌─────┬─────┐    ┌─────┬─────┐   ┌─────┬─────┐   ┌───┬───┬───┐       ┌───┬───┬───┐
+│     │     │    │ P1  │ P2  │   │ P1  │ P2  │   │P1 │P2 │P3 │       │P1 │P2 │P3 │
+│ P1  │ P2  │    ├─────┼─────┤   ├─────┼─────┤   ├───┼───┼───┤       ├───┼───┼───┤
+│     │     │    │ P3  │ map │   │ P3  │ P4  │   │P4 │P5 │map│       │P4 │P5 │P6 │
+└─────┴─────┘    └─────┴─────┘   └─────┴─────┘   └───┴───┴───┘       └───┴───┴───┘
 ```
 
 Notes:
 
-- With 2 players, top/bottom and side-by-side are equally far from 16:9 (32:9 vs 8:9). Top/bottom is the default
-  because a driving view needs width more than height; side-by-side can be a setting.
+- With 2 players the screen is split **vertically: side by side**, each player in their own half (decided).
+  Side by side and top/bottom are equally far from 16:9 (8:9 vs 32:9). Side by side gives each player a taller,
+  narrower view: more road ahead, less to the sides. The camera's field of view makes up for the narrower width (see
+  below). Top/bottom can still be a setting later if it is wanted.
 - On a screen that is not 16:9 (a MacBook is 16:10) a small function picks, for each player count, the grid whose
   cells are closest to 16:9. It is a pure function in `src/couch/layout.js` with a unit test.
-- **Field of view per cell.** three.js sets the vertical field of view. In a very wide cell (32:9) the same vertical
-  value would give a fish-eye picture, and in a narrow one (1.19:1) a tunnel. Each camera's vertical FOV is set so its
+- **Field of view per cell.** three.js sets the vertical field of view. In a narrow cell (8:9 with 2 players, 1.19:1
+  with 5–6) the same vertical value would give a tunnel, and in a very wide one a fish-eye picture. Each camera's vertical FOV is set so its
   *horizontal* FOV matches what the game uses on 16:9 today, within limits.
 - Thin 4 px dividers in the seat colour, and a name tag in the corner of each view, so everyone finds their view fast.
 
@@ -260,7 +262,6 @@ Ranked by how much they could hurt.
 - **Cars:** every car available in split screen, or only the ones unlocked on this device? (There is no profile, so
   garage parts and paints would not apply either way.)
 - **Modes:** start with Single Race only? Battery battle would suit a couch well as a second mode.
-- **2 players:** top/bottom by default, with side-by-side as a setting — agreed?
 - **Other controllers:** let a seat be a keyboard or a gamepad plugged into the computer as well as a phone?
 - **Default steering:** tilt by default with touch as the fallback, or ask each player on their phone?
 - **Remembering names:** the phone could prefill the last name typed, kept only on that phone (`localStorage`). Fine,
