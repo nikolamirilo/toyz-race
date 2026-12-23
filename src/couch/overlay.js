@@ -177,10 +177,13 @@ export function createCouchOverlay(parent, o) {
       const cell = el('div', 'cc-cell');
       cell.style.cssText = px(r);
       cell.style.setProperty('--seat', x.color);
+      // no spare cell: the room bar sits at the bottom of the screen, the bottom row's content moves up out of its way
+      const under = !L.spare && r.y + r.h >= H() - 2;
+      if (under) cell.style.paddingBottom = 'calc(var(--u) * 7)';
       const tag = el('div', 'cc-tag', `Player ${x.index + 1}${x.name ? ' · ' + esc(x.name) : ''}`);
       cell.append(tag);
       if (!x.peer) {
-        const q = el('div', 'cc-qr', qrSvg(x.url, Math.round(Math.min(r.w * 0.5, r.h * 0.55))));
+        const q = el('div', 'cc-qr', qrSvg(x.url, Math.round(Math.min(r.w * 0.5, r.h * (under ? 0.44 : 0.55)))));
         q.dataset.url = x.url; // (the link in the code: tests open it like a phone would)
         cell.append(q, el('div', 'cc-hint', 'Scan with your phone’s camera to join'));
       } else if (!x.name) {
