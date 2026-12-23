@@ -405,13 +405,17 @@ function TrackPicker({ m, tracks, ti, gb }) {
   );
 }
 
-/** Little map of the track's centre line, start marked. */
+/** Little map of the track: the main loop and every alternate route (as on the race minimap), start marked. */
 function TrackMap({ t, mirror = false }) {
   if (!t.outline) return null;
   const [sx, sy] = t.outlineStart || [0, 0];
+  const alts = Array.isArray(t.outlineBranches) ? t.outlineBranches.filter((d) => typeof d === 'string' && d) : [];
   return (
     <svg className={cx('tr-td-map', mirror && 'mirror')} viewBox="0 0 100 100" aria-hidden="true" key={t.id}>
+      {/* outlines of every road first, then the fills, so a route joins the loop without a seam */}
+      {alts.map((d, i) => <path key={'bo' + i} d={d} className="bo" />)}
       <path d={t.outline} className="o" />
+      {alts.map((d, i) => <path key={'bf' + i} d={d} className="bf" />)}
       <path d={t.outline} className="f" />
       <path d={t.outline} className="d" />
       <circle cx={sx} cy={sy} r="5" className="s" />
