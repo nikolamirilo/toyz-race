@@ -1,15 +1,15 @@
 # Toyz Race — split screen with phones as controllers
 
-Status: **proposal, for discussion**. Nothing here is built yet.
+Status: **proposal, decisions made** (section 9). Nothing here is built yet.
 
 ## Summary
 
 One screen (a TV's browser, or a MacBook connected to the TV) runs the whole race. Up to 6 people play on it at once,
 each in their own part of the screen. Each player's phone is their controller: they scan a QR code on the TV, type a
-name, pick a car, and drive by tilting the phone like a steering wheel.
+name, pick a car, and drive with big on-screen arrows, an on-screen steering wheel, or by tilting the phone.
 
 A split-screen session is **local and temporary**. Names, seats and results live in the TV's memory and in the relay's
-memory for as long as the session lasts. Nothing goes to the database: no profiles, no leaderboard laps, no match
+memory for as long as the session lasts; each phone only remembers its own last name. Nothing goes to the database: no profiles, no leaderboard laps, no match
 history, no oil drops, no challenges.
 
 ## Contents
@@ -22,7 +22,7 @@ history, no oil drops, no challenges.
 6. [Changes in the code](#6-changes-in-the-code)
 7. [Risks](#7-risks)
 8. [Order of work](#8-order-of-work)
-9. [Decisions for you](#9-decisions-for-you)
+9. [Decisions made](#9-decisions-made)
 
 ## 1. How it feels to the players
 
@@ -34,7 +34,7 @@ history, no oil drops, no challenges.
    be during the race.
 4. Each player scans the QR code in their part of the screen. A web page opens on the phone (no app to install),
    and that phone belongs to that seat.
-5. The phone asks for a name and becomes a controller. On the TV, that seat's QR code is replaced by the player's
+5. The phone asks for a name (filled in with the last name used on that phone) and becomes a controller. On the TV, that seat's QR code is replaced by the player's
    name. Every player starts with **tilt off**, steering with the arrows; tilt is one tap away (see
    [The phone controller](#4-the-phone-controller)).
 6. Car choice: **all 16 cars**, whatever is unlocked on this device. The player's part of the TV shows a big car;
@@ -386,7 +386,18 @@ Ranked by how much they could hurt.
 
 Left out for now: **vibration**. iPhone browsers cannot vibrate at all, so it would only work on Android.
 
-## 9. Decisions for you
+## 9. Decisions made
 
-- **Remembering names:** the phone could prefill the last name typed, kept only on that phone (`localStorage`). Fine,
-  or nothing kept at all?
+Settled on 23 December 2026:
+
+- **Players**: picked on the TV (1–6), not counted from who joins; every seat has its own QR code.
+- **2 players**: split side by side.
+- **Mode**: a Single Race, exactly as in single player, only with people. No other modes for now.
+- **No bots**: only the people playing race.
+- **Cars**: all 16, in their stock look.
+- **Controllers**: phones only.
+- **Steering**: arrows by default, a switch to the wheel, tilt as an extra that starts off.
+- **Controller look**: themed in the colours of the player's car.
+- **Vibration**: left out for now.
+- **Names**: the phone remembers the last name typed and fills it in next time. It is kept only on that phone
+  (`localStorage`), never sent anywhere but the TV for the session.
