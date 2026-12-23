@@ -148,7 +148,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024, // the three.js game chunk is ~1 MB
         navigateFallback: 'index.html',
         // Never answer the multiplayer relay (ws upgrade on /mp, GET /mp/info) or the online API from the cache.
-        navigateFallbackDenylist: [/\/mp(\/|$)/, /\/api(\/|$)/],
+        // pad.html (the split-screen phone controller) is a page of its own, never the game's index.html.
+        navigateFallbackDenylist: [/\/mp(\/|$)/, /\/api(\/|$)/, /\/pad\.html$/],
         cleanupOutdatedCaches: true,
         // A new version installs in the background and WAITS: it takes over on the next launch, never mid-race.
         skipWaiting: false,
@@ -173,6 +174,15 @@ export default defineConfig({
       { find: /^three$/, replacement: fileURLToPath(new URL('./node_modules/three/build/three.webgpu.js', import.meta.url)) },
       { find: /^three-webgl$/, replacement: fileURLToPath(new URL('./node_modules/three/build/three.module.js', import.meta.url)) },
     ],
+  },
+  // two pages: the game, and the phone controller for split screen (docs/SPLIT-SCREEN.md)
+  build: {
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        pad: fileURLToPath(new URL('./pad.html', import.meta.url)),
+      },
+    },
   },
   server: { host: true, port: 5173, strictPort: true },
   preview: { host: true, port: 5173, strictPort: true },

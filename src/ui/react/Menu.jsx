@@ -78,6 +78,8 @@ function Main({ m, kit }) {
     m.arenas.length ? kit.button('battle', 'Battery Battle', 'Knock batteries off · last car running wins', () => m.pickMode('battle'), null, { icon: 'battle' }) : null,
     kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial'), null, { icon: 'tt' }),
     // Multiplayer needs the relay server: while offline it stays visible but cannot be selected.
+    // Split screen needs the relay too (the phones reach the screen through it)
+    MULTIPLAYER && kit.button('couch', 'Split screen', offline ? offNote : 'One screen · phones as controllers · 1–6', m.openCouch, null, { off: offline, skip: isOffline, icon: 'couch' }),
     MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? offNote : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline, icon: 'mp' }),
   ].filter(Boolean);
   const wide = [
@@ -405,13 +407,17 @@ function TrackPicker({ m, tracks, ti, gb }) {
   );
 }
 
-/** Little map of the track's centre line, start marked. */
+/** Little map of the track: the main loop and every alternate route (as on the race minimap), start marked. */
 function TrackMap({ t, mirror = false }) {
   if (!t.outline) return null;
   const [sx, sy] = t.outlineStart || [0, 0];
+  const alts = Array.isArray(t.outlineBranches) ? t.outlineBranches.filter((d) => typeof d === 'string' && d) : [];
   return (
     <svg className={cx('tr-td-map', mirror && 'mirror')} viewBox="0 0 100 100" aria-hidden="true" key={t.id}>
+      {/* outlines of every road first, then the fills, so a route joins the loop without a seam */}
+      {alts.map((d, i) => <path key={'bo' + i} d={d} className="bo" />)}
       <path d={t.outline} className="o" />
+      {alts.map((d, i) => <path key={'bf' + i} d={d} className="bf" />)}
       <path d={t.outline} className="f" />
       <path d={t.outline} className="d" />
       <circle cx={sx} cy={sy} r="5" className="s" />
@@ -443,7 +449,7 @@ function TrackSelect({ m, kit }) {
     kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); }, hidden: !need.laps }),
     kit.selector('opp', 'Opponents', { options: () => range(1, MAX_OPPONENTS), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: !need.opponents }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: !need.difficulty, cls: 'tr-diff' }),
-    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => sel.conditions || 'random', set: (v) => { sel.conditions = v; m.store.saveSel(); }, hidden: arena }),
+    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => sel.conditions || 'random', set: (v) => { sel.conditions = v; m.store.saveSel(); m.emitPreview(); }, hidden: arena }),
     // mirror mode: every turn goes the other way (own leaderboards); locked until driver level 10
     kit.selector('mirror', 'Mirror', {
       options: () => (mirror.open ? [{ value: false, label: 'Off' }, { value: true, label: 'On' }] : [{ value: false, label: 'Locked' }]),
@@ -545,7 +551,6 @@ function Options({ m, kit, bump }) {
   const touch = isTouch();
   const set = (key) => (v) => { settings[key] = v; m.emitSettings(); };
   const onOff = () => [{ value: false, label: 'Off' }, { value: true, label: 'On' }];
-  const touchOnly = (it) => { it.skip = () => !isTouch(); return it; };
   const pwa = useSyncExternalStore(pwaStore.subscribe, pwaStore.get, pwaStore.get);
   const items = [
     kit.slider('master', 'Master volume', { get: () => settings.masterVolume, set: set('masterVolume') }),
@@ -570,7 +575,6 @@ function Options({ m, kit, bump }) {
     kit.selector('motion', 'Speed effects', { options: onOff, get: () => store.getSettings().motionFx, set: (v) => set('motionFx')(!!v) }),
     kit.selector('ghost', 'Time trial ghost', { options: onOff, get: () => store.getSettings().ghost, set: (v) => set('ghost')(!!v) }),
     kit.selector('haptics', 'Vibration', { options: onOff, get: () => store.getSettings().haptics, set: (v) => set('haptics')(!!v) }),
-    touchOnly(kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' })),
     // an online build has one name, unique on the server: it is set on its own screen, where the server can say if it is free
     onlineNames(m)
       ? kit.action('name', 'Driver name', { value: m.online.profile ? m.online.profile.name : 'Choose…', act: () => m.openProfile('options') })
@@ -616,13 +620,12 @@ const KEY_ROWS = [
 ];
 const TOUCH_ROWS = [
   [['◀', '▶'], 'Steer — slide your left thumb; Options has buttons, slider or tilt steering'],
-  [['GAS', 'BRAKE'], 'Accelerate, brake / reverse'],
+  [['BRAKE'], 'The car accelerates by itself; hold Brake to slow down or reverse'],
   [['DRIFT'], 'Drift — hold it through a corner to charge a boost (blue, orange, pink)'],
   [['TRICK'], 'In the air the Drift button does tricks: hold it and steer, land straight'],
   [['ITEM'], 'Use the item you are holding (or tap the item slot)'],
   [['POWER'], 'Signature power — glows when the style meter is full'],
   [['❚❚', '/', '◉', '/', '↺'], 'Pause, change camera, reset car to the track'],
-  [null, '“Auto accelerate” in Options drives for you; hold the gas just before GO for a rocket start'],
 ];
 
 function Controls({ m, kit }) {

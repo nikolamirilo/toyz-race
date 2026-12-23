@@ -94,12 +94,24 @@ function byBattle(a, b) {
   return b.batteries - a.batteries || b.zaps - a.zaps || a.index - b.index;
 }
 
+/**
+ * The controls a person's car reads this step. `pc` is one set (the player) or, in split screen, one per seat.
+ * @param {any} pc  @param {any} st  @param {any} pst
+ */
+function seatControls(pc, st, pst) {
+  if (!pc) return null;
+  if (Array.isArray(pc)) return st.seat != null ? pc[st.seat] || null : st === pst ? pc[0] || null : null;
+  return st === pst ? pc : null;
+}
+
 export class RaceCore {
   /**
    * @param {import('../types/contracts.js').RaceOptions} opts { scene, track, playerCarId, playerName, laps, opponents, difficulty, mode }
    *   extras: random (rng fn), autopilot (bool: AI drives the player car from the start — attract mode),
    *           playerGridSlot (number, default last occupied slot; 0 in time trial),
    *           items (false: no pickup crates), playerBuild (parts fitted in the garage, src/cars/tuning.js)
+   *   split screen (docs/SPLIT-SCREEN.md): seats: [{ name, carId }] — several people on this one machine, seat 0 is
+   *           `race.player`; update() then takes one set of controls per seat (an array). A plain race only.
    *   multiplayer (CONTRACT-NET.md): net: { role: 'host', localId, remotes: [{ id, name, carId, build? }] }
    *                                  net: { role: 'client', localId, roster }   (roster = host's getRoster())
    * @param {import('../types/contracts.js').RaceDeps} deps { Car, AIDriver, CARS, resolveCarCollisions }
@@ -163,10 +175,16 @@ export class RaceCore {
     const remotes = netCfg && netCfg.role === 'host' && Array.isArray(netCfg.remotes)
       ? netCfg.remotes.filter((r) => r && r.id != null && r.id !== netCfg.localId).slice(0, 7) : [];
     const solo = this.mode === 'timetrial' || this.mode === 'stunt';
+    // split screen: the other people at this screen (seat 0 is the player); never with a network race
+    const couchSeats = !netCfg && Array.isArray(opts.seats) && opts.seats.length > 1 && this.mode === 'race'
+      ? opts.seats.slice(1, 6).filter((x) => x && typeof x === 'object') : [];
+    /** split screen: the seats' states in seat order (seat 0 = the player); null in every other race */
+    this.seats = null;
+    const extraHumans = Math.max(remotes.length, couchSeats.length);
     // elimination wants a field: a full grid unless a size is asked for
     const wantOpp = this.mode === 'elimination' || this.mode === 'battle' ? (opts.opponents == null ? 7 : Math.max(1, opponents | 0)) : opponents | 0;
     const nOpp = solo ? 0
-      : Math.min(MAX_CARS - 1, Math.max(0, wantOpp, remotes.length), Math.max(0, grid.length - 1, remotes.length));
+      : Math.min(MAX_CARS - 1, Math.max(0, wantOpp, extraHumans), Math.max(0, grid.length - 1, extraHumans));
     const total = nOpp + 1;
 
     // --- feature switches
@@ -240,6 +258,26 @@ export class RaceCore {
         this._net.addRemote(st);
       }
     }
+    if (couchSeats.length) {
+      this._pst.seat = 0;
+      this.seats = [this._pst];
+      const colors = new Set([String(player.color || '').toLowerCase()]);
+      couchSeats.forEach((x, i) => {
+        if (this.states.length > nOpp) return; // (a track with fewer grid slots than people)
+        const cid = defs.some((c) => c.id === x.carId) ? x.carId : defs[0].id;
+        const def = defs.find((c) => c.id === cid);
+        // two people in the same model: the later one gets another colour, so the cars can be told apart
+        let color;
+        if (colors.has(String(def.color || '').toLowerCase())) color = ALT_COLORS.find((c) => !colors.has(c)) || undefined;
+        const car = new Car(cid, { name: String(x.name || `Player ${i + 2}`).slice(0, 24), isPlayer: true, color });
+        colors.add(String(car.color || color || def.color || '').toLowerCase());
+        taken.add(cid);
+        const st = this._addCar(car, null);
+        st.human = true;
+        st.seat = i + 1;
+        this.seats.push(st);
+      });
+    }
     const nBots = nOpp - (this.states.length - 1);
 
     let pool = shuffle(defs.filter((c) => !taken.has(c.id)).map((c) => c.id), rnd);
@@ -266,14 +304,15 @@ export class RaceCore {
     // --- grid: opponents fill the slots the player does not use, in order
     //     (multiplayer: bots in front, the humans share the back rows in random order)
     let slot = 0;
-    if (this.netRole === 'host') {
+    const mixed = this.netRole === 'host' || !!this.seats;
+    if (mixed) {
       const order = this.states.filter((st) => !st.human).concat(shuffle(this.states.filter((st) => st.human), rnd));
       order.forEach((st, s) => { st.gridSlot = s; });
     }
     for (let i = 0; i < this.states.length; i++) {
       const st = this.states[i];
       let s;
-      if (this.netRole === 'host') s = st.gridSlot;
+      if (mixed) s = st.gridSlot;
       else if (i === 0) s = playerSlot;
       else { if (slot === playerSlot) slot++; s = slot++; }
       st.gridSlot = s;
@@ -380,6 +419,7 @@ export class RaceCore {
       ox: 0, oy: 0, oz: 0, hoopCd: 0, hazCd: 0, nearIdx: -1, offTime: 0, jumpOk: false,
       eliminated: false, elimPos: 0, elimTime: null,
       // multiplayer
+      seat: null, prevFire: false, prevSpecial: false, // split screen: whose car (seat index) and its tap edges
       human: false, netId: null, pup: null, pupN: 0, tp: 0, wh: 0, px: 0, pz: 0, teleported: false, fireReq: 0, fireSeen: 0,
       specialReq: 0, specialSeen: 0, pwNetUntil: -1, blinkOk: -1,
     };
@@ -689,7 +729,8 @@ export class RaceCore {
   // ------------------------------------------------------------- update
   /**
    * @param {number} dt simulation step in s
-   * @param {import('../types/contracts.js').CarControls} pc the local player's controls
+   * @param {import('../types/contracts.js').CarControls | import('../types/contracts.js').CarControls[]} pc the local
+   *   player's controls; in split screen one set per seat (index = seat)
    */
   update(dt, pc) {
     if (this._disposed) return;
@@ -763,11 +804,14 @@ export class RaceCore {
           c.throttle *= powerTuning.blackout.aiSlow;
           c.steer = Math.max(-1, Math.min(1, (c.steer || 0) + Math.sin(this.time * 5.3 + i) * 0.18));
         }
-      } else if (pc && st === pst) {
-        const c = st.car.controls;
-        c.throttle = +pc.throttle || 0;
-        c.steer = +pc.steer || 0;
-        c.handbrake = !!pc.handbrake;
+      } else if (pc && (st === pst || st.seat != null)) {
+        const own = seatControls(pc, st, pst);
+        if (own) {
+          const c = st.car.controls;
+          c.throttle = +own.throttle || 0;
+          c.steer = +own.steer || 0;
+          c.handbrake = !!own.handbrake;
+        }
       }
       if (st.burnout > 0 && !st.pup) this._burnout(st, dt);
     }
@@ -793,12 +837,24 @@ export class RaceCore {
     if (impact > CRASH_THRESHOLD) this._carImpact(impact);
 
     // --- items + signature powers
-    const fire = !!(pc && pc.fire);
+    if (this.seats) {
+      for (let i = 0; i < this.seats.length; i++) {
+        const st = this.seats[i], own = seatControls(pc, st, pst);
+        const f = !!(own && own.fire), sp = !!(own && own.special);
+        if (f && !st.prevFire && !st.ai && !st.finished) this._fire(st);
+        if (sp && !st.prevSpecial && !st.ai) this._special(st);
+        st.prevFire = f;
+        st.prevSpecial = sp;
+      }
+    } else {
+    const p0 = seatControls(pc, pst, pst);
+    const fire = !!(p0 && p0.fire);
     if (fire && !this._prevFire && !pst.ai && !pst.finished) this._fire(pst);
     this._prevFire = fire;
-    const special = !!(pc && pc.special);
+    const special = !!(p0 && p0.special);
     if (special && !this._prevSpecial && !pst.ai) this._special(pst);
     this._prevSpecial = special;
+    }
     for (let i = 0; i < S.length; i++) {
       const st = S[i];
       if (st.eliminated) continue;
@@ -825,6 +881,7 @@ export class RaceCore {
       if (this._overTimer <= 0) {
         this._raceOverFired = true;
         this._final = this._buildStandings(true);
+        if (this.seats) for (const st of this.seats) if (!st.ai && !st.eliminated) st.ai = this._driver(st.car, { skill: 0.55 });
         if (net) {
           this._goAutopilot();       // the host may not have finished when the time ran out
           net.sendFinal(this._final);
@@ -886,6 +943,29 @@ export class RaceCore {
     st.teleported = dx * dx + dz * dz > lim * lim;
     if (st.teleported) st.tp = (st.tp + 1) & 15;
     st.px = car.pos.x; st.pz = car.pos.z;
+  }
+
+  /**
+   * split screen: a person crossed the line. Their car drives itself on; the race is over shortly after the last one
+   * is home, or MP_OVER_TIMEOUT after the first (as in a network race), so nobody waits for ever.
+   */
+  _seatFinish(st) {
+    if (!st.ai && !st.pup && !st.eliminated) st.ai = this._driver(st.car, { skill: 0.55 });
+    const p = st.car.pos;
+    this.fx.burst(p.x, p.y + 1, p.z, 60, 14, 1.1, 0.6, 0.1, 1.0, 0.85, 0.3, 1, 9, 0.8, 0.9, this.random);
+    const S = this.seats;
+    let done = 0;
+    for (let i = 0; i < S.length; i++) if (S[i].finished) done++;
+    if (done >= S.length) {
+      this.state = 'finished';
+      this._overTimer = this._overTimer < 0 ? RACE_OVER_DELAY : Math.min(this._overTimer, RACE_OVER_DELAY);
+    } else if (this._overTimer < 0) this._overTimer = MP_OVER_TIMEOUT;
+  }
+
+  /** split screen: the seat (0…5) whose car this is, or -1 (always -1 outside split screen) */
+  seatOf(car) {
+    const st = this._byCar.get(car);
+    return st && st.seat != null ? st.seat : -1;
   }
 
   /** the local player's car drives itself from now on (finished / race over) */
@@ -1028,7 +1108,8 @@ export class RaceCore {
     st.item = null;
     st.wrongWay = false;
     this._emit('finish', car, this._finishedCount);
-    if (st === this._pst) {
+    if (this.seats && st.seat != null) this._seatFinish(st);
+    else if (st === this._pst) {
       this._finishFx(st);
       if (!this._net) this._overTimer = RACE_OVER_DELAY;
     }
@@ -1190,9 +1271,12 @@ export class RaceCore {
   // ------------------------------------------------------------- earned boosts (CONTRACT-FEEL 3.2)
   /** rocket start: remember when the player put the throttle down during the countdown */
   _startWatch(pc) {
-    const st = this._pst;
-    if (st.ai || st.pup) return;
-    if (pc && +pc.throttle > 0.5) { if (st.thrDown < 0) st.thrDown = this._cd; } else st.thrDown = -1;
+    const list = this.seats || [this._pst];
+    for (let i = 0; i < list.length; i++) {
+      const st = list[i], own = seatControls(pc, st, this._pst);
+      if (st.ai || st.pup) continue;
+      if (own && +own.throttle > 0.5) { if (st.thrDown < 0) st.thrDown = this._cd; } else st.thrDown = -1;
+    }
   }
 
   /** GO: hand out the start boosts (the player by timing, the AI by a skill roll) */

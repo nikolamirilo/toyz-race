@@ -1,9 +1,13 @@
 // Toyz Race — dirt on the cars: mud, sand and soot build up over a race (surfaces, shortcuts, rain, hits) and stay
 // on the player's car until it is washed in the garage.
 //
-// A see-through coat over the car's paint: the paint geometry again (shared, no copy) with its own node material,
-// whose opacity is a noise mask that grows with the amount of dirt (mud clings low on the body first). The coat is
-// only added once a car is dirty, so a clean car costs nothing.
+// A see-through coat over the car's paint: the paint geometry again (shared, no copy) with a node material whose
+// opacity is a noise mask that grows with the amount of dirt (mud clings low on the body first). Every coat shares
+// ONE material: the amounts and the body's height range are per-object uniforms, read from the coat mesh when it is
+// drawn, so all cars run the same shader and it is compiled once. A race gives every car its coat at the start
+// (prepareDirt, hidden but warmed in the countdown): a car getting dirty mid-race then shows an object whose shader
+// is already on the GPU, instead of building and compiling one on the spot (that was a freeze of up to a second when
+// the rain dirtied the whole field at once). A clean car's coat stays hidden and costs nothing.
 import * as THREE from 'three/webgpu';
 import { uniform, positionLocal, mx_noise_float, vec3, float, smoothstep, clamp, mix } from 'three/tsl';
 
@@ -13,15 +17,24 @@ const KEY = 'toyzrace.dirt.v1';
 
 const clamp01 = (v) => (v > 1 ? 1 : v > 0 ? v : 0);
 
-function coatMaterial(u, yMin, yMax) {
+/** the dirt state of the coat mesh being drawn (its own, set in ensureCoat) */
+const coatState = (object) => (object && object.userData && object.userData.dirtState) || null;
+
+let COAT = null;
+function coatMaterial() {
+  if (COAT) return COAT;
   const m = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, roughness: 1, metalness: 0 });
+  m.name = 'dirt-coat';
   m.polygonOffset = true;
   m.polygonOffsetFactor = -2;
   m.polygonOffsetUnits = -2;
+  const per = (fn) => uniform(0).onObjectUpdate(({ object }) => { const s = coatState(object); return s ? fn(s) : 0; });
+  const u = { mud: per((s) => s.mud), sand: per((s) => s.sand), soot: per((s) => s.soot) };
+  const yMin = per((s) => s.yMin), ySpan = per((s) => s.ySpan);
   const p = positionLocal;
   const total = clamp(u.mud.add(u.sand).add(u.soot), 0, 1);
   // how low on the body: 1 at the sills, 0 at the roof (mud and sand gather low first)
-  const low = float(1).sub(clamp(p.y.sub(yMin).div(Math.max(0.2, yMax - yMin)), 0, 1));
+  const low = float(1).sub(clamp(p.y.sub(yMin).div(ySpan), 0, 1));
   const grit = u.mud.add(u.sand).div(total.add(0.001));
   // the cars are about one unit long: blotches a hand wide, then grit and specks inside them
   const n = mx_noise_float(p.mul(7.5)).mul(0.5).add(0.5)
@@ -29,20 +42,21 @@ function coatMaterial(u, yMin, yMax) {
     .add(mx_noise_float(p.mul(55)).mul(0.1));
   // low on the body fills first; the roof only gets dirty on a very dirty car
   const reach = total.mul(0.62).add(low.mul(low).mul(total).mul(grit.mul(0.5).add(0.25)));
-  m.opacityNode = smoothstep(float(1).sub(reach), float(1.1).sub(reach), n).mul(0.94);
+  // (no specks at all on a clean car: the coat is drawn clean once, in the warm-up)
+  m.opacityNode = smoothstep(float(1).sub(reach), float(1.1).sub(reach), n).mul(0.94).mul(smoothstep(0.004, 0.02, total));
   const sum = total.add(0.001);
   const base = vec3(COLORS.mud.r, COLORS.mud.g, COLORS.mud.b).mul(u.mud)
     .add(vec3(COLORS.sand.r, COLORS.sand.g, COLORS.sand.b).mul(u.sand))
     .add(vec3(COLORS.soot.r, COLORS.soot.g, COLORS.soot.b).mul(u.soot)).div(sum);
   m.colorNode = mix(base.mul(0.75), base.mul(1.15), mx_noise_float(p.mul(5.3)).mul(0.5).add(0.5));
-  return m;
+  return (COAT = m);
 }
 
 /** the dirt state of a car mesh (createCarMesh), created on first use */
 function stateOf(group) {
   if (!group || !group.userData || group.userData.ghost) return null;
   let s = group.userData.dirt;
-  if (!s) s = group.userData.dirt = { mud: 0, sand: 0, soot: 0, mesh: null, u: null };
+  if (!s) s = group.userData.dirt = { mud: 0, sand: 0, soot: 0, mesh: null, yMin: 0, ySpan: 1 };
   return s;
 }
 
@@ -54,11 +68,15 @@ function ensureCoat(group, s) {
   const g = paint.geometry;
   if (!g.boundingBox) g.computeBoundingBox();
   const bb = g.boundingBox;
-  s.u = { mud: uniform(s.mud), sand: uniform(s.sand), soot: uniform(s.soot) };
-  const mesh = new THREE.Mesh(g, coatMaterial(s.u, bb.min.y, bb.max.y));
+  s.yMin = bb.min.y;
+  s.ySpan = Math.max(0.2, bb.max.y - bb.min.y);
+  const mesh = new THREE.Mesh(g, coatMaterial());
   mesh.name = 'dirt';
   mesh.renderOrder = 1;
-  mesh.userData.noDispose = true; // the geometry belongs to the paint mesh
+  mesh.userData.noDispose = true; // the geometry belongs to the paint mesh, the material is shared
+  mesh.userData.dirtState = s;
+  mesh.userData.warm = true; // drawn once by the warm-up (core/graphics.js precompile) while hidden
+  mesh.visible = false;
   body.add(mesh);
   s.mesh = mesh;
 }
@@ -68,7 +86,17 @@ function sync(group, s) {
   if (total > 0.02) ensureCoat(group, s);
   if (!s.mesh) return;
   s.mesh.visible = total > 0.02;
-  s.u.mud.value = s.mud; s.u.sand.value = s.sand; s.u.soot.value = s.soot;
+}
+
+/**
+ * Gives a car its (hidden) coat now, so the shader is built and drawn in the warm-up before the race, not the moment
+ * the car first gets dirty. Call for every car of a race before gfx.precompile().
+ */
+export function prepareDirt(group) {
+  const s = stateOf(group);
+  if (!s) return;
+  ensureCoat(group, s);
+  sync(group, s);
 }
 
 /** adds `amount` (0..1) of one kind of dirt to a car mesh; the three kinds together top out at 1 */

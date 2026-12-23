@@ -1429,8 +1429,7 @@ export function createCarMesh(carId, colorOverride, accentOverride, opts) {
     if (ghost) for (const m of group.userData.materials) m.dispose();
     else tailMat.dispose();
     for (const m of ownMats) m.dispose();
-    const coat = /** @type {any} */ (body.getObjectByName('dirt')); // (cars/dirt.js: shares the paint geometry, owns its material)
-    if (coat) coat.material.dispose();
+    // (the dirt coat, cars/dirt.js, shares the paint geometry and one material with every other car's: both kept)
   };
   return group;
 }

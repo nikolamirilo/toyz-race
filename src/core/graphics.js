@@ -108,6 +108,35 @@ export function createGraphics(renderer, scene, camera) {
     pipeline = new THREE.RenderPipeline(renderer, graded);
   }
 
+  const _clear = new THREE.Color();
+  const _size = new THREE.Vector2();
+  /** a frame starts: after precompile(), this frame is drawn with culling off (the objects it unculled come back) */
+  function beginFrame() {
+    if (!compileWanted) return null;
+    compileWanted = false;
+    const unculled = [], shown = [];
+    // Objects that are hidden now but may appear later (a car's dirt coat, the speed lines...) say so with
+    // `userData.warm`: they are drawn in this frame too, so their first showing mid-race compiles nothing. They
+    // are made to draw nothing in that state (clean coat, black additive lines). (Their parents must be visible.)
+    scene.traverse((o) => {
+      if (!o.visible && o.userData.warm) { o.visible = true; shown.push(o); }
+      if (o.frustumCulled && o.visible) { o.frustumCulled = false; unculled.push(o); }
+    });
+    return { unculled, shown };
+  }
+  function endFrame(f) {
+    if (f) {
+      for (const o of f.unculled) o.frustumCulled = true;
+      for (const o of f.shown) o.visible = false;
+    }
+    for (let i = warming.length - 1; i >= 0; i--) {
+      const w = warming[i];
+      if (--w.frames > 0) continue;
+      scene.remove(w.group);
+      warming.splice(i, 1);
+    }
+  }
+
   return {
     /** Once `renderer.init()` has resolved: soft image-based lighting, so paint, glass and glossy floors reflect. */
     init() {
@@ -170,21 +199,52 @@ export function createGraphics(renderer, scene, camera) {
      */
     precompile() { compileWanted = true; },
     render(dt) {
-      let unculled = null;
-      if (compileWanted) {
-        compileWanted = false;
-        unculled = [];
-        scene.traverse((o) => { if (o.frustumCulled && o.visible) { o.frustumCulled = false; unculled.push(o); } });
-      }
+      const unculled = beginFrame();
       if (pipeline) pipeline.render();
       else renderer.render(scene, camera);
-      if (unculled) for (const o of unculled) o.frustumCulled = true;
-      for (let i = warming.length - 1; i >= 0; i--) {
-        const w = warming[i];
-        if (--w.frames > 0) continue;
-        scene.remove(w.group);
-        warming.splice(i, 1);
+      endFrame(unculled);
+    },
+    /**
+     * Split screen (docs/SPLIT-SCREEN.md): draw the scene once per view, each with its own camera, into its own part of
+     * the canvas (x / y from the top left, CSS pixels). Plain rendering, no post-processing: every view costs a full
+     * pass over the scene, so the picture effects are what gives. `before(i)` runs just before view i is drawn (the
+     * sun's shadow and the rain follow that view's car).
+     * @param {{ camera: THREE.Camera, x: number, y: number, w: number, h: number }[]} views
+     * @param {(i: number) => void} [before]
+     */
+    renderViews(views, before) {
+      const unculled = beginFrame();
+      const bg = /** @type {any} */ (scene.background);
+      const flat = !!(bg && bg.isColor);
+      const autoClear = renderer.autoClear;
+      renderer.getClearColor(_clear);
+      const alpha = renderer.getClearAlpha();
+      // A colour background clears the whole canvas on every draw (WebGPU clears a pass in full, whatever the
+      // scissor): clear once in that colour, then draw the views without clearing.
+      if (flat) renderer.setClearColor(bg, 1);
+      renderer.setScissorTest(false);
+      renderer.getSize(_size);
+      renderer.setViewport(0, 0, _size.x, _size.y);
+      renderer.clear();
+      renderer.autoClear = false;
+      if (flat) scene.background = null;
+      renderer.setScissorTest(true);
+      try {
+        for (let i = 0; i < views.length; i++) {
+          const v = views[i];
+          if (before) before(i);
+          renderer.setViewport(v.x, v.y, v.w, v.h);
+          renderer.setScissor(v.x, v.y, v.w, v.h);
+          renderer.render(scene, v.camera);
+        }
+      } finally {
+        if (flat) scene.background = bg;
+        renderer.autoClear = autoClear;
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, _size.x, _size.y);
+        renderer.setClearColor(_clear, alpha);
       }
+      endFrame(unculled);
     },
   };
 }

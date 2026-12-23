@@ -424,3 +424,4 @@ npm --prefix cloud run check
 | [docs/MODELS.md](docs/MODELS.md) | Blender → glTF model pipeline, scale and budgets |
 | [cloud/README.md](cloud/README.md) | Deploying and running the Cloudflare relay (alternative setup) |
 | [docs/DATABASE.md](docs/DATABASE.md) | Online features on PostgreSQL: profiles, leaderboards, oil drops, garage, match history, cloud save; setup on Coolify |
+| [docs/SPLIT-SCREEN.md](docs/SPLIT-SCREEN.md) | Proposal: split screen on one TV for 1–6 players, with phones as tilt controllers |

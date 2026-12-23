@@ -1527,5 +1527,56 @@ section('feel: new modes on the real modules');
   }
 }
 
+// ------------------------------------------------------------------ split screen: several seats on one machine
+section('split screen: seats');
+{
+  const scene = new THREE.Scene();
+  const track = mocks.makeMockTrack();
+  const seats = [{ name: 'Ann', carId: 'mock0' }, { name: 'Ben', carId: 'mock1' }, { name: 'Cat', carId: 'mock0' }];
+  const race = new RaceCore({ scene, track, playerCarId: 'mock0', playerName: 'Ann', laps: 1, opponents: 0, mode: 'race', seats }, mocks.deps);
+  ok(race.cars.length === 3 && race.seats && race.seats.length === 3, 'three seats, no bots (' + race.cars.length + ' cars)');
+  ok(race.seats[0].car === race.player && race.seats.map((st) => st.seat).join() === '0,1,2', 'seat 0 is the player, seats in order');
+  ok(race.seats.every((st) => st.human && !st.ai), 'every seat is a human without AI');
+  ok(race.cars[2].name === 'Cat' && race.cars[2].color !== race.cars[0].color, 'the same model twice gets another colour');
+  ok(race.seatOf(race.cars[1]) === 1 && race.seatOf({}) === -1, 'seatOf');
+  ok(new Set(race.states.map((st) => st.gridSlot)).size === 3, 'distinct grid slots');
+  runCountdown(race);
+  // per-seat controls reach their own car only
+  const pc = [{ throttle: 0, steer: 0 }, { throttle: 1, steer: 0.5, handbrake: true }, { throttle: -1, steer: -1 }];
+  race.update(DT, pc);
+  const c = race.cars.map((x) => x.controls);
+  ok(c[0].throttle === 0 && c[1].throttle === 1 && c[1].steer === 0.5 && c[1].handbrake === true && c[2].throttle === -1 && c[2].steer === -1,
+    'each seat drives its own car');
+  // item taps per seat (edges): seat 2 fires once while holding
+  let fired = [];
+  race.on('fire', (car) => fired.push(race.seatOf(car)));
+  race.seats[2].item = ITEMS[0];
+  for (let i = 0; i < 5; i++) race.update(DT, [{}, {}, { fire: true }]);
+  ok(fired.length === 1 && fired[0] === 2, 'seat 2 used its item once (' + fired + ')');
+  ok(!fired.includes(0) && !fired.includes(1), 'nobody else fired');
+  // finishing: the first one home does not end the race, the last one does
+  let over = null; race.on('raceOver', (x) => (over = x));
+  const drive = (who, secs) => { for (let i = 0; i < secs * 60; i++) { for (const k of who) race.cars[k].script = { speed: 60 }; race.update(DT, [{}, {}, {}]); } };
+  race.cars.forEach((x) => (x.script = { speed: 0 }));
+  drive([0], track.length / 60 + 3);
+  ok(race.seats[0].finished && race.seats[0].ai && race.state !== 'finished' && !over, 'seat 0 home: autopilot, the race goes on');
+  race.cars[0].script = { speed: 0 };
+  drive([1, 2], track.length / 60 + 3);
+  for (let i = 0; i < 300 && !over; i++) race.update(DT, [{}, {}, {}]);
+  ok(race.seats.every((st) => st.finished) && race.state === 'finished' && over && over.length === 3, 'all seats home → race over');
+  race.dispose();
+}
+{
+  // no seats: the plain single-player race is unchanged (one player, controls as one object)
+  const scene = new THREE.Scene();
+  const track = mocks.makeMockTrack();
+  const race = new RaceCore({ scene, track, playerCarId: 'mock0', laps: 1, opponents: 2, mode: 'race', seats: [{ name: 'Solo', carId: 'mock0' }] }, mocks.deps);
+  ok(race.seats === null && race.cars.length === 3, 'one seat = a normal race');
+  runCountdown(race);
+  race.update(DT, { throttle: 1, steer: 0.25 });
+  ok(race.player.controls.throttle === 1 && race.player.controls.steer === 0.25, 'single controls object still works');
+  race.dispose();
+}
+
 console.log(`\n${failures ? 'FAILED' : 'ALL PASSED'} — ${checks - failures}/${checks} checks`);
 process.exit(failures ? 1 : 0);

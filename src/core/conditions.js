@@ -6,6 +6,12 @@
 //          the player's car), fireflies drifting about
 //   rain   grey sky and closer fog, a wet glossy road, falling rain around the camera, spray behind fast cars
 // On phones ('lite') there is less rain, fewer fireflies and no spot light.
+//
+// Smooth races: nothing here changes the scene's set of lights or materials once a race is going. The player's spot
+// light is made once (where it is used at all) and stays in the scene, dark, between night races: a light coming or
+// going (or a new light) rebuilds every material's shader. The fog is changed in place, not replaced. The rain, the
+// stars and the two particle systems are made once and reused, so a race (or the track screen's preview) adds the
+// same objects with the same materials every time, and they are drawn in the warm-up before the start.
 import * as THREE from 'three/webgpu';
 import { Particles } from '../race/particles.js';
 import { setHeadGlow } from '../cars/mesh.js';
@@ -51,18 +57,37 @@ function beamTexture() {
 
 export function createConditions(scene, opts = {}) {
   let kind = 'day';
-  let saved = null; // what apply() changed: { lights, materials, background, fog, env }
+  let applied = null; // the track the look is on
+  let saved = null; // what apply() changed: { lights, materials, background, fog: { o, near, far, density, color } | null, ownFog, env }
   const extras = []; // objects added for the race (stars, rain, particles)
-  const beams = []; // { mesh, car }
-  let spot = null;
-  let beamTex = null, beamMat = null;
+  const beams = []; // { mesh, parent }
+  let beamTex = null, beamMat = null, beamGeo = null;
   const lite = () => (opts.lite ? opts.lite() : false);
+  const bg = new THREE.Color();
+
+  // the player's headlamp spot light: only where it can be used (not on phones, which never get it), made now so
+  // it is in every shader from the first frame on, and dark (intensity 0) until a night race puts it on a car
+  let spot = null;
+  if (!lite()) {
+    spot = new THREE.SpotLight(0xfff0d0, 0, 34, 0.5, 0.6, 1.4);
+    spot.castShadow = false;
+    spot.name = 'night-spot';
+    spot.target.name = 'night-spot-target';
+    scene.add(spot, spot.target);
+  }
+  function parkSpot() {
+    if (!spot) return;
+    spot.intensity = 0;
+    if (spot.parent !== scene) { scene.add(spot); scene.add(spot.target); }
+    spot.position.set(0, -50, 0);
+    spot.target.position.set(0, -60, 0);
+  }
 
   // ---- rain streaks: short lines around the camera, falling and wrapping
   let rain = null;
-  const RAIN_BOX = 46, RAIN_TOP = 26, RAIN_LEN = 1.3, RAIN_SPEED = 30;
-  function makeRain(n) {
-    const pos = new Float32Array(n * 6);
+  const RAIN_BOX = 46, RAIN_TOP = 26, RAIN_LEN = 1.3, RAIN_SPEED = 30, RAIN_MAX = 1100;
+  function makeRain() {
+    const pos = new Float32Array(RAIN_MAX * 6);
     const geo = new THREE.BufferGeometry();
     const attr = new THREE.BufferAttribute(pos, 3);
     attr.setUsage(THREE.DynamicDrawUsage);
@@ -72,40 +97,58 @@ export function createConditions(scene, opts = {}) {
     lines.frustumCulled = false;
     lines.renderOrder = 9;
     lines.name = 'rain';
-    const drops = new Float32Array(n * 3); // offsets x, y, z from the box corner
-    for (let i = 0; i < n; i++) { drops[i * 3] = Math.random() * RAIN_BOX; drops[i * 3 + 1] = Math.random() * RAIN_TOP; drops[i * 3 + 2] = Math.random() * RAIN_BOX; }
-    return { lines, pos, attr, drops, n };
+    const drops = new Float32Array(RAIN_MAX * 3); // offsets x, y, z from the box corner
+    for (let i = 0; i < RAIN_MAX; i++) { drops[i * 3] = Math.random() * RAIN_BOX; drops[i * 3 + 1] = Math.random() * RAIN_TOP; drops[i * 3 + 2] = Math.random() * RAIN_BOX; }
+    return { lines, geo, pos, attr, drops, n: RAIN_MAX };
   }
 
-  // ---- particles: fireflies (additive glow) and road spray / splashes (soft white)
-  let glow = null, mist = null;
+  // ---- particles: fireflies (additive glow) and road spray / splashes (soft white); made once, emptied per race
+  let glowPS = null, mistPS = null;
+  let glow = null, mist = null; // the ones in use (null when the look has none)
   let fireflyT = 0, splashT = 0;
+  function particles(ps, n, additive) {
+    if (!ps) {
+      ps = new Particles(n, additive);
+      ps.points.userData.warm = true; // empty (hidden) at the start: drawn once in the warm-up all the same
+    }
+    ps.count = 0;
+    ps.points.count = 0;
+    ps.points.visible = false;
+    return ps;
+  }
 
   function addExtra(o) { scene.add(o); extras.push(o); return o; }
 
+  // ---- stars: one dome of points, moved over the track that has the night
+  let starPts = null;
   function stars(track) {
     const n = 900, R = 560;
-    const pos = new Float32Array(n * 3);
-    const c = track.center || new THREE.Vector3();
+    if (!starPts) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      starPts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, fog: false, depthWrite: false }));
+      starPts.name = 'stars';
+      starPts.renderOrder = -9;
+      starPts.frustumCulled = false;
+    }
+    const attr = starPts.geometry.attributes.position, pos = attr.array;
+    const c = track.center || { x: 0, z: 0 };
     for (let i = 0; i < n; i++) {
       const u = Math.random() * Math.PI * 2, v = 0.08 + Math.random() * 0.9;
       const y = v * R, r = Math.sqrt(R * R - y * y);
       pos[i * 3] = c.x + Math.cos(u) * r; pos[i * 3 + 1] = y - 20; pos[i * 3 + 2] = c.z + Math.sin(u) * r;
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const p = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, fog: false, depthWrite: false }));
-    p.name = 'stars';
-    p.renderOrder = -9;
-    return p;
+    attr.needsUpdate = true;
+    return starPts;
   }
 
   function apply(track, next, race) {
     clear();
     kind = CONDITIONS.includes(next) ? next : 'day';
+    applied = track || null;
     if (kind === 'day' || !track) return;
     const L = LOOK[kind];
-    saved = { lights: [], materials: new Map(), background: scene.background, fog: scene.fog, env: scene.environmentIntensity };
+    saved = { lights: [], materials: new Map(), background: scene.background, fog: null, ownFog: null, env: scene.environmentIntensity };
     // lights of the track: hemisphere, ambient, the sun
     track.group.traverse((o) => {
       if (!o.isLight) return;
@@ -138,30 +181,39 @@ export function createConditions(scene, opts = {}) {
       }
       if (o.name === 'ground' && kind === 'night' && keep(o.material, ['color'])) o.material.color.multiplyScalar(0.8);
     });
-    scene.background = new THREE.Color(L.background);
+    scene.background = bg.setHex(L.background);
+    // the fog: the track's own one is changed in place (a new fog object would rebuild every shader)
     const f = scene.fog;
-    if (f && f.isFog) scene.fog = new THREE.Fog(L.fog, f.near * L.fogFar, f.far * L.fogFar);
-    else if (f && f.isFogExp2) scene.fog = new THREE.FogExp2(L.fog, f.density / L.fogFar);
-    else scene.fog = new THREE.Fog(L.fog, 60, 420);
+    if (f && (f.isFog || f.isFogExp2)) {
+      saved.fog = { o: f, near: f.near, far: f.far, density: f.density, color: f.color.clone() };
+      f.color.setHex(L.fog);
+      if (f.isFog) { f.near *= L.fogFar; f.far *= L.fogFar; } else f.density /= L.fogFar;
+    } else {
+      saved.ownFog = { prev: f };
+      scene.fog = new THREE.Fog(L.fog, 60, 420);
+    }
     scene.environmentIntensity = L.env;
     setHeadGlow(L.head);
 
     if (kind === 'night') {
       addExtra(stars(track));
-      glow = new Particles(lite() ? 60 : 160, true);
+      glow = glowPS = particles(glowPS, 160, true);
       addExtra(glow.points);
       // headlamp beams: a soft light pool on the road ahead of every car
       if (!beamTex) beamTex = beamTexture();
       if (!beamMat) beamMat = new THREE.MeshBasicMaterial({ map: beamTex, color: 0xfff1d6, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, fog: false });
       if (race) for (const c of race.cars) addBeam(c, c === race.player);
     } else {
-      rain = makeRain(lite() ? 420 : 1100);
+      if (!rain) rain = makeRain();
+      rain.n = lite() ? 420 : RAIN_MAX;
+      rain.geo.setDrawRange(0, rain.n * 2);
       addExtra(rain.lines);
-      mist = new Particles(lite() ? 160 : 420, false);
+      mist = mistPS = particles(mistPS, 420, false);
       addExtra(mist.points);
     }
   }
 
+  const BEAM_LEN = 9, BEAM_W = 4.2;
   function addBeam(car, player) {
     const root = car && car.mesh;
     if (!root || !beamMat) return;
@@ -169,10 +221,13 @@ export function createConditions(scene, opts = {}) {
     const g = paint && paint.geometry;
     if (g && !g.boundingBox) g.computeBoundingBox();
     const front = g ? g.boundingBox.max.z : 1;
-    const len = 9, w = 4.2;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, len), beamMat);
-    m.geometry.rotateX(-Math.PI / 2);
-    m.geometry.rotateY(Math.PI); // texture v = 0 at the car
+    const len = BEAM_LEN;
+    if (!beamGeo) {
+      beamGeo = new THREE.PlaneGeometry(BEAM_W, BEAM_LEN);
+      beamGeo.rotateX(-Math.PI / 2);
+      beamGeo.rotateY(Math.PI); // texture v = 0 at the car
+    }
+    const m = new THREE.Mesh(beamGeo, beamMat);
     m.name = 'beam';
     m.renderOrder = 3;
     // on the contact shadow (it follows the ground under the car), just in front of the nose
@@ -184,28 +239,24 @@ export function createConditions(scene, opts = {}) {
       blob.add(m);
     } else { m.position.set(0, 0.05, nose + len / 2); root.add(m); }
     beams.push({ mesh: m, parent: m.parent });
-    if (player && !lite() && !spot) {
-      spot = new THREE.SpotLight(0xfff0d0, 14, 34, 0.5, 0.6, 1.4);
+    if (player && !lite() && spot) {
+      // (the same light every night race: it only moves onto the car and lights up)
+      spot.intensity = 14;
       spot.position.set(0, 0.7, nose);
       spot.target.position.set(0, 0, nose + 14);
-      spot.castShadow = false;
       root.add(spot);
       root.add(spot.target);
     }
   }
 
   function clear() {
-    for (const o of extras) {
-      if (o.parent) o.parent.remove(o);
-      if (o.geometry && o.name !== '' && o.geometry.dispose) o.geometry.dispose();
-    }
+    for (const o of extras) if (o.parent) o.parent.remove(o);
     extras.length = 0;
-    if (glow) { glow.dispose(); glow = null; }
-    if (mist) { mist.dispose(); mist = null; }
-    if (rain) { rain.lines.material.dispose(); rain = null; }
-    for (const b of beams) { if (b.mesh.parent) b.mesh.parent.remove(b.mesh); b.mesh.geometry.dispose(); }
+    glow = null;
+    mist = null;
+    for (const b of beams) if (b.mesh.parent) b.mesh.parent.remove(b.mesh);
     beams.length = 0;
-    if (spot) { if (spot.parent) { spot.parent.remove(spot.target); spot.parent.remove(spot); } spot.dispose(); spot = null; }
+    parkSpot();
     if (saved) {
       for (const l of saved.lights) { l.o.intensity = l.intensity; l.o.color.copy(l.color); if (l.ground) l.o.groundColor.copy(l.ground); }
       for (const [m, rec] of saved.materials) {
@@ -213,12 +264,17 @@ export function createConditions(scene, opts = {}) {
         for (const k in rec) { if (rec[k] && rec[k].isColor) m[k].copy(rec[k]); else m[k] = rec[k]; }
       }
       scene.background = saved.background;
-      scene.fog = saved.fog;
+      if (saved.fog) {
+        const f = saved.fog.o;
+        f.color.copy(saved.fog.color);
+        if (f.isFog) { f.near = saved.fog.near; f.far = saved.fog.far; } else f.density = saved.fog.density;
+      } else if (saved.ownFog) scene.fog = saved.ownFog.prev;
       scene.environmentIntensity = saved.env;
       saved = null;
     }
     setHeadGlow(1.5);
     kind = 'day';
+    applied = null;
   }
 
   const _f = new THREE.Vector3();
@@ -226,7 +282,7 @@ export function createConditions(scene, opts = {}) {
   function update(dt, cam, cars) {
     if (kind === 'day' || !cam) return;
     const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
-    if (rain) {
+    if (rain && kind === 'rain') {
       const { pos, drops, n } = rain;
       const x0 = cx - RAIN_BOX / 2, z0 = cz - RAIN_BOX / 2, y0 = cy - 8;
       const fall = RAIN_SPEED * dt;
@@ -281,5 +337,7 @@ export function createConditions(scene, opts = {}) {
   return {
     apply, clear, update,
     get kind() { return kind; },
+    /** the track the night / rain is on (null by day) */
+    get track() { return applied; },
   };
 }

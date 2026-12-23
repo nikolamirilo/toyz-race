@@ -969,7 +969,7 @@ export class Powers {
     const st = s.st, car = st.car, race = this.race, props = this.props;
     if (on) {
       st.mirageTime = P.time;
-      const mine = st === race._pst && !race.spectating;
+      const mine = (st === race._pst || st.seat != null) && !race.spectating; // (split screen: every seat's own view)
       if (car.mesh) {
         s.decoys = [props.decoy(car.mesh), props.decoy(car.mesh)];
         if (mine) s.saved = props.glass(car.mesh, true);
@@ -1083,7 +1083,7 @@ export class Powers {
       const o = S[i];
       if (o === st || out(o)) continue;
       const dur = o.shieldTime > 0 ? P.shielded : P.dark;
-      if (o === me && !race.spectating) race._emit('blackout', o.car, dur, st.car);
+      if ((o === me || o.seat != null) && !race.spectating) race._emit('blackout', o.car, dur, st.car);
       else if (o.ai && !o.pup) o.blindTime = Math.max(o.blindTime || 0, dur);
     }
     const p = st.car.pos;

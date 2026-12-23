@@ -88,16 +88,7 @@ export class ItemFx {
   // ------------------------------------------------------------------ lightning
   /** a jagged lightning bolt from a to b that fades over `life` s */
   bolt(ax, ay, az, bx, by, bz, color = 0xd8ccff, life = 0.25) {
-    let b = this._boltFree.pop();
-    if (!b) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(BOLT_PTS * 3), 3));
-      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false });
-      const line = new THREE.Line(geo, mat);
-      line.frustumCulled = false;
-      line.renderOrder = 10;
-      b = { line, geo, mat, age: 0, life };
-    }
+    const b = this._boltFree.pop() || this._newBolt(color, life);
     b.mat.color.setHex(color);
     b.age = 0; b.life = life;
     const arr = b.geo.attributes.position.array;
@@ -115,6 +106,16 @@ export class ItemFx {
     this.race.root.add(b.line);
     this.bolts.push(b);
     return b;
+  }
+
+  _newBolt(color, life) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(BOLT_PTS * 3), 3));
+    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false });
+    const line = new THREE.Line(geo, mat);
+    line.frustumCulled = false;
+    line.renderOrder = 10;
+    return { line, geo, mat, age: 0, life };
   }
 
   // ------------------------------------------------------------------ lock-on marker
@@ -245,6 +246,10 @@ export class ItemFx {
     const m = new THREE.Mesh(this.markGeo, this.markMat);
     m.frustumCulled = false;
     g.add(m);
+    // one lightning bolt (a line strip: a pipeline of its own), drawn in the warm-up, then the first one fired
+    const b = this._newBolt(0xd8ccff, 0.25);
+    g.add(b.line);
+    this._boltFree.push(b);
   }
 
   dispose() {

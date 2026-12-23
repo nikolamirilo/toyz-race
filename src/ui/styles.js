@@ -241,6 +241,8 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-td-map .o{stroke:var(--ink); stroke-width:9}
 .tr-td-map .f{stroke:var(--cream); stroke-width:5.5}
 .tr-td-map .d{stroke:#3a4474; stroke-width:1.4; stroke-dasharray:3 4}
+.tr-td-map .bo{stroke:var(--ink); stroke-width:7.7}
+.tr-td-map .bf{stroke:#b8f0d2; stroke-width:4.5}
 .tr-td-map .s{fill:var(--orange); stroke:var(--ink); stroke-width:2}
 .tr-td-desc{font-size:.95em; color:var(--cream); opacity:.9; min-height:2.5em; line-height:1.3}
 .tr-td-meta{display:flex; gap:1.6em; align-items:flex-end}

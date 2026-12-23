@@ -3,6 +3,11 @@
 // Wire protocol (JSON text frames)
 //   client -> server
 //     { t:'host', name, meta, auth? }          create a room, become host
+//     { t:'host', kind:'couch', keys, name }   split screen (docs/SPLIT-SCREEN.md): a private room for one screen
+//                                              and up to COUCH_SEATS phones. `keys`: one secret per seat; a phone
+//                                              joins with { t:'join', code, key } and only with one of them. No
+//                                              tokens, no results, nothing saved; the room ends with the host.
+//     { t:'couch-keys', keys }                 host of a couch room: the seat secrets changed (player count)
 //     { t:'join', code, name, meta, auth? }    join a room (code is case-insensitive)
 //                                              auth: the player's online token (server/api.js). Checked here, never
 //                                              passed on; with it the player's races go to their match history.
@@ -65,6 +70,10 @@ import { cupOf, cupPoints, CUP_RACES, CUP_LAPS } from '../src/online/extras.js';
 
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I / O
 export const MAX_MEMBERS = 8;
+/** split screen: phones in one couch room (the screen that hosts it comes on top) */
+export const COUCH_SEATS = 6;
+/** split screen: the most frames a socket in a couch room may send per second (a phone sends about 30) */
+export const COUCH_RATE = 120;
 /** Quick race: humans in one public room, how long an open room waits for more, how soon a full one starts. */
 export const QUICK_SEATS = 6;
 export const QUICK_WAIT_MS = 20000;
@@ -76,7 +85,7 @@ const RANKED_START = 1000;
 /** players in a party, the leader included */
 export const PARTY_MAX = 4;
 /** what this relay does beyond rooms (GET /mp/info): the hosted relay (cloud/) has none of it */
-export const RELAY_FEATURES = ['quick', 'presence', 'party', 'battle', 'cup', 'rematch'];
+export const RELAY_FEATURES = ['quick', 'presence', 'party', 'battle', 'cup', 'rematch', 'couch'];
 /** a cup counts only when its races took at least this long per lap (as a match pays, server/api.js) */
 const CUP_MS_PER_LAP = 12000;
 const HOLD_MS = 15000; // a seat kept for a party member on its way in
@@ -204,7 +213,7 @@ export function attachRelay(httpServer, opts = {}) {
     for (const [id, until] of room.held) if (until < now) room.held.delete(id);
     return room.held.size;
   };
-  const capacity = (room) => (room.pub ? QUICK_SEATS : maxMembers);
+  const capacity = (room) => (room.pub ? QUICK_SEATS : room.couch ? COUCH_SEATS + 1 : maxMembers);
   const broadcast = (room, obj, except) => {
     const raw = JSON.stringify(obj);
     for (const m of room.members) if (m !== except && m.ws.readyState === OPEN) m.ws.send(raw);
@@ -548,6 +557,20 @@ export function attachRelay(httpServer, opts = {}) {
     for (const id of crew) for (const x of presenceSockets(id)) send(x.ws, { t: 'party-go', code: room.code, mode });
   }
 
+  /** a couch room's seat secrets: up to COUCH_SEATS short strings */
+  function couchKeys(keys) {
+    const out = new Set();
+    if (Array.isArray(keys)) for (const k of keys.slice(0, COUCH_SEATS)) if (typeof k === 'string' && /^[A-Za-z0-9_-]{6,32}$/.test(k)) out.add(k);
+    return out;
+  }
+
+  /** couch rooms: false when this socket already sent COUCH_RATE frames in the last second (the frame is dropped) */
+  function couchRate(m) {
+    const now = Date.now();
+    if (!m.rate || now - m.rate.at >= 1000) m.rate = { at: now, n: 0 };
+    return ++m.rate.n <= COUCH_RATE;
+  }
+
   function onMessage(m, raw) {
     let msg;
     try {
@@ -557,6 +580,7 @@ export function attachRelay(httpServer, opts = {}) {
     }
     if (!msg || typeof msg !== 'object') return;
     const room = m.room;
+    if (room && room.couch && !couchRate(m)) return;
     switch (msg.t) {
       case 'msg': {
         if (!room) return;
@@ -575,15 +599,34 @@ export function attachRelay(httpServer, opts = {}) {
       case 'host': {
         if (room) return;
         const r = { code: newCode(), members: [], state: {} };
+        if (msg.kind === 'couch') {
+          // split screen: nobody here has a profile, so no token is checked (identified = true skips it)
+          r.couch = { keys: couchKeys(msg.keys) };
+          rooms.set(r.code, r);
+          enter(m, r, msg, true);
+          return;
+        }
         rooms.set(r.code, r);
         enter(m, r, msg);
         return;
       }
+      case 'couch-keys':
+        if (!room || !room.couch || !m.isHost) return;
+        room.couch.keys = couchKeys(msg.keys);
+        return;
       case 'join': {
         if (room) return;
         const code = String(msg.code ?? '').trim().toUpperCase();
         const r = rooms.get(code);
-        if (!r) return reject(m.ws, 'unknown', `Room ${code || '????'} not found. Check the code and try again.`);
+        // a couch room is only for the phones that scanned one of its codes: without the secret it does not exist
+        if (!r || (r.couch && !(typeof msg.key === 'string' && r.couch.keys.has(msg.key)))) {
+          return reject(m.ws, 'unknown', `Room ${code || '????'} not found. Check the code and try again.`);
+        }
+        if (r.couch) {
+          if (r.members.length >= capacity(r)) return reject(m.ws, 'full', 'Every seat is taken.');
+          enter(m, r, msg, true);
+          return;
+        }
         if (r.members.length >= capacity(r)) return reject(m.ws, 'full', `Room ${code} is full (${capacity(r)} players max).`);
         enter(m, r, msg);
         return;
@@ -709,7 +752,7 @@ export function attachRelay(httpServer, opts = {}) {
         if (m.pid) leaveParty(m.pid);
         return;
       case 'result':
-        if (!room || !m.isHost) return;
+        if (!room || !m.isHost || room.couch) return; // (a split-screen race is never saved)
         onResult(m, room, msg).catch((err) => console.warn('[relay] result:', err && err.message ? err.message : err));
         return;
       case 'kick': {

@@ -67,6 +67,11 @@ export interface RaceOptions {
   deps?: Partial<RaceDeps>;
   /** bot names to use first, in order (a cup keeps its bots from race to race); the rest come from the shuffled list */
   botNames?: string[];
+  /**
+   * split screen (docs/SPLIT-SCREEN.md): the people at this screen, seat 0 first (seat 0 is also playerCarId /
+   * playerName). update() then takes one CarControls per seat. Ignored in a network race and in modes but 'race'.
+   */
+  seats?: Array<{ name: string; carId: string }>;
 }
 
 /** What the race needs from the cars module (src/cars/index.js). */

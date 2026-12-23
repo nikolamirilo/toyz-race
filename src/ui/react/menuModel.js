@@ -230,7 +230,10 @@ export function createMenuModel({ tracks, arenas = [], cars, items, handlers, st
     const lobbyTrack = m.current === 'lobby' && (ls.mode === 'battle' && ls.arenaId ? ls.arenaId : ls.trackId);
     // paintId is null on the multiplayer screens (cars race in their stock colours there)
     const boardTrack = m.current === 'boards' && m.ob ? m.ob.trackId : null;
-    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || boardTrack || (inArena() && m.current === 'track' ? sel.arenaId : sel.trackId), paintId: mp.purpose || m.current === 'lobby' || m.current === 'mp' ? null : m.paintId() });
+    // the weather the race will have, so the flyover behind the track screen shows it ('random' is rolled by the game)
+    const conditions = m.current === 'lobby' ? (ls.mode === 'battle' ? undefined : ls.conditions || 'random')
+      : m.current === 'track' && !inArena() ? sel.conditions || 'random' : undefined;
+    if (h.onPreview) h.onPreview({ screen: m.current, carId: sel.carId, trackId: lobbyTrack || boardTrack || (inArena() && m.current === 'track' ? sel.arenaId : sel.trackId), paintId: mp.purpose || m.current === 'lobby' || m.current === 'mp' ? null : m.paintId(), conditions });
   };
   m.emitSettings = () => {
     store.saveSettings();
@@ -297,6 +300,8 @@ export function createMenuModel({ tracks, arenas = [], cars, items, handlers, st
     m.go('main');
   };
   m.playTutorial = () => { if (h.onTutorial) h.onTutorial(); };
+  /** split screen on this screen, phones as controllers (docs/SPLIT-SCREEN.md) */
+  m.openCouch = () => { if (h.onCouch) h.onCouch(); };
   m.openMp = () => {
     mp.msg = '';
     const at = { index: m.mpFirstIndex() };
@@ -510,7 +515,7 @@ export function createMenuModel({ tracks, arenas = [], cars, items, handlers, st
     mp.editAt = performance.now();
     bump();
     if (key === 'mode' && v === 'battle' && !arenas.some((a) => a.id === st.arenaId)) st.arenaId = arenas.length ? arenas[0].id : null;
-    if (key === 'trackId' || key === 'arenaId' || key === 'mode') m.emitPreview();
+    if (key === 'trackId' || key === 'arenaId' || key === 'mode' || key === 'conditions') m.emitPreview();
     if (h.onMpSettings) h.onMpSettings(Object.assign({}, st));
   };
   m.lobbyStart = () => { if (h.onMpStart) h.onMpStart(Object.assign({}, mp.lobby.settings)); };
@@ -540,6 +545,7 @@ export function createMenuModel({ tracks, arenas = [], cars, items, handlers, st
     const lb = mp.lobby;
     const d = p || {};
     const prevTrack = lb.settings.mode === 'battle' ? lb.settings.arenaId : lb.settings.trackId;
+    const prevCond = lb.settings.conditions;
     if ('code' in d) lb.code = String(d.code == null ? '' : d.code).toUpperCase();
     if (Array.isArray(d.joinUrls)) lb.joinUrls = d.joinUrls.filter((u) => typeof u === 'string' && u);
     if ('isHost' in d) lb.isHost = !!d.isHost;
@@ -550,7 +556,7 @@ export function createMenuModel({ tracks, arenas = [], cars, items, handlers, st
     if ('quick' in d) lb.quick = d.quick ? Object.assign({}, d.quick) : null;
     if ('vote' in d) lb.vote = d.vote ? Object.assign({}, d.vote, { options: (d.vote.options || []).map((o) => Object.assign({}, o)) }) : null;
     bump();
-    if (m.current === 'lobby' && (lb.settings.mode === 'battle' ? lb.settings.arenaId : lb.settings.trackId) !== prevTrack) m.emitPreview();
+    if (m.current === 'lobby' && ((lb.settings.mode === 'battle' ? lb.settings.arenaId : lb.settings.trackId) !== prevTrack || lb.settings.conditions !== prevCond)) m.emitPreview();
     if (m.lobbyChanged && (full || Array.isArray(d.players) || 'isHost' in d)) m.lobbyChanged(lb.players, lb.isHost); // (extrasModel.js)
   };
 

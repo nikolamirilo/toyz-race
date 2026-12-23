@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TRACKS, ARENAS, isArena, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh, setCarDetail, setCarShadows, refreshCarMaterials } from './cars/index.js';
-import { addDirt, rinseDirt, getDirt, setDirt, savedDirt, saveDirt } from './cars/dirt.js';
+import { addDirt, rinseDirt, getDirt, setDirt, savedDirt, saveDirt, prepareDirt } from './cars/dirt.js';
 import { createWheelBatch } from './cars/wheelbatch.js';
 import { NITRO_COLORS } from './cars/car.js';
 import { ITEMS, Race } from './race/index.js';
@@ -39,6 +39,9 @@ import { createSpeedLines } from './core/speedfx.js';
 import { createHaptics } from './core/haptics.js';
 import { createGhosts } from './core/ghost.js';
 import { createProgress } from './core/progress.js';
+import { createCouchSession } from './couch/session.js';
+import { createCouchOverlay } from './couch/overlay.js';
+import { couchLayout, fovFor } from './couch/layout.js';
 import { lookParts, eventOf } from './online/career.js';
 
 const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
@@ -301,19 +304,46 @@ function ensurePreviewCar(carId, paintId, build) {
 function onPreview(p) {
   if (game.state !== 'menu') return;
   Object.assign(game.preview, p || {});
+  game.preview.conditions = p && p.conditions; // (only the track screens send one)
   const wantTrack = isTrackScreen() && game.preview.trackId ? game.preview.trackId : null;
   clearTimeout(game.pendingTrackTimer);
   if (wantTrack && (!game.track || game.track.id !== wantTrack)) {
     game.pendingTrackTimer = setTimeout(() => {
       if (game.state !== 'menu') return;
       clearPreviewCar();
+      conditions.clear(); // (before the swap: it puts the old track's own sky and fog back)
       loadTrack(wantTrack);
+      previewConditions();
     }, trackCache.has(wantTrack) ? 0 : 220);
+  } else previewConditions();
+}
+
+/**
+ * The track screens show the track in the conditions its race will have. 'random' is rolled here, once per track
+ * and choice (game.previewRoll), and the race started from that screen takes this roll (previewRolled), so what was
+ * shown is what is raced. Every other screen, and an arena, is plain day.
+ */
+function previewConditions() {
+  const track = game.track, choice = isTrackScreen() ? game.preview.conditions : null;
+  let kind = 'day';
+  if (track && choice && track.id === game.preview.trackId && !isArena(track.id)) {
+    const r = game.previewRoll;
+    if (!r || r.trackId !== track.id || r.choice !== choice) game.previewRoll = { trackId: track.id, choice, kind: rollCondition(choice, track.id) };
+    kind = game.previewRoll.kind;
+    // a guest in a room cannot know what the host's 'random' rolls (the start message brings it)
+    if (choice === 'random' && game.preview.screen === 'lobby' && !(MULTIPLAYER && net.isHost)) kind = 'day';
   }
+  if (conditions.kind !== kind || (kind !== 'day' && conditions.track !== track)) conditions.apply(track, kind);
+}
+
+/** the conditions the track screen showed for a race on `trackId` with this choice ('random' rolled there), or undefined */
+function previewRolled(trackId, choice) {
+  const r = game.previewRoll;
+  return r && r.trackId === trackId && r.choice === (choice || 'random') ? r.kind : undefined;
 }
 
 function isTrackScreen() {
-  return game.preview.screen === 'track' || game.preview.screen === 'lobby' || game.preview.screen === 'boards';
+  return game.preview.screen === 'track' || game.preview.screen === 'lobby' || game.preview.screen === 'boards' || game.preview.screen === 'couch-map';
 }
 
 function isCarScreen() {
@@ -371,9 +401,10 @@ function startRace(config) {
   applyMirror(!!config.mirror && !battle);
   game.boardId = boardIdOf(track.id, game.mirror); // laps, records and ghosts of mirror races are kept apart
   const networked = !!config.net;
+  const couchRun = !!config.couch && Array.isArray(config.seats); // split screen: people only, stock cars, nothing saved
   const mode = battle ? 'battle' : !networked && ['timetrial', 'elimination'].includes(config.mode) ? config.mode : 'race';
   const timetrial = mode === 'timetrial';
-  const paint = networked ? null : progress.paintFor(config.carId, config.paintId || progress.getPaint(config.carId));
+  const paint = networked || couchRun ? null : progress.paintFor(config.carId, config.paintId || progress.getPaint(config.carId));
   const race = new Race({
     scene,
     track,
@@ -385,12 +416,13 @@ function startRace(config) {
     mode,
     playerColor: paint && paint.id !== 'stock' ? paint.color : undefined,
     playerAccent: paint && paint.id !== 'stock' ? paint.accent : undefined,
-    playerBuild: myBuild(config.carId, timetrial),
+    playerBuild: couchRun ? null : myBuild(config.carId, timetrial),
+    seats: couchRun ? config.seats : undefined,
     autopilot: !!config.autopilot, // debug/testing only
     net: config.net || undefined,
     botNames: config.botNames || undefined, // (a cup: the bots of its races before)
     // the weekly event's twist: only in its own race, on its track (src/online/career.js)
-    twist: !networked && config.event && config.trackId === eventOf().trackId ? config.twist : undefined,
+    twist: !networked && !couchRun && config.event && config.trackId === eventOf().trackId ? config.twist : undefined,
   });
   game.race = race;
   game.mode = mode;
@@ -398,18 +430,20 @@ function startRace(config) {
   // (an arena is lit as it was built: battles have no weather)
   game.conditions = battle ? 'day' : CONDITIONS.includes(config.rolledConditions) ? config.rolledConditions : rollCondition(config.conditions, track.id);
   conditions.apply(track, game.conditions, race);
+  game.previewRoll = null; // (the track screen rolls afresh next time)
   // what the player did this race, for the day's challenges (sent with the race's claim)
   game.stats = { tricks: 0, hits: 0, ults: 0, items: 0, drifts: 0 };
   game.topSpeed = 0;
   // the highlight replay: every car's transform, and the moments worth seeing again (src/core/replay.js)
-  game.recorder = mode === 'timetrial' ? null : createReplay(race.cars.length);
+  game.recorder = mode === 'timetrial' || couchRun ? null : createReplay(race.cars.length);
   game.moments = { ults: [], myHits: [] };
   ultFx.run = null; ultFx.marks.length = 0; if (ui.ultiMarks) ui.ultiMarks(null);
   game.photoAt = 0;
-  applyLooks(race);
-  if (ONLINE) setDirt(race.player.mesh, savedDirt(config.carId)); // as dirty as it was left, until washed in the garage
+  if (!couchRun) applyLooks(race);
+  if (ONLINE && !couchRun) setDirt(race.player.mesh, savedDirt(config.carId)); // as dirty as it was left, until washed in the garage
+  for (const c of race.cars) if (c.mesh) prepareDirt(c.mesh); // every car's dirt coat, warmed with the rest below
   game.paint = paint;
-  if (ONLINE && !config.challenge && online.challenge) online.setChallenge(null); // a "beat my lap" link holds for its own races only
+  if (ONLINE && !couchRun && !config.challenge && online.challenge) online.setChallenge(null); // a "beat my lap" link holds for its own races only
   if (track.setHazardsEnabled) track.setHazardsEnabled(!timetrial && !networked);
   if (track.setHazardTime) track.setHazardTime(race.clock || 0);
   skids.clear();
@@ -425,14 +459,14 @@ function startRace(config) {
   if (race.prewarm) { try { gfx.warm(race.prewarm()); } catch (e) { console.warn(e); } }
   gfx.precompile(); // the cars (and their paint) just added
   perf.reset();
-  wireRace(race);
-  game.tutorial = config.tutorial && !networked ? createTutorial({
+  if (couchRun) wireCouch(race); else wireRace(race);
+  game.tutorial = config.tutorial && !networked && !couchRun ? createTutorial({
     race, play,
     kind: () => (stage.isTouch ? 'touch' : padConnected() ? 'pad' : 'keys'),
-    autoGas: () => { const st = ui.getSettings ? ui.getSettings() : null; return !st || st.autoGas !== false; },
+    autoGas: () => true, // touch controls have no gas pedal: the car always accelerates by itself
     coach: (view) => ui.coach(view),
   }) : null;
-  setNameTags(race);
+  if (couchRun) nameTags.clear(); else setNameTags(race);
   if (MULTIPLAYER && networked) ui.setChat({ placement: 'race' });
   if (race.spectating) ui.setSpectating({ name: race.player.name });
   game.state = 'racing';
@@ -441,13 +475,13 @@ function startRace(config) {
   ui.hideMenu();
   ui.hideResults();
   ui.hidePause();
-  ui.showHUD();
+  if (couchRun) ui.hideHUD(); else ui.showHUD();
   gameCam.snap();
   audio.stopMusic();
   audio.startMusic('race');
   if (audio.setMusicIntensity) audio.setMusicIntensity(1);
   // Prime transforms so the first rendered frame is correct.
-  race.update(0.0001, controls);
+  race.update(0.0001, couchRun ? config.seats.map(() => ({ throttle: 0, steer: 0, handbrake: false, fire: false, special: false })) : controls);
 }
 
 // ---------------------------------------------------------------- cosmetics (src/online/career.js)
@@ -1218,6 +1252,7 @@ function startChampionshipRound() {
 }
 
 function toMenu(screen = 'title', opts) {
+  closeCouch();
   endRace();
   applyMirror(false);
   ui.setChat(null);
@@ -1235,6 +1270,356 @@ function toMenu(screen = 'title', opts) {
   gameCam.resetFly();
   game.preview.screen = screen;
   ui.showMenu(screen, opts);
+}
+
+// ---------------------------------------------------------------- split screen (docs/SPLIT-SCREEN.md)
+// One screen, 1–6 people, each driving from their phone (pad.html). The session (src/couch/session.js) keeps the seats
+// and talks to the phones through the relay; the overlay (src/couch/overlay.js) draws the lobby, the HUD of every view
+// and the results. The race is an ordinary Single Race with people only: no bots, stock cars, nothing saved.
+const HORNS = ['horn-beep', 'horn-duck', 'horn-truck', 'horn-tune', 'horn-siren', 'horn-beep'];
+const couch = {
+  /** @type {ReturnType<typeof createCouchSession> | null} */ s: null,
+  /** @type {ReturnType<typeof createCouchOverlay> | null} */ ov: null,
+  net: null,
+  /** per seat: { cam, gc (GameCamera), ctl, mid, midUntil } */
+  views: [],
+  layoutKey: '',
+  hudT: 0,
+  shadows: true,
+  countdown: '', countdownUntil: 0,
+};
+
+function couchOverlay() {
+  if (couch.ov) return couch.ov;
+  couch.ov = createCouchOverlay(/** @type {HTMLElement} */ (document.getElementById('ui-root')), {
+    cars: CARS,
+    itemSvg: (id) => itemArtSvg(id),
+    onCount: (n) => { play('ui-select'); couch.s.start(n).catch(() => {}); },
+    onPlayers: (n) => { play('ui-move'); couch.s.setCount(n); },
+    onLeave: () => { play('ui-back'); closeCouch(); toMenu('main'); },
+    onMapStep: (k) => { play('ui-move'); couch.s.pickTrack(k); },
+    onStart: () => { if (couch.s.allIn()) couch.s.go(); },
+    onBack: () => couch.s.toLobby(),
+    onAgain: () => couch.s.go(),
+    onCars: () => couch.s.toLobby(),
+    onMap: () => couch.s.toMap(),
+  });
+  return couch.ov;
+}
+
+/** the Split screen tile: the player count first, then the room opens */
+function openCouch() {
+  if (!MULTIPLAYER) return;
+  audio.unlock();
+  closeCouch();
+  ui.hideMenu();
+  game.state = 'menu';
+  game.preview.screen = 'couch';
+  couch.net = createNet({ url: import.meta.env.VITE_RELAY_URL || undefined });
+  // the codes point at this game's own address; VITE_PAD_ORIGIN when the phones must use another one (a LAN address)
+  const origin = import.meta.env.VITE_PAD_ORIGIN || location.origin;
+  couch.s = createCouchSession({
+    net: couch.net, cars: CARS, tracks: TRACKS, origin,
+    onChange: couchChanged,
+    onStart: startCouchRace,
+    onHorn: (i) => {
+      const car = couchCars()[i];
+      play('horn', { kind: HORNS[i] || 'horn-beep', volume: car ? 0.8 : 0.6 });
+    },
+    onLeave: () => { closeCouch(); toMenu('main'); },
+    onEnd: () => {
+      // the relay went away: the phones cannot steer any more
+      if (game.race && game.config && game.config.couch) leaveCouchRace();
+      const s = couch.s;
+      if (s) { s.screen = 'count'; couchChanged(); }
+    },
+  });
+  couchOverlay().show(couch.s);
+}
+
+function closeCouch() {
+  if (!couch.s) return;
+  const s = couch.s;
+  couch.s = null;
+  s.close();
+  couch.net = null;
+  couch.views = [];
+  if (couch.ov) couch.ov.hide();
+}
+
+/** the session moved on: its screen on the TV, the track behind it */
+function couchChanged() {
+  const s = couch.s;
+  if (!s) return;
+  const inRace = !!(game.race && game.config && game.config.couch);
+  if (inRace && s.screen !== 'race' && s.screen !== 'results') leaveCouchRace();
+  if (s.screen === 'map') {
+    const t = s.track();
+    game.preview.screen = 'couch-map';
+    // the weather behind the map pick is the race's: 'random' is rolled here (previewConditions) and the race takes it
+    if (t) {
+      game.preview.trackId = t.id;
+      game.preview.conditions = s.weather;
+      if (!game.track || game.track.id !== t.id) { clearPreviewCar(); conditions.clear(); loadTrack(t.id); }
+      previewConditions();
+      s.setRolled(previewRolled(t.id, s.weather) || '');
+    }
+  } else if (s.screen === 'lobby' || s.screen === 'count') {
+    game.preview.screen = 'couch';
+    game.preview.conditions = null;
+    previewConditions();
+  }
+  if (s.screen === 'results') couch.ov.show(s, { rows: couchRows() });
+  else couch.ov.show(s, { rolled: s.weather === 'random' ? s.rolled : null });
+}
+
+function couchCars() {
+  const r = game.race;
+  if (!r) return [];
+  return r.seats ? r.seats.map((st) => st.car) : [r.player];
+}
+
+function startCouchRace(cfg) {
+  audio.unlock();
+  couch.ov.hide();
+  // the weather the map pick showed; "Again" keeps the last race's
+  const prev = game.config && game.config.couch && game.config.trackId === cfg.trackId && game.config.conditions === cfg.conditions ? game.conditions : undefined;
+  const rolled = previewRolled(cfg.trackId, cfg.conditions) || prev;
+  startRace({
+    mode: 'race', couch: true, trackId: cfg.trackId, laps: cfg.laps, conditions: cfg.conditions,
+    carId: cfg.seats[0].carId, playerName: cfg.seats[0].name, opponents: 0, difficulty: 1, seats: cfg.seats,
+    // the weather the map pick showed
+    rolledConditions: rolled,
+  });
+  setupCouchViews(true);
+  couch.countdown = ''; couch.countdownUntil = 0;
+  couch.ov.show(couch.s);
+}
+
+/** one camera per seat, laid out for the screen (again after a resize) */
+function setupCouchViews(fresh) {
+  const n = couchCars().length;
+  const L = couchLayout(n, stage.width, stage.height);
+  couch.layoutKey = `${n}:${stage.width}x${stage.height}`;
+  const settings = ui.getSettings ? ui.getSettings() : null;
+  if (fresh || couch.views.length !== n) {
+    couch.views = L.cells.map(() => {
+      const cam = new THREE.PerspectiveCamera(62, 1, 0.2, 1500);
+      const gc = new GameCamera(cam);
+      gc.shakeEnabled = gameCam.shakeEnabled;
+      gc.motion = gameCam.motion;
+      if (settings && settings.cameraView) gc.setMode(settings.cameraView);
+      return { cam, gc, rect: null, mid: '', midUntil: 0 };
+    });
+  }
+  L.cells.forEach((r, i) => {
+    const v = couch.views[i];
+    v.rect = r;
+    v.cam.aspect = r.w / r.h;
+    v.gc.baseFov = fovFor(v.cam.aspect);
+    v.cam.updateProjectionMatrix();
+  });
+  if (fresh) for (const v of couch.views) v.gc.snap();
+  // three or more views: no shadow map (each view would draw it again), the soft shadow under each car stays
+  couch.shadows = n <= 2 && game.quality !== 'low';
+  const sun = game.track && game.track.sun;
+  if (sun) sun.castShadow = couch.shadows && game.quality !== 'low';
+  if (n > 1) gfx.setSpeed(0);
+}
+
+function leaveCouchRace() {
+  endRace();
+  applyMirror(false);
+  game.state = 'menu';
+  game.overlay = false;
+  input.capture = false;
+  ui.hidePause();
+  ui.hideHUD();
+  ui.hideResults();
+  audio.setEngine({ rpm: 0, throttle: 0, active: false });
+  audio.setSkid(0);
+  audio.stopMusic();
+  audio.startMusic('menu');
+  setupSunShadow(game.track);
+  gameCam.resetFly();
+  couch.views = [];
+}
+
+/** a split-screen race's events: sounds, and the messages in each view */
+function wireCouch(race) {
+  const seatView = (car) => couch.views[race.seatOf ? (race.seatOf(car) < 0 && car === race.player ? 0 : race.seatOf(car)) : 0];
+  const flash = (car, html, secs) => { const v = seatView(car); if (v) { v.mid = html; v.midUntil = performance.now() + secs * 1000; } };
+  race.on('countdown', (n) => { couch.countdown = String(n); couch.countdownUntil = performance.now() + 900; audio.play('count'); });
+  race.on('go', () => { couch.countdown = 'GO!'; couch.countdownUntil = performance.now() + 900; audio.play('go'); });
+  race.on('lap', (car, lapNumber) => {
+    if (!seatView(car)) return;
+    audio.play('lap', { volume: 0.7 });
+    if (lapNumber > 1 && lapNumber <= race.laps) flash(car, `Lap ${lapNumber}`, 1.2);
+  });
+  race.on('finalLap', (car) => { if (seatView(car)) { audio.play('final-lap', { volume: 0.7 }); flash(car, 'Final lap', 1.8); } });
+  race.on('finish', (car, position) => {
+    if (!seatView(car)) return;
+    audio.play(position === 1 ? 'win' : 'finish');
+    flash(car, `${position}${ordinalSuffix(position)}<small>${position === 1 ? 'Winner!' : 'Finished'}</small>`, 9999);
+  });
+  race.on('pickup', (car) => { if (seatView(car)) audio.play('pickup', { volume: 0.6 }); });
+  race.on('fire', () => audio.play('fire', { volume: 0.5 }));
+  race.on('hit', (car, itemId) => {
+    const dh = DIRT_HITS[itemId];
+    if (dh && car.mesh) addDirt(car.mesh, dh[0], dh[1]);
+    audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: 0.6 });
+    const v = seatView(car);
+    if (v) v.gc.addShake(0.8);
+  });
+  race.on('boost', (car) => { if (seatView(car)) audio.play('boost', { volume: 0.6 }); });
+  race.on('crash', (car, strength) => {
+    const v = seatView(car);
+    if (!v) return;
+    const s = Math.min(1, (strength || 0) / 20);
+    audio.play(s > 0.45 ? 'crash' : 'bump', { volume: 0.3 + s * 0.5 });
+    v.gc.addShake(s * 0.55);
+  });
+  race.on('touchdown', (car, impact) => { const v = seatView(car); if (v) { v.gc.addShake(Math.min(1, (impact || 0) / 22) * 0.35); v.gc.addDip(impact || 0); } });
+  race.on('special', (car) => { if (seatView(car)) audio.play('special', { volume: 0.7 }); });
+  race.on('raceOver', () => couchRaceOver());
+}
+const ordinalSuffix = (n) => (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+
+/** the table on the results screen, from the race's standings */
+function couchRows() {
+  const race = game.race;
+  const s = couch.s;
+  if (!race || !s) return [];
+  const st = race.standings();
+  const cars = couchCars();
+  return st.filter((e) => cars.includes(e.car)).map((e, i) => {
+    const seat = cars.indexOf(e.car);
+    return { place: i + 1, name: e.name, car: e.carName, time: e.finished ? e.finishTime : 0, finished: e.finished, color: s.seats[seat] ? s.seats[seat].color : '#fff', seat };
+  });
+}
+
+function couchRaceOver() {
+  if (game.state !== 'racing' && game.state !== 'paused') return;
+  game.state = 'results';
+  input.capture = false;
+  ui.hidePause();
+  audio.setEngine({ rpm: 0, throttle: 0, active: false });
+  audio.setSkid(0);
+  const rows = couchRows();
+  const places = [];
+  for (const r of rows) places[r.seat] = r.place;
+  if (couch.s) couch.s.toResults(places);
+}
+
+const couchCtl = Array.from({ length: 6 }, () => ({ throttle: 0, steer: 0, handbrake: false, fire: false, special: false }));
+const couchCtlN = [1, 2, 3, 4, 5, 6].map((n) => couchCtl.slice(0, n)); // (no array per frame)
+const couchMenuView = [{ camera, x: 0, y: 0, w: 1, h: 1 }];
+/**
+ * A split-screen frame: every seat's controls from its phone, the simulation (held while a phone is lost), one camera
+ * per car, the HUD of every view. Drawing is renderCouch(), at the end of the frame.
+ */
+function couchFrame(dt) {
+  const race = game.race, s = couch.s, track = game.track;
+  if (!race || !s) return;
+  const cars = couchCars();
+  if (couch.views.length !== cars.length || couch.layoutKey !== `${cars.length}:${stage.width}x${stage.height}`) {
+    setupCouchViews(couch.views.length !== cars.length);
+    couch.ov.relayout(s);
+  }
+  const n = cars.length;
+  for (let i = 0; i < n; i++) {
+    s.controls(i, couchCtl[i]);
+    if (race.state === 'countdown') couchCtl[i].throttle = 0; // (auto-gas would burn out the rocket start)
+    if (game.state !== 'racing') { const c = couchCtl[i]; c.throttle = 0; c.steer = 0; c.handbrake = false; c.fire = false; c.special = false; }
+  }
+  const lost = s.lostSeats();
+  const held = game.state === 'racing' && lost.length > 0 && race.state !== 'finished';
+  if (game.state === 'racing' && !held) {
+    const steps = Math.max(1, Math.ceil(dt / MAX_STEP - 0.01));
+    const h = dt / steps;
+    const ctl = couchCtlN[n - 1];
+    for (let i = 0; i < steps; i++) race.update(h, ctl);
+  } else if (game.state === 'results') {
+    // after the race the cars drive on by themselves under the results
+    const steps = Math.max(1, Math.ceil(dt / MAX_STEP - 0.01));
+    for (let i = 0; i < steps; i++) race.update(dt / steps, couchCtlN[n - 1]);
+  }
+  if (!held && game.state !== 'paused') {
+    if (track.setHazardTime) track.setHazardTime(race.clock != null ? race.clock : race.time);
+    track.update(dt, time);
+    updateCarFx(race, dt);
+  }
+  const live = !held && game.state !== 'paused';
+  for (let i = 0; i < n; i++) couch.views[i].gc.follow(cars[i], live ? dt : 0, track);
+  conditions.update(live ? dt : 0, couch.views[0].cam, race.cars);
+  // the engine you hear: the fastest of the people's cars
+  let loud = null, best = -1;
+  for (const c of cars) { const r = Math.abs(c.speed) / ((c.def && c.def.topSpeed) || 35); if (r > best) { best = r; loud = c; } }
+  if (loud && game.state === 'racing' && !held) {
+    audio.setEngine({ rpm: Math.min(1.2, best), throttle: race.state === 'countdown' ? 0 : 1, active: true });
+    audio.setSkid(cars.some((c) => c.drifting && c.onGround) ? 0.6 : 0);
+  } else {
+    audio.setEngine({ rpm: 0, throttle: 0, active: false });
+    audio.setSkid(0);
+  }
+  // HUD: the views, the spare cell, the phones
+  const now = performance.now();
+  const cd = now < couch.countdownUntil ? couch.countdown : '';
+  const list = cars.map((car, i) => {
+    const inf = race.info(car);
+    const v = couch.views[i];
+    const msg = now < v.midUntil ? v.mid : '';
+    const mid = cd || msg || (inf.wrongWay && !inf.finished ? 'Wrong way' : '');
+    const it = inf.item ? ITEMS.find((x) => x.id === inf.item) : null;
+    const d = {
+      place: inf.position, n: inf.total, lap: inf.lap, laps: inf.laps, item: inf.item || null, meter: inf.meter || 0, ready: !!inf.meterReady,
+      mid, lost: lost.some((x) => x.index === i),
+    };
+    s.hud(i, { place: d.place, n: d.n, lap: d.lap, laps: d.laps, item: it ? it.name : null, meter: inf.meterReady ? 1 : d.meter, done: !!inf.finished }, dt);
+    return d;
+  });
+  couch.hudT -= dt;
+  if (couch.hudT <= 0) {
+    couch.hudT = 0.1;
+    const order = race.standings().filter((e) => cars.includes(e.car));
+    couch.ov.race(list, {
+      points: track.minimap,
+      cars: cars.map((c, i) => ({ x: c.pos.x, z: c.pos.z, color: (s.seats[i] && s.seats[i].color) || '#fff' })),
+      standings: order.map((e) => ({ name: e.name, color: (s.seats[cars.indexOf(e.car)] || {}).color || '#fff' })),
+      pause: held ? `Waiting for ${lost.map((x) => x.name || 'Player ' + (x.index + 1)).join(', ')}` : '',
+    });
+  }
+}
+
+/** draw the views: one pass each; the sun's shadow and the rain move to each view's car just before it */
+const couchRects = [];
+function renderCouch() {
+  const cars = couchCars();
+  const views = couch.views;
+  if (!cars.length || views.length !== cars.length) { gfx.render(0); return; }
+  if (views.length === 1) {
+    // one player: the full picture, post-processing and all, as in Single Race
+    camera.position.copy(views[0].cam.position);
+    camera.quaternion.copy(views[0].cam.quaternion);
+    camera.fov = views[0].cam.fov;
+    camera.aspect = stage.width / stage.height;
+    camera.updateProjectionMatrix();
+    focusSun(cars[0].pos);
+    gfx.render(0);
+    return;
+  }
+  couchRects.length = views.length;
+  for (let i = 0; i < views.length; i++) {
+    const r = views[i].rect;
+    couchRects[i] = { camera: views[i].cam, x: r.x, y: r.y, w: r.w, h: r.h };
+  }
+  gfx.renderViews(couchRects, (i) => {
+    if (couch.shadows) focusSun(cars[i].pos);
+    if (i > 0) conditions.update(0, views[i].cam, null);
+  });
+  // (the main camera stands at seat 1's view: sounds and effects that ask where "the camera" is)
+  camera.position.copy(views[0].cam.position);
+  camera.quaternion.copy(views[0].cam.quaternion);
 }
 
 // ---------------------------------------------------------------- multiplayer
@@ -1329,7 +1714,8 @@ function mpStart(settings) {
   const cfg = {
     mode: battle ? 'battle' : 'race', trackId: roomTrackId(mp.settings), laps: mp.settings.laps, difficulty: mp.settings.difficulty,
     mirror: !battle && !isPublic() && !!mp.settings.mirror, // (a private room's choice; public rooms race the normal tracks)
-    conditions: battle ? 'day' : rollCondition(isPublic() ? 'random' : mp.settings.conditions || 'random', mp.settings.trackId), // rolled once, sent to all
+    // rolled once (on the track screen, when the host saw it there), sent to all
+    conditions: battle ? 'day' : mpConditions(isPublic() ? 'random' : mp.settings.conditions || 'random', roomTrackId(mp.settings)),
     carId: (me.meta && me.meta.carId) || CARS[0].id, playerName: me.name || 'Host', opponents,
     net: { role: 'host', localId: net.id, remotes },
     botNames: cup && Array.isArray(cup.standings) ? cup.standings.filter((x) => x.isBot).map((x) => x.name) : undefined, // the same bots all cup long
@@ -1341,6 +1727,11 @@ function mpStart(settings) {
   net.setRoomState({ settings: mp.settings, locked: true, vote: null });
   startRace(cfg);
   net.send('start', startMsg());
+}
+
+/** the conditions of the host's next race: what the lobby showed the host, else a fresh roll */
+function mpConditions(choice, trackId) {
+  return previewRolled(trackId, choice) || rollCondition(choice, trackId);
 }
 
 /** host: the 'start' message for the running race. Somebody who is not in its roster spectates it. */
@@ -1714,10 +2105,12 @@ const ui = createUI(document.getElementById('ui-root'), {
         startChampionshipRound();
       } else {
         game.championship = null;
-        startRace({ ...config, trackId: config.trackId || TRACKS[0].id });
+        const trackId = config.trackId || TRACKS[0].id;
+        startRace({ ...config, trackId, rolledConditions: previewRolled(trackId, config.conditions) }); // (as the track screen showed it)
       }
     },
     onPreview,
+    onCouch: openCouch,
     /** mirror mode opens at driver level 10 (online), or after MIRROR_RACES single-player races without an account */
     mirrorState() {
       const c = ONLINE && online.profile ? online.careerInfo : null;
@@ -1735,12 +2128,15 @@ const ui = createUI(document.getElementById('ui-root'), {
     onPhoto: openPhoto,
     onRestart() {
       if (!game.config || mp.active) return;
+      if (couch.s && game.config.couch) { couch.s.go(); return; }
       if (game.championship) startChampionshipRound();
       // after the guided race, "Race again" is an ordinary race on the same track
       else if (game.config.tutorial) startRace({ ...game.config, tutorial: false, laps: 3, opponents: 5 });
       else startRace({ ...game.config, rolledConditions: game.conditions }); // (the same weather again)
     },
     onQuit() {
+      // split screen: back to the cars, everyone still connected
+      if (couch.s && game.config && game.config.couch) { leaveCouchRace(); couch.s.toLobby(); return; }
       if (game.config && game.config.tutorial && !mp.active) { leaveTutorial(); return; }
       mpLeave(); toMenu('main');
     },
@@ -1934,6 +2330,13 @@ input.onPress((code) => {
   }
   if (MULTIPLAYER && mp.active && game.state === 'racing' && !game.overlay && reactionKey(code) >= 0) {
     sendReaction(reactionKey(code));
+    return;
+  }
+  if (couch.s && game.state === 'menu' && code === 'Escape') {
+    // split screen: one step back (the map pick to the cars, the cars to the player count, then out)
+    const sc = couch.s.screen;
+    if (sc === 'map') couch.s.toLobby();
+    else { closeCouch(); toMenu('main'); }
     return;
   }
   if (game.state === 'racing' && !game.overlay) {
@@ -2210,8 +2613,11 @@ function frame(now) {
   time += dt;
   const track = game.track;
   const w = stage.width, h = stage.height;
+  const couchRace = !!(couch.s && game.race && game.config && game.config.couch);
 
-  if (game.state === 'racing' || game.state === 'results') {
+  if (couchRace) {
+    couchFrame(game.state === 'paused' ? 0 : dt);
+  } else if (game.state === 'racing' || game.state === 'results') {
     const race = game.race;
     input.read(controls);
     const touch = ui.touch;
@@ -2322,6 +2728,7 @@ function frame(now) {
   } else if (track) {
     // menu / attract mode
     track.update(dt, time);
+    conditions.update(dt, camera, null); // (the track screen's preview of night / rain)
     if (isCarScreen()) {
       const pc = game.preview.carId || CARS[0].id;
       // multiplayer screens race in stock colours (the network only carries the car id)
@@ -2357,7 +2764,11 @@ function frame(now) {
 
   nameTags.update(camera, !!game.race && game.state !== 'menu' && game.state !== 'photo' && !game.replay && !game.podium);
   wheelBatch.update();
-  gfx.render(dt);
+  if (couchRace) renderCouch();
+  // split screen with 2+ players draws without post-processing: the lobby and the map pick draw the same way, so the
+  // track's shaders for it are built while people pick, not when the race starts
+  else if (couch.s && couch.s.seats.length > 1 && game.state === 'menu') { couchMenuView[0].camera = camera; couchMenuView[0].w = w; couchMenuView[0].h = h; gfx.renderViews(couchMenuView); }
+  else gfx.render(dt);
   if (photoMode && photoMode.active) photoMode.afterRender(); // a photo is copied off this frame's picture
 }
 

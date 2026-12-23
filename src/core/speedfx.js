@@ -22,6 +22,8 @@ export function createSpeedLines(scene, camera) {
   lines.frustumCulled = false;
   lines.renderOrder = 20;
   lines.name = 'speed-lines';
+  lines.visible = false;
+  lines.userData.warm = true; // hidden until the first boost: drawn (black, additive: nothing) in the warm-up
   scene.add(lines);
 
   // each streak: angle around the view axis, radius from the centre, depth (camera space, negative z), speed
