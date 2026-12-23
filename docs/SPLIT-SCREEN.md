@@ -245,7 +245,6 @@ TV → phone:
 | --- | --- | --- |
 | `pad-seat` | `{ seat, color, screen: 'name' \| 'car' \| 'wait' \| 'race' \| 'results' }` | the phone's screen changes |
 | `pad-hud` | `{ place, lap, laps, item, meter }` (`meter` 0..1: the Ultimate button lights up at 1) | when one of them changes |
-| `pad-buzz` | `{ ms }` | a hit, a pickup, the finish (phase 2) |
 
 If the TV has heard nothing from a phone for half a second during a race, that car lets go of the gas (it coasts
 rather than driving into a wall at full speed).
@@ -255,7 +254,7 @@ rather than driving into a wall at full speed).
 | Where | Change |
 | --- | --- |
 | `server/relay.js` | `host` takes `kind: 'couch'`: a private room (never in Quick race), up to 7 members (TV + 6 phones), joins need one of the seat secrets the TV registered, `result` frames are ignored, no tokens. Does not log names. |
-| `pad.html`, `src/pad/` (new) | The phone controller page: name, car / map picker, tilt, buttons, wake lock, reconnect (vibration in phase 2). No three.js. A second Vite entry in `vite.config.js`. |
+| `pad.html`, `src/pad/` (new) | The phone controller page: name, car / map picker, tilt, buttons, wake lock, reconnect. No three.js. A second Vite entry in `vite.config.js`. |
 | `src/couch/layout.js` (new) | Player count + screen size → grid and viewport rectangles. Pure, tested. |
 | `src/couch/session.js` (new) | TV side: opens the couch room, makes one secret and one QR link per seat, gives each phone its seat, keeps each seat's latest controls, detects lost controllers. |
 | `src/race/race-core.js` | **The big one.** Today a race has one local player (`race.player`, `_pst`) and `update(dt, controls)` takes one set of controls. New option `seats: [{ name, carId }]`: several local human cars, `update(dt, controlsBySeat)`, item and power taps per seat, and the end of the race follows the humans, as the network race already does (`_mpCheckOver`). One seat stays the default, so single player and online races are unchanged. |
@@ -321,11 +320,9 @@ Ranked by how much they could hurt.
 
 ### Phase 2 (after the first version)
 
-- **Vibration.** A short buzz when the car is hit, picks up an item, uses the ultimate, and at the finish. Maybe a
-  very light tick on the arrows too, to be tried out: a buzz on every steering press may feel tiring rather than
-  helpful. This works on Android (`navigator.vibrate`). **iPhone browsers have no vibration API**, so iPhones stay
-  silent; that is a limit of Safari, not something the game can fix.
 - **Direct connection** between phone and TV (WebRTC) instead of going through the relay, for a little less delay.
+
+Left out for now: **vibration**. iPhone browsers cannot vibrate at all, so it would only work on Android.
 
 ## 9. Decisions for you
 
