@@ -1,0 +1,267 @@
+# Toyz Race — split screen with phones as controllers
+
+Status: **proposal, for discussion**. Nothing here is built yet.
+
+## Summary
+
+One screen (a TV's browser, or a MacBook connected to the TV) runs the whole race. Up to 6 people play on it at once,
+each in their own part of the screen. Each player's phone is their controller: they scan a QR code on the TV, type a
+name, pick a car, and drive by tilting the phone like a steering wheel.
+
+A split-screen session is **local and temporary**. Names, seats and results live in the TV's memory and in the relay's
+memory for as long as the session lasts. Nothing goes to the database: no profiles, no leaderboard laps, no match
+history, no oil drops, no challenges.
+
+## Contents
+
+1. [How it feels to the players](#1-how-it-feels-to-the-players)
+2. [Architecture](#2-architecture)
+3. [Screen layouts](#3-screen-layouts)
+4. [The phone controller](#4-the-phone-controller)
+5. [Messages](#5-messages)
+6. [Changes in the code](#6-changes-in-the-code)
+7. [Risks](#7-risks)
+8. [Order of work](#8-order-of-work)
+9. [Decisions for you](#9-decisions-for-you)
+
+## 1. How it feels to the players
+
+1. On the TV: main menu → **Split screen**.
+2. Pick the number of players: **1, 2, 3, 4, 5 or 6**.
+3. The TV shows a QR code, a 4-letter code under it, and one empty card per seat ("Player 3 — scan to join").
+4. Each player scans the QR code with their phone camera. A web page opens on the phone (no app to install).
+5. The phone asks for a name, then shows "Tap to start". That tap asks for the motion sensor (iPhone needs it) and
+   turns the phone into a controller.
+6. Car choice: the player's seat card on the TV shows a big car; the phone has ◀ ▶ and **Ready**.
+7. When every seat is ready, player 1 picks the map (their phone works as the TV remote: ◀ ▶ and OK).
+8. The race starts. The screen is split into one view per player. Each phone steers by tilt, with buttons for gas,
+   brake / drift, item and power.
+9. Results show on the TV. "Again", "Change map" or "Change cars". Closing the session on the TV forgets everything.
+
+One player is a valid choice too: the whole screen for one car, with the phone as the gamepad.
+
+## 2. Architecture
+
+The TV is the only place the game runs. Phones are thin controllers: they draw no 3D and know nothing about the race.
+They send input and receive a little state back (seat colour, position, item, a buzz on a hit).
+
+```
+ Phone 1 … Phone 6                       Coolify (existing Node server)                 TV / MacBook
+┌──────────────────┐                   ┌──────────────────────────────┐               ┌──────────────────────────┐
+│ pad.html         │  WSS /mp          │ server/relay.js              │  WSS /mp      │ the game (index.html)    │
+│ (no three.js)    │ ── input 30 Hz ──►│ room kind 'couch':           │ ─────────────►│ runs every car locally   │
+│ tilt + buttons   │                   │ forwards messages only,      │               │ N cameras, N viewports   │
+│ name, car pick   │ ◄── seat state ── │ private, never saved         │ ◄──────────── │ one HUD per viewport     │
+└──────────────────┘                   └──────────────────────────────┘               └──────────────────────────┘
+```
+
+Why this shape:
+
+- **Phones cannot talk straight to the TV.** A browser cannot open a server, so the messages need a meeting point. The
+  relay already exists, already does rooms with 4-letter codes, and already forwards messages without reading them.
+  Split screen reuses it with a new room kind.
+- **The TV simulates all cars**, exactly like a single-player race today, only with several cars that take their
+  controls from phones instead of from the AI. There is no network sync of the race itself, so there is no rubber
+  banding between devices and no puppets.
+- **Phones stay light.** The controller page is a separate small page (`pad.html`), not the game. It loads in a
+  second and does not need WebGPU.
+
+Network path: the controller messages go phone → relay → TV. The relay runs on your own Coolify server; if that server
+is on the same home network as the TV and the phones, the hop is a few milliseconds. A later step can switch the
+input to a direct WebRTC data channel between phone and TV (the relay then only introduces them), which removes the
+server hop altogether. That is an optimisation, not a requirement.
+
+## 3. Screen layouts
+
+The rule: every player gets the **same size** view (fair), and the views are as close to 16:9 as possible. When the
+grid has one spare cell, that cell shows the **mini-map and the standings** instead of being empty.
+
+| Players | Grid (columns × rows) | One view on a 16:9 TV | Spare cell |
+| --- | --- | --- | --- |
+| 1 | 1 × 1 | 16:9 (full screen) | — |
+| 2 | 1 × 2 (top / bottom) | 32:9 | — |
+| 3 | 2 × 2 | 16:9 | map + standings |
+| 4 | 2 × 2 | 16:9 | — |
+| 5 | 3 × 2 | 1.19 : 1 | map + standings |
+| 6 | 3 × 2 | 1.19 : 1 | — |
+
+```
+ 2 players        3 players        4 players        5 players            6 players
+┌────────────┐   ┌─────┬─────┐   ┌─────┬─────┐   ┌───┬───┬───┐       ┌───┬───┬───┐
+│     P1     │   │ P1  │ P2  │   │ P1  │ P2  │   │P1 │P2 │P3 │       │P1 │P2 │P3 │
+├────────────┤   ├─────┼─────┤   ├─────┼─────┤   ├───┼───┼───┤       ├───┼───┼───┤
+│     P2     │   │ P3  │ map │   │ P3  │ P4  │   │P4 │P5 │map│       │P4 │P5 │P6 │
+└────────────┘   └─────┴─────┘   └─────┴─────┘   └───┴───┴───┘       └───┴───┴───┘
+```
+
+Notes:
+
+- With 2 players, top/bottom and side-by-side are equally far from 16:9 (32:9 vs 8:9). Top/bottom is the default
+  because a driving view needs width more than height; side-by-side can be a setting.
+- On a screen that is not 16:9 (a MacBook is 16:10) a small function picks, for each player count, the grid whose
+  cells are closest to 16:9. It is a pure function in `src/couch/layout.js` with a unit test.
+- **Field of view per cell.** three.js sets the vertical field of view. In a very wide cell (32:9) the same vertical
+  value would give a fish-eye picture, and in a narrow one (1.19:1) a tunnel. Each camera's vertical FOV is set so its
+  *horizontal* FOV matches what the game uses on 16:9 today, within limits.
+- Thin 4 px dividers in the seat colour, and a name tag in the corner of each view, so everyone finds their view fast.
+
+## 4. The phone controller
+
+### Tilt steering (yes, it is possible)
+
+Phones expose the gravity vector to web pages (`devicemotion`, `accelerationIncludingGravity`). Held sideways like a
+steering wheel, the angle of gravity in the screen plane is the wheel angle:
+
+```
+angle = atan2(gravity.x, gravity.y)   (corrected for which way the phone is turned)
+steer = curve(clamp((angle - centre) / 35°, -1, 1))
+```
+
+- **Centre**: taken when the player taps "Start" (and again from a "re-centre" button), so any natural hold works.
+- **Filtering**: a light low-pass filter against hand shake, a small dead zone (about 3°) in the middle, and a curve
+  so small tilts give fine control and the last part of the range turns hard.
+- **Range**: about ±35° for full lock; a sensitivity slider on the phone changes it.
+- **iPhone**: motion data needs a permission prompt (`DeviceMotionEvent.requestPermission()`), and it can only be
+  asked from a tap. The "Tap to start" screen is that tap. Android Chrome gives the data without asking.
+- **HTTPS only**: browsers give motion data only on secure pages. Production needs a domain with a certificate on
+  Coolify (it issues one for an app with a domain); local testing on a phone needs HTTPS too (see [Risks](#7-risks)).
+- **Fallback**: if the sensor is missing or the permission is refused, the phone shows touch steering (left / right
+  buttons, as the existing touch controls in `src/ui/touch.js` do). The player can also switch to it on purpose.
+
+### Buttons (phone held sideways)
+
+```
+┌───────────────────────────────────────────────────────────┐
+│  [ ITEM ]                                    [ POWER ]    │
+│                                                           │
+│                 P3 · Mia · 2nd · Lap 2/3                  │
+│                                                           │
+│  [ BRAKE / DRIFT ]                              [ GAS ]   │
+└───────────────────────────────────────────────────────────┘
+```
+
+- Thumbs rest on **gas** (right) and **brake / drift** (left), while the hands tilt the phone. Auto-gas is an option,
+  as in the existing touch controls.
+- The page keeps the screen on (Screen Wake Lock API) and goes full screen where the browser allows it.
+- On Android the phone buzzes on hits, item pickups and the finish (`navigator.vibrate`). iPhone browsers have no
+  vibration API; there it is silent.
+- The phone screen shows the seat colour, place, lap and current item, so a player can glance down.
+
+### Joining safely
+
+The QR code holds the room code **and a session secret**:
+`https://<host>/pad.html?r=ABCD&k=<8 random characters>`. The relay only lets a controller into a couch room with the
+right secret, so somebody guessing 4-letter codes cannot take a seat. The TV can also remove a seat. The QR code is
+drawn on the TV by a small local library; no QR web service is used.
+
+If a phone drops (screen locked, browser in the background), it reconnects with the same seat when it comes back.
+Meanwhile the race pauses and that player's view says "Player 3 — controller lost". A split-screen race is local, so
+pausing is allowed, unlike an online race.
+
+## 5. Messages
+
+Everything rides inside the relay's existing `msg` frames, so the relay does not need to understand them.
+
+Phone → TV (sent to the host only, `to: hostId`):
+
+| Type | Data | When |
+| --- | --- | --- |
+| `pad-hello` | `{ name }` | after the name is typed |
+| `pad-pick` | `{ action: 'left' \| 'right' \| 'ok' \| 'back' }` | car choice, map choice (player 1), menus |
+| `pad-in` | `{ s, th, st, hb, f, sp }` | while racing: 30 times a second and on every change |
+
+`pad-in`: `s` sequence number, `th` throttle −1..1, `st` steer −1..1 (two decimals), `hb` handbrake 0/1, and `f` /
+`sp` counters that go up by one on each tap of item / power. Counters, not flags, so a quick tap is never lost
+between two TV frames (the network race already does the same with `fireReq`).
+
+TV → phone:
+
+| Type | Data | When |
+| --- | --- | --- |
+| `pad-seat` | `{ seat, color, screen: 'name' \| 'car' \| 'wait' \| 'race' \| 'results' }` | the phone's screen changes |
+| `pad-hud` | `{ place, lap, laps, item }` | when one of them changes |
+| `pad-buzz` | `{ ms }` | a hit, a pickup, the finish |
+
+If the TV has heard nothing from a phone for half a second during a race, that car lets go of the gas (it coasts
+rather than driving into a wall at full speed).
+
+## 6. Changes in the code
+
+| Where | Change |
+| --- | --- |
+| `server/relay.js` | `host` takes `kind: 'couch'`: a private room (never in Quick race), up to 7 members (TV + 6 phones), joins need the secret, `result` frames are ignored, no tokens. Does not log names. |
+| `pad.html`, `src/pad/` (new) | The phone controller page: name, car / map picker, tilt, buttons, wake lock, vibration, reconnect. No three.js. A second Vite entry in `vite.config.js`. |
+| `src/couch/layout.js` (new) | Player count + screen size → grid and viewport rectangles. Pure, tested. |
+| `src/couch/session.js` (new) | TV side: opens the couch room, builds the QR URL, maps phones to seats, keeps each seat's latest controls, detects lost controllers. |
+| `src/race/race-core.js` | **The big one.** Today a race has one local player (`race.player`, `_pst`) and `update(dt, controls)` takes one set of controls. New option `seats: [{ name, carId }]`: several local human cars, `update(dt, controlsBySeat)`, item and power taps per seat, and the end of the race follows the humans, as the network race already does (`_mpCheckOver`). One seat stays the default, so single player and online races are unchanged. |
+| `src/main.js` | One `GameCamera` per seat (the class already works per instance). In the frame loop, for each seat: follow its car, set the viewport and scissor, draw. About 40 places check `car === race.player` for camera shake, sound and HUD; they move to a "which seat owns this car" lookup. In couch mode every online hook is skipped: leaderboard laps, drops, challenges, match history, career. |
+| `src/core/graphics.js` | A split-screen render path. The post-processing chain (bloom, blur) is built for one full-screen view; split screen starts with plain rendering per viewport and turns effects back on per player count once measured. Shadows follow one car today (`focusSun`); with several cars far apart they need a wider shadow area or are turned off at 5–6 players. |
+| `src/ui/react/` | `Couch.jsx`: the lobby (player count, QR, seat cards, car choice, map choice) and a small HUD per viewport (place, lap, item, power meter). The countdown and the results are shared, full screen. |
+| `package.json` | One small dependency for drawing the QR code (for example `qrcode-generator`, MIT, about 20 kB). |
+
+Split screen needs the relay, so it ships in multiplayer builds (`VITE_MULTIPLAYER=1`), which is what production
+runs.
+
+## 7. Risks
+
+Ranked by how much they could hurt.
+
+1. **Performance (high).** Each extra player is another full draw of the scene every frame: 6 players is about six
+   times the draw calls of one. Each view is smaller, so the GPU fill cost stays about the same, but the CPU work of
+   submitting the scene grows with N. A recent MacBook should hold 4 players at 60 fps and 6 players at a lower frame
+   rate with effects off; a **TV's built-in browser** (Samsung Tizen, LG webOS, Android TV) is much weaker, usually
+   has no WebGPU, and may manage only 1–2 players. Mitigations: plain rendering in split screen, shadows and weather
+   off at higher counts, a shorter draw distance per camera, a 30 fps cap for 5–6, and the existing adaptive
+   resolution. The first step of the work is to measure this before building the rest.
+2. **The game assumes one player (high).** `race.player` and the single `controls` object run through the race core,
+   the camera, the HUD, sound and the online hooks. Making them per seat touches code every mode uses, so a mistake can
+   break single player or online races. Mitigations: one seat stays the default path, the race core tests
+   (`src/race/_test.mjs`) get multi-seat cases, and the online hooks are switched off by one `couch` flag rather than
+   case by case.
+3. **Screen mirroring lag (medium).** Sending a MacBook's screen to the TV over AirPlay or Chromecast adds roughly
+   100–200 ms of picture delay and can drop frames; steering will feel late. An HDMI cable has no such delay. Opening
+   the game in the TV's own browser has no delay but runs into risk 1. Worth saying on the lobby screen: "Best with a
+   cable".
+4. **Tilt steering quality (medium).** Sensors differ between phones, the centre drifts as arms get tired, and some
+   players find tilt tiring for long races. Mitigations: re-centre button, sensitivity slider, touch steering as a
+   fallback and a choice. iPhone needs the permission tap; if a player refuses it, only touch steering is left until
+   they reload.
+5. **HTTPS for local testing (medium, development only).** Motion sensors and wake lock only work on HTTPS. Testing on
+   a phone against `http://192.168.x.x:5173` will not get tilt. The dev server needs a local certificate (Vite's
+   basic-ssl plugin) or the tests run against the Coolify deployment.
+6. **Phones going to sleep or to the background (medium).** iPhone closes the page's connection when the screen locks
+   or another app opens. Wake lock prevents most of it; reconnecting to the same seat and pausing the race covers the
+   rest.
+7. **Readability at 5–6 players (low to medium).** A 1/6 view on a TV across the room is small. The per-view HUD has
+   to be big and simple (place, lap, item); everything else stays on the phone or in the map cell.
+8. **Sound (low).** One speaker, up to six engines. Plan: item and crash sounds for every car at normal volume, engine
+   sounds mixed down and capped. Not hard, but it needs tuning by ear.
+9. **Needs a network (low).** Single player works offline today; split screen needs the TV and the phones to reach
+   the relay. On a home network with the Coolify server this is a given; it just will not work on a plane.
+10. **Relay load (low).** Six phones at 30 messages a second is 180 small messages a second per session, trivial for
+    the Node relay. A per-socket message limit in couch rooms keeps a broken phone page from flooding it.
+
+## 8. Order of work
+
+1. **Spike: performance.** Render 2, 4 and 6 viewports of an existing track with plain rendering, on the MacBook and
+   on the TV browser. Note the frame rates. This decides the default quality per player count, and whether the TV
+   browser is supported at all.
+2. **Spike: tilt.** A bare `pad.html` that shows the steering value on an iPhone and an Android phone, over HTTPS.
+3. **One player, phone as controller.** Couch room on the relay, the controller page, the TV session, full screen,
+   one car. Proves the whole input path end to end.
+4. **Several seats in the race core,** with tests. Single player and online races checked for no change.
+5. **Split rendering and the per-view HUD,** using the layout function.
+6. **Lobby:** player count, QR, seat cards, car choice, map choice, results.
+7. **Polish:** vibration, lost-controller pause, sound mix, quality per player count, optionally WebRTC input.
+
+## 9. Decisions for you
+
+- **Bots:** fill the rest of the grid with AI cars (as single player does), or only the people playing?
+- **Cars:** every car available in split screen, or only the ones unlocked on this device? (There is no profile, so
+  garage parts and paints would not apply either way.)
+- **Modes:** start with Single Race only? Battery battle would suit a couch well as a second mode.
+- **2 players:** top/bottom by default, with side-by-side as a setting — agreed?
+- **Other controllers:** let a seat be a keyboard or a gamepad plugged into the computer as well as a phone?
+- **Default steering:** tilt by default with touch as the fallback, or ask each player on their phone?
+- **Remembering names:** the phone could prefill the last name typed, kept only on that phone (`localStorage`). Fine,
+  or nothing kept at all?
