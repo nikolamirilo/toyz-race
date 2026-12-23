@@ -34,7 +34,7 @@ history, no oil drops, no challenges.
    be during the race.
 4. Each player scans the QR code in their part of the screen. A web page opens on the phone (no app to install),
    and that phone belongs to that seat.
-5. The phone asks for a name (filled in with the last name used on that phone) and becomes a controller. On the TV, that seat's QR code is replaced by the player's
+5. The phone asks for a name (filled in with the last name used on that phone, and the player can change it) and becomes a controller. On the TV, that seat's QR code is replaced by the player's
    name. Every player starts with **tilt off**, steering with the arrows; tilt is one tap away (see
    [The phone controller](#4-the-phone-controller)).
 6. Car choice: **all 16 cars**, whatever is unlocked on this device. The player's part of the TV shows a big car;
@@ -294,6 +294,7 @@ Phone → TV (sent to the host only, `to: hostId`):
 | Type | Data | When |
 | --- | --- | --- |
 | `pad-hello` | `{ seat, key, name }` | after the name is typed; the TV checks `key` against the seat |
+| `pad-name` | `{ name }` | the player changed their name between races |
 | `pad-pick` | `{ action: 'left' \| 'right' \| 'ok' \| 'back' }` | car choice, map choice (player 1), menus |
 | `pad-in` | `{ s, th, st, hb, f, sp }` | while racing: 30 times a second and on every change |
 
@@ -399,5 +400,6 @@ Settled on 23 December 2026:
 - **Steering**: arrows by default, a switch to the wheel, tilt as an extra that starts off.
 - **Controller look**: themed in the colours of the player's car.
 - **Vibration**: left out for now.
-- **Names**: the phone remembers the last name typed and fills it in next time. It is kept only on that phone
-  (`localStorage`), never sent anywhere but the TV for the session.
+- **Names**: the phone remembers the last name typed and fills it in next time. The player can always change it:
+  when joining, and later from the phone between races (the TV shows the new name at once). It is kept only on
+  that phone (`localStorage`), never sent anywhere but the TV for the session.
