@@ -37,7 +37,9 @@ history, no oil drops, no challenges.
 5. The phone asks for a name and becomes a controller. On the TV, that seat's QR code is replaced by the player's
    name. Every player starts with **tilt off**, steering with the arrows; tilt is one tap away (see
    [The phone controller](#4-the-phone-controller)).
-6. Car choice: the player's part of the TV shows a big car; the phone has ◀ ▶ and **Ready**.
+6. Car choice: **all 16 cars**, whatever is unlocked on this device. The player's part of the TV shows a big car;
+   the phone has ◀ ▶ and **Ready**. Cars race in their stock look and stats (no profile, so no garage parts or
+   paints).
 7. When every seat is ready, player 1 picks the map (their phone works as the TV remote: ◀ ▶ and OK).
 8. The race starts. The screen is split into one view per player. Each phone steers by tilt, with buttons for gas,
    brake / drift, item and power.
@@ -223,8 +225,7 @@ The whole controller screen is themed by the car the player picked, so every car
 player knows their phone at a glance.
 
 - Every car already has two colours in `src/cars/defs.js`: a main `color` and an `accent` (Pip Squeak is banana
-  yellow with red, Hopscotch tangerine with navy, Biscuit Bus seafoam with cream, and so on). With a paint job picked,
-  the paint's colours are used instead.
+  yellow with red, Hopscotch tangerine with navy, Biscuit Bus seafoam with cream, and so on).
 - **Background**: a gradient of the main colour, from bright at the top to a darker shade at the bottom, with a faint
   large outline of the car type (kart, buggy, van, rally…) behind the buttons.
 - **Buttons**: glassy dark or light panels (whichever reads better on that colour), outlined in the accent colour.
@@ -382,8 +383,6 @@ Left out for now: **vibration**. iPhone browsers cannot vibrate at all, so it wo
 
 ## 9. Decisions for you
 
-- **Cars:** every car available in split screen, or only the ones unlocked on this device? (There is no profile, so
-  garage parts and paints would not apply either way.)
 - **Modes:** start with Single Race only? Battery battle would suit a couch well as a second mode.
 - **Other controllers:** let a seat be a keyboard or a gamepad plugged into the computer as well as a phone?
 - **Remembering names:** the phone could prefill the last name typed, kept only on that phone (`localStorage`). Fine,
