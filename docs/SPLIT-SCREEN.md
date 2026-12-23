@@ -1,6 +1,6 @@
 # Toyz Race — split screen with phones as controllers
 
-Status: **proposal, decisions made** (section 9). Nothing here is built yet.
+Status: **built** on the branch `feature/split-screen-mode` (section 10 says what is where). Decisions: section 9.
 
 ## Summary
 
@@ -41,8 +41,9 @@ history, no oil drops, no challenges.
    the phone has ◀ ▶ and **Ready**. Cars race in their stock look and stats (no profile, so no garage parts or
    paints).
 7. When every seat is ready, player 1 picks the map (their phone works as the TV remote: ◀ ▶ and OK).
-8. The race starts. The screen is split into one view per player. Each phone steers by tilt, with buttons for gas,
-   brake / drift, item and power.
+8. The race starts. The screen is split into one view per player. Each phone steers with arrows or a wheel (tilt on
+   top if wanted), with buttons for brake, drift, item and power. The car accelerates by itself: there is no gas
+   button.
 9. Results show on the TV. "Again", "Change map" or "Change cars". Closing the session on the TV forgets everything.
 
 **It is a Single Race, only with people.** The same race as the Single Race mode (laps, items, signature powers,
@@ -180,7 +181,6 @@ The action buttons are the game's own controls:
 | Button | What it does in the game |
 | --- | --- |
 | **◀ ▶** or **wheel** | steer (always on the left side) |
-| **Gas** | throttle |
 | **Brake** | brake, and reverse when held |
 | **Drift** | handbrake slide (drift boosts) |
 | **Item** | use the item picked up from a crate |
@@ -190,15 +190,17 @@ The action buttons are the game's own controls:
 
 ### Layout (phone held sideways)
 
-The left thumb steers, the right thumb has gas, brake and drift, and item and ultimate sit in the top corners.
+The left thumb steers. The right thumb has brake and drift on the bottom row and item and ultimate above them. The
+car always accelerates by itself (as with the game's own touch controls): there is **no gas button**, Brake slows
+down and reverses.
 
 Arrows:
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ [ ITEM ]   [ ARROWS | wheel ]  [ TILT: OFF ]  [ ULTIMATE ] │
-│                    P3 · Mia · 2nd · Lap 2/3     [ DRIFT ]  │
-│ [    ◀    ] [    ▶    ]              [ BRAKE ] [   GAS   ] │
+│ ●3   2nd/3  Lap 2/3        [ ARROWS | wheel ]  [ TILT ]    │
+│ [         ] [         ]              [ ITEM  ] [ ULTIMATE ]│
+│ [    ◀    ] [    ▶    ]              [ DRIFT ] [  BRAKE   ]│
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -206,20 +208,20 @@ Wheel:
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ [ ITEM ]   [ arrows | WHEEL ]  [ TILT: OFF ]  [ ULTIMATE ] │
-│    .─────────.     P3 · Mia · 2nd · Lap 2/3     [ DRIFT ]  │
-│   /  ╲  │  ╱  \                                            │
-│  │  ── (●) ──  │                       [ BRAKE ] [   GAS ] │
+│ ●3   2nd/3  Lap 2/3        [ arrows | WHEEL ]  [ TILT ]    │
+│    .─────────.                                             │
+│   /  ╲  │  ╱  \                       [ ITEM  ] [ ULTIMATE ]│
+│  │  ── (●) ──  │                       [ DRIFT ] [  BRAKE   ]│
 │   \     │     /                                            │
 │    '─────────'                                             │
 └────────────────────────────────────────────────────────────┘
 ```
 
-- **Big buttons.** The arrows and gas take about a third of the screen height each (the wheel nearly all of it), and no button is smaller than
+- **Big buttons.** The arrows take most of the left half and the four action buttons about a third of the screen height each (the wheel nearly all of it), and no button is smaller than
   about 15 mm, so they can be hit without looking down. The whole area around a button counts as the button.
-- **Several fingers at once** (steer + gas + item), and a finger that slides from ◀ to ▶ switches without lifting, as
-  the existing touch controls do.
-- **Auto-gas** is an option, which frees the right thumb for drift and items.
+- **Several fingers at once** (steer + brake + item).
+- **Auto-gas, always.** The game's own phone controls work the same way now: the gas pedal that used to show before
+  the start and vanish at GO is gone.
 - The Ultimate button lights up when the power is ready, and the Item button shows the item the player holds.
 - The page keeps the screen on (Screen Wake Lock API) and goes full screen where the browser allows it.
 - The phone screen shows the place, lap and current item, so a player can glance down.
@@ -234,7 +236,7 @@ player knows their phone at a glance.
 - **Background**: a gradient of the main colour, from bright at the top to a darker shade at the bottom, with a faint
   large outline of the car type (kart, buggy, van, rally…) behind the buttons.
 - **Buttons**: glassy dark or light panels (whichever reads better on that colour), outlined in the accent colour.
-  Gas, the wheel's centre and the lit-up Ultimate button use the accent colour.
+  The wheel's top mark and the lit-up Ultimate button use the accent colour.
 - **The wheel** is drawn in the car's colours too.
 - **Readable on every car**: text and icons pick black or white by how light the background is, so a yellow car and
   a dark blue car are both easy to read.
@@ -267,15 +269,15 @@ This matters most for the controller, so the layout is built for it from the sta
 ### Joining safely
 
 Each seat has its own QR code, and each code holds the room code, the seat number **and a secret for that seat**:
-`https://<host>/pad.html?r=ABCD&s=3&k=<8 random characters>`. The TV makes one secret per seat when the session
+`https://<host>/pad.html#r=ABCD&s=3&k=<10 random characters>` (in the `#` part, which browsers never send to a
+server). The TV makes one secret per seat when the session
 opens and tells the relay about them. The relay only lets a phone in with one of them, so somebody guessing 4-letter
 codes cannot get in. The TV checks that the secret belongs to that seat and gives the phone that seat.
 
-- A seat that is taken stops showing its QR code. If a second phone uses the same link anyway, it is told "Seat 3
-  is taken". It can take the seat over only when the first phone has been gone for a while (so a player can switch
-  phones).
-- The player count can change in the lobby, before the race. Adding a player adds a part of the screen with a new
-  QR code; removing a seat that has a player asks first.
+- A seat that is taken stops showing its QR code. If a second phone opens the same link, it takes the seat over and
+  the first phone is told so (a player can switch phones; the codes only show on the TV in the room).
+- The player count can change in the lobby with − and +. Adding a player adds a part of the screen with a new QR
+  code; removing a seat sends its phone away.
 - The TV can also remove a player from a seat.
 - The QR codes are drawn on the TV by a small local library; no QR web service is used. Even at 6 players each part
   of the screen is a sixth of the TV, so the code is big enough to scan from the sofa.
@@ -295,7 +297,8 @@ Phone → TV (sent to the host only, `to: hostId`):
 | --- | --- | --- |
 | `pad-hello` | `{ seat, key, name }` | after the name is typed; the TV checks `key` against the seat |
 | `pad-name` | `{ name }` | the player changed their name between races |
-| `pad-pick` | `{ action: 'left' \| 'right' \| 'ok' \| 'back' }` | car choice, map choice (player 1), menus |
+| `pad-pick` | `{ action: 'left' \| 'right' \| 'ok' \| 'back' \| 'again' \| 'map' \| 'cars' \| 'quit', row? }` | car choice, map / weather / laps (player 1, `row`), what next after a race |
+| `pad-horn` | `{}` | the horn in the middle of the wheel |
 | `pad-in` | `{ s, th, st, hb, f, sp }` | while racing: 30 times a second and on every change |
 
 `pad-in`: `s` sequence number, `th` throttle −1..1, `st` steer −1..1 (two decimals), `hb` handbrake 0/1, and `f` /
@@ -306,13 +309,15 @@ TV → phone:
 
 | Type | Data | When |
 | --- | --- | --- |
-| `pad-seat` | `{ seat, seatColor, carColor, carAccent, carType, screen: 'name' \| 'car' \| 'wait' \| 'race' \| 'results' }` | the phone's screen changes, or the car on show changes |
-| `pad-hud` | `{ place, lap, laps, item, meter }` (`meter` 0..1: the Ultimate button lights up at 1) | when one of them changes |
+| `pad-seat` | `{ seat, seatColor, lead, name, carId, carColor, carAccent, carType, ready, trackName, weather, laps, place, screen: 'name' \| 'car' \| 'map' \| 'race' \| 'results' }` | the phone's screen changes, or what it shows |
+| `pad-hud` | `{ place, n, lap, laps, item, meter, done }` (`meter` 0..1: the Ultimate button lights up at 1) | five times a second while racing |
 
-If the TV has heard nothing from a phone for half a second during a race, that car lets go of the gas (it coasts
-rather than driving into a wall at full speed).
+If the TV has heard nothing from a phone for half a second during a race, that car lets go and the race waits
+("Waiting for Mia") until the phone is back: it reconnects with the same link, or the page is opened again.
 
 ## 6. Changes in the code
+
+The plan as written before building; section 10 lists what was built and where.
 
 | Where | Change |
 | --- | --- |
@@ -403,3 +408,31 @@ Settled on 23 December 2026:
 - **Names**: the phone remembers the last name typed and fills it in next time. The player can always change it:
   when joining, and later from the phone between races (the TV shows the new name at once). It is kept only on
   that phone (`localStorage`), never sent anywhere but the TV for the session.
+
+## 10. What was built
+
+| Where | What |
+| --- | --- |
+| `server/relay.js` | Couch rooms: `host` with `kind: 'couch'` and one secret per seat, `couch-keys` when the player count changes, joins without a secret rejected as an unknown room, 7 members at most, 120 frames a second per socket, `result` ignored. Tests in `server/_test.mjs`. |
+| `src/net/index.js` | `hostCouch({ keys })`, `setCouchKeys(keys)`, `join(code, { key })`. |
+| `src/race/race-core.js` | `seats: [{ name, carId }]`: one human car per seat, no bots, controls per seat (`update(dt, controls[])`), item and power taps per seat, the race ends when every seat is home (or a while after the first). `seatOf(car)`. Tests in `src/race/_test.mjs`. |
+| `src/couch/layout.js` | The grid per player count and the field of view per view. |
+| `src/couch/protocol.js` | Seat colours, links, the message helpers, the car colour theme for the phone. |
+| `src/couch/session.js` | The TV side of a session: seats, phones, cars → map → race → results. Tested over a real relay in `src/couch/_session_test.mjs`. |
+| `src/couch/overlay.js` | What the TV shows over the game: player count, lobby with QR codes, map card, the HUD of every view, the spare cell (map + standings), results. |
+| `pad.html`, `src/pad/` | The phone controller page. |
+| `src/core/graphics.js` | `renderViews(views)`: one plain pass per view, the canvas cleared once. |
+| `src/main.js` | The Split screen tile, one camera per seat, the split frame (`couchFrame`, `renderCouch`), the race's events per view. One player plays full screen with every picture effect, like Single Race. |
+
+Smoothness:
+
+- With 2 or more players the picture has no post-processing, and the lobby and the map pick are drawn the same way,
+  so the track's shaders are ready before the race starts.
+- With 3 or more players the sun casts no shadow map (each view would draw it again); the soft shadow under every
+  car stays. With 2 players the shadow follows each view's car.
+- The weather behind the map pick is the weather the race gets: a random choice is rolled there, shown on the TV and
+  the phones ("Random weather · Rain"), and the race starts with it.
+
+Trying it locally: `npm run dev:mp` (or `VITE_MULTIPLAYER=1 npx vite`), open the game, Split screen. The QR codes
+point at the address the game was opened with, so open it by the computer's LAN address for phones on the same
+Wi-Fi (`VITE_PAD_ORIGIN` sets another address). Tilt needs HTTPS on the phone.

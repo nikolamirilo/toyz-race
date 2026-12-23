@@ -1495,6 +1495,8 @@ function couchRaceOver() {
 }
 
 const couchCtl = Array.from({ length: 6 }, () => ({ throttle: 0, steer: 0, handbrake: false, fire: false, special: false }));
+const couchCtlN = [1, 2, 3, 4, 5, 6].map((n) => couchCtl.slice(0, n)); // (no array per frame)
+const couchMenuView = [{ camera, x: 0, y: 0, w: 1, h: 1 }];
 /**
  * A split-screen frame: every seat's controls from its phone, the simulation (held while a phone is lost), one camera
  * per car, the HUD of every view. Drawing is renderCouch(), at the end of the frame.
@@ -1518,12 +1520,12 @@ function couchFrame(dt) {
   if (game.state === 'racing' && !held) {
     const steps = Math.max(1, Math.ceil(dt / MAX_STEP - 0.01));
     const h = dt / steps;
-    const ctl = couchCtl.slice(0, n);
+    const ctl = couchCtlN[n - 1];
     for (let i = 0; i < steps; i++) race.update(h, ctl);
   } else if (game.state === 'results') {
     // after the race the cars drive on by themselves under the results
     const steps = Math.max(1, Math.ceil(dt / MAX_STEP - 0.01));
-    for (let i = 0; i < steps; i++) race.update(dt / steps, couchCtl.slice(0, n));
+    for (let i = 0; i < steps; i++) race.update(dt / steps, couchCtlN[n - 1]);
   }
   if (!held && game.state !== 'paused') {
     if (track.setHazardTime) track.setHazardTime(race.clock != null ? race.clock : race.time);
@@ -2737,7 +2739,11 @@ function frame(now) {
 
   nameTags.update(camera, !!game.race && game.state !== 'menu' && game.state !== 'photo' && !game.replay && !game.podium);
   wheelBatch.update();
-  if (couchRace) renderCouch(); else gfx.render(dt);
+  if (couchRace) renderCouch();
+  // split screen with 2+ players draws without post-processing: the lobby and the map pick draw the same way, so the
+  // track's shaders for it are built while people pick, not when the race starts
+  else if (couch.s && couch.s.seats.length > 1 && game.state === 'menu') { couchMenuView[0].camera = camera; couchMenuView[0].w = w; couchMenuView[0].h = h; gfx.renderViews(couchMenuView); }
+  else gfx.render(dt);
   if (photoMode && photoMode.active) photoMode.afterRender(); // a photo is copied off this frame's picture
 }
 
