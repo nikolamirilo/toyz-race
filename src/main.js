@@ -429,7 +429,7 @@ function startRace(config) {
   game.tutorial = config.tutorial && !networked ? createTutorial({
     race, play,
     kind: () => (stage.isTouch ? 'touch' : padConnected() ? 'pad' : 'keys'),
-    autoGas: () => { const st = ui.getSettings ? ui.getSettings() : null; return !st || st.autoGas !== false; },
+    autoGas: () => true, // touch controls have no gas pedal: the car always accelerates by itself
     coach: (view) => ui.coach(view),
   }) : null;
   setNameTags(race);

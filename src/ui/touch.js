@@ -10,19 +10,19 @@
 import { itemArtSvg } from './itemArt.js';
 import { powerIconSvg, ITEM_COLOR } from './gameIcons.js';
 
-const GROUP = { left: 'steer', right: 'steer', gas: 'pedal', brake: 'pedal', drift: 'drift', fire: 'fire', special: 'special' };
-const SLIDES = { steer: true, pedal: true };
+const GROUP = { left: 'steer', right: 'steer', brake: 'pedal', drift: 'drift', fire: 'fire', special: 'special' };
+const SLIDES = { steer: true };
 
 /** Controller over the markup rendered by react/Touch.jsx (`node` = .tr-tc). */
 /**
  * @param {any} node the .tr-tc root (its buttons carry expando fields)
- * @param {{ handlers?: Record<string, Function>, getSettings?: () => any, getAutoGas?: () => boolean, itemSlot?: Element, powerSlot?: Element }} opts
+ * @param {{ handlers?: Record<string, Function>, getSettings?: () => any, itemSlot?: Element, powerSlot?: Element }} opts
  */
-export function createTouchControls(node, { handlers, getSettings, getAutoGas, itemSlot, powerSlot }) {
+export function createTouchControls(node, { handlers, itemSlot, powerSlot }) {
   const h = handlers || {};
   /**
    * Stable object: the integrator keeps a reference and polls it.
-   * steer is -1 | 0 | 1 (+1 = left); gas is the physical pedal only (auto-gas does not count).
+   * steer is -1 | 0 | 1 (+1 = left); throttle is always on unless brake is held; gas is always false (no pedal).
    */
   const state = { active: false, throttle: 0, steer: 0, handbrake: false, fire: false, gas: false, special: false };
 
@@ -43,16 +43,15 @@ export function createTouchControls(node, { handlers, getSettings, getAutoGas, i
 
   const ptrs = new Map(); // pointerId -> { el, name, seq }
   let seq = 0;
-  let auto = false;
-  let rev = false; // countdown running: the gas pedal is shown even under auto-gas (rocket start)
-  let layoutAuto = null;
+  // There is no gas pedal on a phone: the car always accelerates by itself (brake overrides it). During the
+  // countdown it does not, so the start is neither a rocket start nor a burnout (see the frame loop in main.js).
+  node.classList.add('auto');
 
   function recompute() {
-    let left = 0, right = 0, gas = false, brake = false, drift = false, fire = false, special = false;
+    let left = 0, right = 0, brake = false, drift = false, fire = false, special = false;
     ptrs.forEach((p) => {
       if (p.name === 'left') left = Math.max(left, p.seq);
       else if (p.name === 'right') right = Math.max(right, p.seq);
-      else if (p.name === 'gas') gas = true;
       else if (p.name === 'brake') brake = true;
       else if (p.name === 'drift') drift = true;
       else if (p.name === 'fire') fire = true;
@@ -60,17 +59,11 @@ export function createTouchControls(node, { handlers, getSettings, getAutoGas, i
     });
     // two thumbs on both steer buttons: the later press wins. +1 = left (keyboard convention)
     state.steer = state.active && (left || right) ? (left > right ? 1 : -1) : 0;
-    state.throttle = !state.active ? 0 : brake ? -1 : gas || auto ? 1 : 0;
-    state.gas = state.active && gas;
+    state.throttle = !state.active ? 0 : brake ? -1 : 1;
+    state.gas = false; // (no pedal: the countdown reads this as "not pressed")
     state.handbrake = drift;
     state.fire = fire;
     state.special = special;
-    // auto-gas hides the gas pedal, except during the countdown and for as long as it is still held after GO
-    const la = auto && !rev && !gas;
-    if (layoutAuto !== la) {
-      layoutAuto = la;
-      node.classList.toggle('auto', la);
-    }
     for (let i = 0; i < buttons.length; i++) {
       const b = buttons[i];
       let on = false;
@@ -135,11 +128,6 @@ export function createTouchControls(node, { handlers, getSettings, getAutoGas, i
     });
   });
 
-  function readSettings() {
-    const s = (getSettings && getSettings()) || {};
-    auto = getSettings ? !!s.autoGas : !!(getAutoGas && getAutoGas());
-  }
-
   let itemKey = null;
   let powerOn = null, powerReady = null, powerIcon = null, air = null;
   return {
@@ -151,24 +139,15 @@ export function createTouchControls(node, { handlers, getSettings, getAutoGas, i
         state.active = on;
         node.classList.toggle('on', on);
         ptrs.clear();
-        if (!on) rev = false;
       }
-      readSettings();
       recompute();
     },
-    /** settings changed (Options): auto-gas */
+    /** settings changed (Options) */
     refresh() {
-      readSettings();
       recompute();
     },
-    /** the 3-2-1 countdown is running: show the gas pedal even under auto-gas, so a rocket start is possible */
-    setCountdown(on) {
-      on = !!on && state.active;
-      if (rev === on) return;
-      rev = on;
-      node.classList.toggle('rev', on);
-      recompute();
-    },
+    /** (kept for the callers: there is no gas pedal to show during the countdown any more) */
+    setCountdown() {},
     /** held item (ITEMS entry) or null: shown on the round ITEM button */
     setItem(item, level) {
       const key = item ? (item.id || item.name || '?') + (level === 2 ? '+' : '') : '';

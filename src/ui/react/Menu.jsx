@@ -545,7 +545,6 @@ function Options({ m, kit, bump }) {
   const touch = isTouch();
   const set = (key) => (v) => { settings[key] = v; m.emitSettings(); };
   const onOff = () => [{ value: false, label: 'Off' }, { value: true, label: 'On' }];
-  const touchOnly = (it) => { it.skip = () => !isTouch(); return it; };
   const pwa = useSyncExternalStore(pwaStore.subscribe, pwaStore.get, pwaStore.get);
   const items = [
     kit.slider('master', 'Master volume', { get: () => settings.masterVolume, set: set('masterVolume') }),
@@ -570,7 +569,6 @@ function Options({ m, kit, bump }) {
     kit.selector('motion', 'Speed effects', { options: onOff, get: () => store.getSettings().motionFx, set: (v) => set('motionFx')(!!v) }),
     kit.selector('ghost', 'Time trial ghost', { options: onOff, get: () => store.getSettings().ghost, set: (v) => set('ghost')(!!v) }),
     kit.selector('haptics', 'Vibration', { options: onOff, get: () => store.getSettings().haptics, set: (v) => set('haptics')(!!v) }),
-    touchOnly(kit.selector('auto', 'Auto accelerate', { options: onOff, get: () => store.getSettings().autoGas, set: (v) => set('autoGas')(!!v), cls: 'tr-if-touch' })),
     // an online build has one name, unique on the server: it is set on its own screen, where the server can say if it is free
     onlineNames(m)
       ? kit.action('name', 'Driver name', { value: m.online.profile ? m.online.profile.name : 'Choose…', act: () => m.openProfile('options') })
@@ -616,13 +614,12 @@ const KEY_ROWS = [
 ];
 const TOUCH_ROWS = [
   [['◀', '▶'], 'Steer — slide your left thumb; Options has buttons, slider or tilt steering'],
-  [['GAS', 'BRAKE'], 'Accelerate, brake / reverse'],
+  [['BRAKE'], 'The car accelerates by itself; hold Brake to slow down or reverse'],
   [['DRIFT'], 'Drift — hold it through a corner to charge a boost (blue, orange, pink)'],
   [['TRICK'], 'In the air the Drift button does tricks: hold it and steer, land straight'],
   [['ITEM'], 'Use the item you are holding (or tap the item slot)'],
   [['POWER'], 'Signature power — glows when the style meter is full'],
   [['❚❚', '/', '◉', '/', '↺'], 'Pause, change camera, reset car to the track'],
-  [null, '“Auto accelerate” in Options drives for you; hold the gas just before GO for a rocket start'],
 ];
 
 function Controls({ m, kit }) {

@@ -11,12 +11,7 @@ const Arrow = ({ flip }) => (
     <path d="M21 7 L8 20 L21 33" fill="none" stroke="currentColor" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
-// gas: stacked chevrons pointing up the pedal; brake: the dashboard brake symbol; drift: a tyre leaving skid marks
-const GasIcon = () => (
-  <svg viewBox="0 0 40 40" aria-hidden="true">
-    <path d="M8 22 L20 10 L32 22 M8 33 L20 21 L32 33" fill="none" stroke="currentColor" strokeWidth="5.5" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
+// brake: the dashboard brake symbol; drift: a tyre leaving skid marks
 const BrakeIcon = () => (
   <svg viewBox="0 0 40 40" aria-hidden="true">
     <circle cx="20" cy="20" r="10.5" fill="none" stroke="currentColor" strokeWidth="4" />
@@ -62,7 +57,6 @@ export const Touch = memo(/** @param {{ nodeRef: any }} props */ function Touch(
       <div className="tr-tc-btn tr-tc-drift" data-tc="drift" role="button" aria-label="Handbrake / trick"><DriftIcon /><b className="tr-tc-dl">Drift</b><b className="tr-tc-tl">Trick</b></div>
       <div className="tr-tc-btn tr-tc-item empty" data-tc="fire" role="button" aria-label="Use item"><i /><small>Item</small><em>x2</em></div>
       <div className="tr-tc-btn tr-tc-brake" data-tc="brake" role="button" aria-label="Brake / reverse"><BrakeIcon /><b>Brake</b></div>
-      <div className="tr-tc-btn tr-tc-gas" data-tc="gas" role="button" aria-label="Accelerate"><GasIcon /><b>Gas</b><small className="tr-tc-revhint">Rocket start</small></div>
     </div>
   );
 });
