@@ -24,7 +24,7 @@ export function createCouchSession(o) {
 
   /** @typedef {{ index: number, key: string, url: string, color: string, peer: string | null, name: string,
    *   carIdx: number, ready: boolean, lastAt: number, input: ReturnType<typeof readInput>, fireSeen: number,
-   *   specialSeen: number, fire: boolean, special: boolean, hudAt: number, place: number }} Seat */
+   *   specialSeen: number, fire: boolean, special: boolean, hudAt: number, hudFlag?: string, place: number }} Seat */
   /** @type {Seat[]} */
   const seats = [];
   const s = {
@@ -270,7 +270,10 @@ export function createCouchSession(o) {
       const x = seats[i];
       if (!x || !x.peer) return;
       x.hudAt -= dt;
-      if (x.hudAt > 0) return;
+      // a new item or the power coming ready goes to the phone at once, the rest five times a second
+      const flag = (data.item || '') + '|' + (data.meter >= 1);
+      if (x.hudAt > 0 && flag === x.hudFlag) return;
+      x.hudFlag = flag;
       x.hudAt = HUD_EVERY;
       net.send('pad-hud', data, x.peer);
     },

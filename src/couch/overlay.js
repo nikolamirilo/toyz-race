@@ -71,6 +71,12 @@ const CSS = `
   border-radius: 1em; background: rgba(0,0,0,.55); overflow: hidden; border: .1em solid rgba(0,0,0,.8); }
 .cc-meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ff6b1a, #ffd02e); }
 .cc-meter.full i { background: #fff; box-shadow: 0 0 .6em #fff; }
+.cc-ult { position: absolute; left: calc(var(--u) * 7); bottom: calc(var(--u) * 2.4); display: flex; align-items: center; gap: .4em; padding: .25em .7em .25em .4em;
+  border-radius: 2em; background: var(--seat); color: #10131f; font-size: calc(var(--u) * 1.15); text-transform: uppercase; letter-spacing: .05em;
+  box-shadow: 0 0 0 .14em rgba(0,0,0,.8), 0 0 1em var(--seat); animation: cc-ult 1s ease-in-out infinite alternate; }
+.cc-ult:empty { display: none; }
+.cc-ult svg { width: 1.5em; height: 1.5em; }
+@keyframes cc-ult { to { transform: scale(1.06); } }
 .cc-mid { position: absolute; left: 0; right: 0; top: 38%; text-align: center; font-size: calc(var(--u) * 4.4); text-shadow: 0 .1em 0 #000, 0 0 .5em rgba(0,0,0,.5);
   text-transform: uppercase; letter-spacing: .06em; }
 .cc-mid small { display: block; font-size: .34em; letter-spacing: .12em; margin-top: .4em; }
@@ -131,7 +137,7 @@ export function qrSvg(text, px) {
 
 /**
  * @param {HTMLElement} parent  #ui-root
- * @param {{ cars: any[], itemSvg: (id: string) => string, onCount: (n: number) => void, onLeave: () => void,
+ * @param {{ cars: any[], itemSvg: (id: string) => string, powerSvg: (id: string) => string, onCount: (n: number) => void, onLeave: () => void,
  *   onPlayers: (n: number) => void, onMapStep: (k: number) => void, onStart: () => void, onBack: () => void,
  *   onAgain: () => void, onCars: () => void, onMap: () => void }} o
  */
@@ -257,11 +263,12 @@ export function createCouchOverlay(parent, o) {
       const pos = el('div', 'cc-pos', '<b></b><span></span>');
       const item = el('div', 'cc-item');
       const meter = el('div', 'cc-meter', '<i></i>');
+      const ult = el('div', 'cc-ult');
       const mid = el('div', 'cc-mid');
       const lost = el('div', 'cc-lost', 'Phone lost<small style="font-size:.6em;opacity:.8">Waiting for it to come back</small>');
       if (frame) v.append(frame);
-      v.append(tag, pos, item, meter, mid, lost);
-      return { v, pos, place: /** @type {HTMLElement} */ (pos.firstChild), lap: /** @type {HTMLElement} */ (pos.lastChild), item, itemId: '', meter, fill: /** @type {HTMLElement} */ (meter.firstChild), mid, midText: '', key: '' };
+      v.append(tag, pos, item, meter, ult, mid, lost);
+      return { v, ult, ultKey: '', pos, place: /** @type {HTMLElement} */ (pos.firstChild), lap: /** @type {HTMLElement} */ (pos.lastChild), item, itemId: '', meter, fill: /** @type {HTMLElement} */ (meter.firstChild), mid, midText: '', key: '' };
     });
     const nodes = views.map((x) => x.v);
     spare = null;
@@ -350,7 +357,7 @@ export function createCouchOverlay(parent, o) {
     /**
      * the race HUD, every frame (it only writes what changed)
      * @param {{ place: number, n: number, lap: number, laps: number, item: string | null, meter: number, ready: boolean,
-     *   mid: string, lost: boolean }[]} list
+     *   pw?: string, pwName?: string, mid: string, lost: boolean }[]} list
      * @param {{ points: any, cars: { x: number, z: number, color: string }[], standings: { name: string, color: string }[],
      *   pause: string }} all
      */
@@ -365,6 +372,9 @@ export function createCouchOverlay(parent, o) {
         if (it !== v.itemId) { v.itemId = it; v.item.innerHTML = it ? o.itemSvg(it) : ''; }
         v.fill.style.width = Math.round(Math.min(1, d.meter || 0) * 100) + '%';
         v.meter.classList.toggle('full', !!d.ready);
+        // the power coming ready: its icon and name over the meter
+        const uk = d.ready ? d.pw + '|' + d.pwName : '';
+        if (uk !== v.ultKey) { v.ultKey = uk; v.ult.innerHTML = uk ? o.powerSvg(d.pw) + `<span>${esc(d.pwName || 'Ultimate')} ready</span>` : ''; }
         if (d.mid !== v.midText) { v.midText = d.mid; v.mid.innerHTML = d.mid; }
         v.v.classList.toggle('lost', !!d.lost);
       });

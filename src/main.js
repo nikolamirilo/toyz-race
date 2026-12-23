@@ -1294,6 +1294,7 @@ function couchOverlay() {
   couch.ov = createCouchOverlay(/** @type {HTMLElement} */ (document.getElementById('ui-root')), {
     cars: CARS,
     itemSvg: (id) => itemArtSvg(id),
+    powerSvg: (id) => powerIconSvg(id),
     onCount: (n) => { play('ui-select'); couch.s.start(n).catch(() => {}); },
     onPlayers: (n) => { play('ui-move'); couch.s.setCount(n); },
     onLeave: () => { play('ui-back'); closeCouch(); toMenu('main'); },
@@ -1570,12 +1571,18 @@ function couchFrame(dt) {
     const v = couch.views[i];
     const msg = now < v.midUntil ? v.mid : '';
     const mid = cd || msg || (inf.wrongWay && !inf.finished ? 'Wrong way' : '');
-    const it = inf.item ? ITEMS.find((x) => x.id === inf.item) : null;
+    const it = inf.item || null; // (the item itself, { id, name, ... })
     const d = {
-      place: inf.position, n: inf.total, lap: inf.lap, laps: inf.laps, item: inf.item || null, meter: inf.meter || 0, ready: !!inf.meterReady,
+      place: inf.position, n: inf.total, lap: inf.lap, laps: inf.laps, item: it ? it.id : null, meter: inf.meter || 0, ready: !!inf.meterReady,
       mid, lost: lost.some((x) => x.index === i),
     };
-    s.hud(i, { place: d.place, n: d.n, lap: d.lap, laps: d.laps, item: it ? it.name : null, meter: inf.meterReady ? 1 : d.meter, done: !!inf.finished }, dt);
+    // the phone shows the item held and the car's power (what it is, and when it is ready)
+    const pw = powerFor(car.def.powerCar || car.def.id);
+    d.pw = pw.id; d.pwName = pw.name;
+    s.hud(i, {
+      place: d.place, n: d.n, lap: d.lap, laps: d.laps, item: d.item, itemName: it ? it.name : null,
+      meter: inf.meterReady ? 1 : d.meter, pw: pw.id, pwName: pw.name, done: !!inf.finished,
+    }, dt);
     return d;
   });
   couch.hudT -= dt;
