@@ -43,7 +43,8 @@ history, no oil drops, no challenges.
    brake / drift, item and power.
 9. Results show on the TV. "Again", "Change map" or "Change cars". Closing the session on the TV forgets everything.
 
-One player is a valid choice too: the whole screen for one car, with the phone as the gamepad.
+**No bots.** Only the people playing are in the race: pick 4 players and 4 cars race, one per view. One player is a
+valid choice too: the whole screen for one car alone on the track, with the phone as the gamepad.
 
 ## 2. Architecture
 
@@ -312,7 +313,7 @@ rather than driving into a wall at full speed).
 | `pad.html`, `src/pad/` (new) | The phone controller page: name, car / map picker, tilt, buttons, wake lock, reconnect. No three.js. A second Vite entry in `vite.config.js`. |
 | `src/couch/layout.js` (new) | Player count + screen size → grid and viewport rectangles. Pure, tested. |
 | `src/couch/session.js` (new) | TV side: opens the couch room, makes one secret and one QR link per seat, gives each phone its seat, keeps each seat's latest controls, detects lost controllers. |
-| `src/race/race-core.js` | **The big one.** Today a race has one local player (`race.player`, `_pst`) and `update(dt, controls)` takes one set of controls. New option `seats: [{ name, carId }]`: several local human cars, `update(dt, controlsBySeat)`, item and power taps per seat, and the end of the race follows the humans, as the network race already does (`_mpCheckOver`). One seat stays the default, so single player and online races are unchanged. |
+| `src/race/race-core.js` | **The big one.** Today a race has one local player (`race.player`, `_pst`) and `update(dt, controls)` takes one set of controls. New option `seats: [{ name, carId }]`: several local human cars and no AI cars (`opponents: 0`), `update(dt, controlsBySeat)`, item and power taps per seat, and the end of the race follows the humans, as the network race already does (`_mpCheckOver`). One seat stays the default, so single player and online races are unchanged. |
 | `src/main.js` | One `GameCamera` per seat (the class already works per instance). In the frame loop, for each seat: follow its car, set the viewport and scissor, draw. About 40 places check `car === race.player` for camera shake, sound and HUD; they move to a "which seat owns this car" lookup. In couch mode every online hook is skipped: leaderboard laps, drops, challenges, match history, career. |
 | `src/core/graphics.js` | A split-screen render path. The post-processing chain (bloom, blur) is built for one full-screen view; split screen starts with plain rendering per viewport and turns effects back on per player count once measured. Shadows follow one car today (`focusSun`); with several cars far apart they need a wider shadow area or are turned off at 5–6 players. |
 | `src/ui/react/` | `Couch.jsx`: the lobby (player count, QR, seat cards, car choice, map choice) and a small HUD per viewport (place, lap, item, power meter). The countdown and the results are shared, full screen. |
@@ -381,7 +382,6 @@ Left out for now: **vibration**. iPhone browsers cannot vibrate at all, so it wo
 
 ## 9. Decisions for you
 
-- **Bots:** fill the rest of the grid with AI cars (as single player does), or only the people playing?
 - **Cars:** every car available in split screen, or only the ones unlocked on this device? (There is no profile, so
   garage parts and paints would not apply either way.)
 - **Modes:** start with Single Race only? Battery battle would suit a couch well as a second mode.
