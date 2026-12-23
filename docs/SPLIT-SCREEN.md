@@ -47,7 +47,7 @@ One player is a valid choice too: the whole screen for one car, with the phone a
 ## 2. Architecture
 
 The TV is the only place the game runs. Phones are thin controllers: they draw no 3D and know nothing about the race.
-They send input and receive a little state back (seat colour, position, item, a buzz on a hit).
+They send input and receive a little state back (seat colour, place, lap, item).
 
 ```
  Phone 1 … Phone 6                       Coolify (existing Node server)                 TV / MacBook
@@ -182,9 +182,25 @@ corners. With tilt on, the hands hold the phone like a wheel and the thumbs stay
 - **Auto-gas** is an option, which frees the right thumb for drift and items.
 - The Ultimate button lights up when the power is ready, and the Item button shows the item the player holds.
 - The page keeps the screen on (Screen Wake Lock API) and goes full screen where the browser allows it.
-- On Android the phone buzzes on hits, item pickups and the finish (`navigator.vibrate`). iPhone browsers have no
-  vibration API; there it is silent.
 - The phone screen shows the seat colour, place, lap and current item, so a player can glance down.
+
+### Big buttons on every phone
+
+This matters most for the controller, so the layout is built for it from the start:
+
+- **Sizes follow the phone, not fixed pixels.** Button sizes are a share of the screen's short side, with a minimum
+  of about 15 mm, so a small phone and a big one both get buttons that fill the thumb's reach. On a tablet they stop
+  growing at a maximum, so they do not become absurd.
+- **iPhone screen shapes.** The page uses the whole screen (`viewport-fit=cover`) and keeps the buttons clear of the
+  notch or Dynamic Island and the home bar (`env(safe-area-inset-*)`). iPhone Safari has no full screen mode and its
+  address bar can take space in landscape, so sizes use the visible height (`svh` / `dvh`), not the full screen
+  height.
+- **No browser gestures getting in the way.** No zoom on double tap, no text selection, no long-press menu, no
+  pull-to-refresh, no scrolling (`touch-action: none`, `user-select: none`, `-webkit-touch-callout: none`).
+- **Instant response.** Buttons react on the finger going down (`pointerdown`), not on release, and the button
+  lights up at once so the player sees the press.
+- **Tested on real sizes** before it ships: a small iPhone (SE, 667 × 375), a big iPhone (Pro Max), a small and a big
+  Android phone, and a tablet. A test page in the browser's device mode covers the rest.
 
 ### Joining safely
 
@@ -229,7 +245,7 @@ TV → phone:
 | --- | --- | --- |
 | `pad-seat` | `{ seat, color, screen: 'name' \| 'car' \| 'wait' \| 'race' \| 'results' }` | the phone's screen changes |
 | `pad-hud` | `{ place, lap, laps, item, meter }` (`meter` 0..1: the Ultimate button lights up at 1) | when one of them changes |
-| `pad-buzz` | `{ ms }` | a hit, a pickup, the finish |
+| `pad-buzz` | `{ ms }` | a hit, a pickup, the finish (phase 2) |
 
 If the TV has heard nothing from a phone for half a second during a race, that car lets go of the gas (it coasts
 rather than driving into a wall at full speed).
@@ -239,7 +255,7 @@ rather than driving into a wall at full speed).
 | Where | Change |
 | --- | --- |
 | `server/relay.js` | `host` takes `kind: 'couch'`: a private room (never in Quick race), up to 7 members (TV + 6 phones), joins need one of the seat secrets the TV registered, `result` frames are ignored, no tokens. Does not log names. |
-| `pad.html`, `src/pad/` (new) | The phone controller page: name, car / map picker, tilt, buttons, wake lock, vibration, reconnect. No three.js. A second Vite entry in `vite.config.js`. |
+| `pad.html`, `src/pad/` (new) | The phone controller page: name, car / map picker, tilt, buttons, wake lock, reconnect (vibration in phase 2). No three.js. A second Vite entry in `vite.config.js`. |
 | `src/couch/layout.js` (new) | Player count + screen size → grid and viewport rectangles. Pure, tested. |
 | `src/couch/session.js` (new) | TV side: opens the couch room, makes one secret and one QR link per seat, gives each phone its seat, keeps each seat's latest controls, detects lost controllers. |
 | `src/race/race-core.js` | **The big one.** Today a race has one local player (`race.player`, `_pst`) and `update(dt, controls)` takes one set of controls. New option `seats: [{ name, carId }]`: several local human cars, `update(dt, controlsBySeat)`, item and power taps per seat, and the end of the race follows the humans, as the network race already does (`_mpCheckOver`). One seat stays the default, so single player and online races are unchanged. |
@@ -301,7 +317,15 @@ Ranked by how much they could hurt.
 4. **Several seats in the race core,** with tests. Single player and online races checked for no change.
 5. **Split rendering and the per-view HUD,** using the layout function.
 6. **Lobby:** player count, QR, seat cards, car choice, map choice, results.
-7. **Polish:** vibration, lost-controller pause, sound mix, quality per player count, optionally WebRTC input.
+7. **Polish:** lost-controller pause, sound mix, quality per player count.
+
+### Phase 2 (after the first version)
+
+- **Vibration.** A short buzz when the car is hit, picks up an item, uses the ultimate, and at the finish. Maybe a
+  very light tick on the arrows too, to be tried out: a buzz on every steering press may feel tiring rather than
+  helpful. This works on Android (`navigator.vibrate`). **iPhone browsers have no vibration API**, so iPhones stay
+  silent; that is a limit of Safari, not something the game can fix.
+- **Direct connection** between phone and TV (WebRTC) instead of going through the relay, for a little less delay.
 
 ## 9. Decisions for you
 
