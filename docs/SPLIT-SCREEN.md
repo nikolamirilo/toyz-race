@@ -131,47 +131,45 @@ steer = curve(clamp((angle - centre) / 35°, -1, 1))
   asked from a tap. The "Tap to start" screen is that tap. Android Chrome gives the data without asking.
 - **HTTPS only**: browsers give motion data only on secure pages. Production needs a domain with a certificate on
   Coolify (it issues one for an app with a domain); local testing on a phone needs HTTPS too (see [Risks](#7-risks)).
-- **Fallback**: if the sensor is missing or the permission is refused, the phone starts in button steering (below).
+- **Fallback**: if the sensor is missing or the permission is refused, tilt stays off and the arrows steer.
 
-### Two ways to steer, switch any time
+### One controller, tilt on or off
 
-Every phone has a **Tilt / Buttons** switch at the top of the screen. It works in the lobby and in the middle of a
-race, so each player uses what suits them.
+The controller looks the same for everyone, all the time. The ◀ ▶ arrows are **always on screen and always work**.
+Tilt is extra, turned on or off with one button.
 
-- **Tilt**: tilting the phone steers left and right. That is all tilt does; everything else is a button.
-- **Buttons**: big ◀ and ▶ buttons steer instead. Steering is then full left, straight or full right, like the
-  touch controls on a phone today (`src/ui/touch.js`).
+- **Tilt off**: the arrows steer: full left, straight or full right, like the touch controls on a phone today
+  (`src/ui/touch.js`).
+- **Tilt on**: tilting the phone steers left and right. That is all tilt does; everything else is a button. The
+  arrows still work: **while an arrow is held, it wins over the tilt**, and when it is let go the tilt steers again.
+- **Switching in the middle of a race** is allowed and safe. The tilt button is one tap and works at any moment;
+  turning tilt on takes a new centre from how the phone is held at that moment, so the car does not jerk to one
+  side. And since the arrows work with tilt on too, a player who wants to stop tilting in a hurry can just press an
+  arrow, without finding the tilt button at all.
 
-Both modes have the same five action buttons, which are the game's own controls:
+This is the usual way for phone racing games: one fixed layout, with tilt as a setting on top of it, so the buttons
+never move under the player's thumbs.
+
+The action buttons are the game's own controls:
 
 | Button | What it does in the game |
 | --- | --- |
+| **◀ ▶** | steer (always there, with or without tilt) |
 | **Gas** | throttle |
 | **Brake** | brake, and reverse when held |
 | **Drift** | handbrake slide (drift boosts) |
 | **Item** | use the item picked up from a crate |
 | **Ultimate** | the car's signature power, once the style meter is full |
+| **Tilt** | tilt steering on / off (and a new centre when it goes on) |
 
-Switching from buttons to tilt takes a new centre from how the phone is held at that moment.
+### Layout (phone held sideways)
 
-### Button layouts (phone held sideways)
-
-Tilt mode: the hands hold the phone like a wheel, so the buttons sit where the thumbs already are.
-
-```
-┌────────────────────────────────────────────────────────────┐
-│ [ ITEM ]          [ Tilt | Buttons ]          [ ULTIMATE ] │
-│                    P3 · Mia · 2nd · Lap 2/3                │
-│ [ DRIFT ]                                                  │
-│ [  BRAKE  ]                                  [    GAS    ] │
-└────────────────────────────────────────────────────────────┘
-```
-
-Buttons mode: the left thumb steers, the right thumb drives.
+The left thumb has the arrows, the right thumb has gas, brake and drift, and item and ultimate sit in the top
+corners. With tilt on, the hands hold the phone like a wheel and the thumbs stay on the same buttons.
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ [ ITEM ]          [ Tilt | Buttons ]          [ ULTIMATE ] │
+│ [ ITEM ]            [ TILT: ON ]              [ ULTIMATE ] │
 │                    P3 · Mia · 2nd · Lap 2/3     [ DRIFT ]  │
 │ [    ◀    ] [    ▶    ]              [ BRAKE ] [   GAS   ] │
 └────────────────────────────────────────────────────────────┘
@@ -181,8 +179,7 @@ Buttons mode: the left thumb steers, the right thumb drives.
   about 15 mm, so they can be hit without looking down. The whole area around a button counts as the button.
 - **Several fingers at once** (steer + gas + item), and a finger that slides from ◀ to ▶ switches without lifting, as
   the existing touch controls do.
-- **Auto-gas** is an option in both modes, on by default in buttons mode, which frees the right thumb for drift and
-  items.
+- **Auto-gas** is an option, which frees the right thumb for drift and items.
 - The Ultimate button lights up when the power is ready, and the Item button shows the item the player holds.
 - The page keeps the screen on (Screen Wake Lock API) and goes full screen where the browser allows it.
 - On Android the phone buzzes on hits, item pickups and the finish (`navigator.vibrate`). iPhone browsers have no
@@ -313,7 +310,7 @@ Ranked by how much they could hurt.
   garage parts and paints would not apply either way.)
 - **Modes:** start with Single Race only? Battery battle would suit a couch well as a second mode.
 - **Other controllers:** let a seat be a keyboard or a gamepad plugged into the computer as well as a phone?
-- **Default steering:** each phone can switch between tilt and buttons at any time. Which should a new player start
-  with: tilt, buttons, or a question on the phone?
+- **Tilt at the start:** the arrows always work, and tilt can be turned on or off at any time. Should tilt start on
+  or off for a new player?
 - **Remembering names:** the phone could prefill the last name typed, kept only on that phone (`localStorage`). Fine,
   or nothing kept at all?
