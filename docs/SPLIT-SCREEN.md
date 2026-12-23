@@ -34,8 +34,9 @@ history, no oil drops, no challenges.
    be during the race.
 4. Each player scans the QR code in their part of the screen. A web page opens on the phone (no app to install),
    and that phone belongs to that seat.
-5. The phone asks for a name, then shows "Tap to start". That tap asks for the motion sensor (iPhone needs it) and
-   turns the phone into a controller. On the TV, that seat's QR code is replaced by the player's name.
+5. The phone asks for a name and becomes a controller. On the TV, that seat's QR code is replaced by the player's
+   name. Every player starts with **tilt off**, steering with the arrows; tilt is one tap away (see
+   [The phone controller](#4-the-phone-controller)).
 6. Car choice: the player's part of the TV shows a big car; the phone has ◀ ▶ and **Ready**.
 7. When every seat is ready, player 1 picks the map (their phone works as the TV remote: ◀ ▶ and OK).
 8. The race starts. The screen is split into one view per player. Each phone steers by tilt, with buttons for gas,
@@ -123,12 +124,12 @@ angle = atan2(gravity.x, gravity.y)   (corrected for which way the phone is turn
 steer = curve(clamp((angle - centre) / 35°, -1, 1))
 ```
 
-- **Centre**: taken when the player taps "Start" (and again from a "re-centre" button), so any natural hold works.
+- **Centre**: taken when the player turns tilt on (and again from a "re-centre" button), so any natural hold works.
 - **Filtering**: a light low-pass filter against hand shake, a small dead zone (about 3°) in the middle, and a curve
   so small tilts give fine control and the last part of the range turns hard.
 - **Range**: about ±35° for full lock; a sensitivity slider on the phone changes it.
 - **iPhone**: motion data needs a permission prompt (`DeviceMotionEvent.requestPermission()`), and it can only be
-  asked from a tap. The "Tap to start" screen is that tap. Android Chrome gives the data without asking.
+  asked from a tap. The first tap on the Tilt button is that tap. Android Chrome gives the data without asking.
 - **HTTPS only**: browsers give motion data only on secure pages. Production needs a domain with a certificate on
   Coolify (it issues one for an app with a domain); local testing on a phone needs HTTPS too (see [Risks](#7-risks)).
 - **Fallback**: if the sensor is missing or the permission is refused, tilt stays off and the arrows steer.
@@ -138,7 +139,7 @@ steer = curve(clamp((angle - centre) / 35°, -1, 1))
 The controller looks the same for everyone, all the time. The ◀ ▶ arrows are **always on screen and always work**.
 Tilt is extra, turned on or off with one button.
 
-- **Tilt off**: the arrows steer: full left, straight or full right, like the touch controls on a phone today
+- **Tilt off** (how every player starts): the arrows steer: full left, straight or full right, like the touch controls on a phone today
   (`src/ui/touch.js`).
 - **Tilt on**: tilting the phone steers left and right. That is all tilt does; everything else is a button. The
   arrows still work: **while an arrow is held, it wins over the tilt**, and when it is let go the tilt steers again.
@@ -331,7 +332,5 @@ Left out for now: **vibration**. iPhone browsers cannot vibrate at all, so it wo
   garage parts and paints would not apply either way.)
 - **Modes:** start with Single Race only? Battery battle would suit a couch well as a second mode.
 - **Other controllers:** let a seat be a keyboard or a gamepad plugged into the computer as well as a phone?
-- **Tilt at the start:** the arrows always work, and tilt can be turned on or off at any time. Should tilt start on
-  or off for a new player?
 - **Remembering names:** the phone could prefill the last name typed, kept only on that phone (`localStorage`). Fine,
   or nothing kept at all?
