@@ -78,6 +78,8 @@ function Main({ m, kit }) {
     m.arenas.length ? kit.button('battle', 'Battery Battle', 'Knock batteries off · last car running wins', () => m.pickMode('battle'), null, { icon: 'battle' }) : null,
     kit.button('tt', 'Time Trial', 'Just you and the clock · medals', () => m.pickMode('timetrial'), null, { icon: 'tt' }),
     // Multiplayer needs the relay server: while offline it stays visible but cannot be selected.
+    // Split screen needs the relay too (the phones reach the screen through it)
+    MULTIPLAYER && kit.button('couch', 'Split screen', offline ? offNote : 'One screen · phones as controllers · 1–6', m.openCouch, null, { off: offline, skip: isOffline, icon: 'couch' }),
     MULTIPLAYER && kit.button('mp', 'Multiplayer', offline ? offNote : 'Host or join a room · up to 8', m.openMp, null, { off: offline, skip: isOffline, icon: 'mp' }),
   ].filter(Boolean);
   const wide = [

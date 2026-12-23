@@ -297,6 +297,8 @@ export function createMenuModel({ tracks, arenas = [], cars, items, handlers, st
     m.go('main');
   };
   m.playTutorial = () => { if (h.onTutorial) h.onTutorial(); };
+  /** split screen on this screen, phones as controllers (docs/SPLIT-SCREEN.md) */
+  m.openCouch = () => { if (h.onCouch) h.onCouch(); };
   m.openMp = () => {
     mp.msg = '';
     const at = { index: m.mpFirstIndex() };

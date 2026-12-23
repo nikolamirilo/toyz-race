@@ -179,6 +179,8 @@ net.on('message', (/** @type {string} */ type, /** @type {any} */ data) => {
     const was = S.seat && S.seat.screen;
     S.seat = data;
     if (data.carId) S.carId = data.carId;
+    // the page was opened again mid-session: the screen still knows this seat's name, carry on where it is
+    if (!S.named && data.screen !== 'name' && data.name) { S.name = cleanName(data.name); S.named = true; S.editing = false; }
     if (S.phase !== 'name' || S.named) S.phase = data.screen === 'name' && !S.named ? 'name' : 'seat';
     if (data.screen === 'name' && S.named) net.send('pad-name', { name: S.name }); // the screen forgot (it reloaded)
     if (was !== data.screen) { ctl.left = ctl.right = ctl.brake = ctl.drift = false; ctl.wheelHeld = false; ctl.wheel = 0; if (data.screen === 'race' && S.tilt) tiltZero = null; }

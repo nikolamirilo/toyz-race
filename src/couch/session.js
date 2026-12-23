@@ -35,6 +35,8 @@ export function createCouchSession(o) {
     trackIdx: 0,
     weather: 'random',
     laps: 3,
+    /** 'random': what the screen rolled for the preview (and the race), shown on the phones too */
+    rolled: '',
     error: '',
     open: false,
   };
@@ -231,10 +233,11 @@ export function createCouchSession(o) {
     const waitingFor = seats.filter((y) => !(y.peer && y.name && y.ready)).length;
     const screen = !x.name ? 'name' : s.screen === 'lobby' ? 'car' : s.screen;
     return {
-      seat: x.index, seatColor: x.color, lead: x.index === 0, screen, players: seats.length,
+      seat: x.index, seatColor: x.color, lead: x.index === 0, screen, players: seats.length, name: x.name,
       carId: c.id, carColor: c.color, carAccent: c.accent, carType: c.type || '',
       ready: x.ready, waiting: waitingFor ? `waiting for ${waitingFor}` : '',
-      trackName: t ? t.name : '', weather: WEATHER_NAMES[s.weather] || s.weather, laps: s.laps,
+      trackName: t ? t.name : '', laps: s.laps,
+      weather: (WEATHER_NAMES[s.weather] || s.weather) + (s.weather === 'random' && s.rolled ? ' · ' + (WEATHER_NAMES[s.rolled] || s.rolled) : ''),
       place: x.place || 0,
     };
   }
@@ -271,6 +274,8 @@ export function createCouchSession(o) {
       x.hudAt = HUD_EVERY;
       net.send('pad-hud', data, x.peer);
     },
+    /** the screen rolled the random weather: the phones show it too */
+    setRolled(kind) { if (kind !== s.rolled) { s.rolled = kind; if (s.screen === 'map') sendAll(); } },
     pickTrack(k) { pick(seats[0] || makeSeat(0), k < 0 ? 'left' : 'right', 'map'); },
     setTrack(id) { const i = o.tracks.findIndex((t) => t.id === id); if (i >= 0) { s.trackIdx = i; s.laps = o.tracks[i].defaultLaps || 3; sendAll(); changed(); } },
     close() {
