@@ -48,7 +48,7 @@ One player is a valid choice too: the whole screen for one car, with the phone a
 ## 2. Architecture
 
 The TV is the only place the game runs. Phones are thin controllers: they draw no 3D and know nothing about the race.
-They send input and receive a little state back (seat colour, place, lap, item).
+They send input and receive a little state back (the car's colours, place, lap, item).
 
 ```
  Phone 1 … Phone 6                       Coolify (existing Node server)                 TV / MacBook
@@ -164,7 +164,7 @@ steer         = curve(wheel angle / 135°)          −1 … 1, sent to the game
   until it lifts).
 - A touch very near the centre does not count until the finger moves out a little, so the wheel cannot spin wildly.
 - The wheel is drawn as a picture (SVG) and turned with a CSS rotation: cheap, smooth on any phone, and it can look
-  like the toy cars' own wheels (in the seat colour, with a horn button in the middle that plays the horn).
+  like the toy cars' own wheels (in the car's colours, with a horn button in the middle that plays the horn).
 - About ±135° from straight to full lock, so a quick flick of the finger is enough for a sharp turn.
 
 The action buttons are the game's own controls:
@@ -214,7 +214,30 @@ Wheel:
 - **Auto-gas** is an option, which frees the right thumb for drift and items.
 - The Ultimate button lights up when the power is ready, and the Item button shows the item the player holds.
 - The page keeps the screen on (Screen Wake Lock API) and goes full screen where the browser allows it.
-- The phone screen shows the seat colour, place, lap and current item, so a player can glance down.
+- The phone screen shows the place, lap and current item, so a player can glance down.
+
+### The controller wears the car's colours
+
+The whole controller screen is themed by the car the player picked, so every car's controller looks different and a
+player knows their phone at a glance.
+
+- Every car already has two colours in `src/cars/defs.js`: a main `color` and an `accent` (Pip Squeak is banana
+  yellow with red, Hopscotch tangerine with navy, Biscuit Bus seafoam with cream, and so on). With a paint job picked,
+  the paint's colours are used instead.
+- **Background**: a gradient of the main colour, from bright at the top to a darker shade at the bottom, with a faint
+  large outline of the car type (kart, buggy, van, rally…) behind the buttons.
+- **Buttons**: glassy dark or light panels (whichever reads better on that colour), outlined in the accent colour.
+  Gas, the wheel's centre and the lit-up Ultimate button use the accent colour.
+- **The wheel** is drawn in the car's colours too.
+- **Readable on every car**: text and icons pick black or white by how light the background is, so a yellow car and
+  a dark blue car are both easy to read.
+- **While picking a car**, the background changes live with each ◀ ▶ press, so the phone already shows what the
+  controller will look like.
+- Two players can pick the same car and get the same colours; their name and player number stay on the phone, so
+  they can still tell them apart.
+
+The TV keeps one fixed **seat colour** per player (the dividers and name tags of the views), so two players with the
+same car are still easy to tell apart on the big screen.
 
 ### Big buttons on every phone
 
@@ -275,7 +298,7 @@ TV → phone:
 
 | Type | Data | When |
 | --- | --- | --- |
-| `pad-seat` | `{ seat, color, screen: 'name' \| 'car' \| 'wait' \| 'race' \| 'results' }` | the phone's screen changes |
+| `pad-seat` | `{ seat, seatColor, carColor, carAccent, carType, screen: 'name' \| 'car' \| 'wait' \| 'race' \| 'results' }` | the phone's screen changes, or the car on show changes |
 | `pad-hud` | `{ place, lap, laps, item, meter }` (`meter` 0..1: the Ultimate button lights up at 1) | when one of them changes |
 
 If the TV has heard nothing from a phone for half a second during a race, that car lets go of the gas (it coasts
