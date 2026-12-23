@@ -63,6 +63,19 @@ export function createNet(opts = {}) {
       return connect({ t: 'host', name, meta: meta || {}, ...(auth ? { auth } : {}) });
     },
     /**
+     * Split screen (docs/SPLIT-SCREEN.md): host a private couch room. `keys`: one secret per seat; a phone joins with
+     * join(code, { key }). Nothing about the room is saved.
+     * @param {{ name?: string, keys: string[] }} o
+     */
+    hostCouch({ name, keys }) {
+      return connect({ t: 'host', kind: 'couch', keys: Array.isArray(keys) ? keys : [], name: name || 'Screen', meta: {} });
+    },
+    /** host of a couch room: the seat secrets changed (the player count changed) */
+    setCouchKeys(keys) {
+      if (!net.connected || !net.isHost) return false;
+      return raw({ t: 'couch-keys', keys: Array.isArray(keys) ? keys : [] });
+    },
+    /**
      * Quick race: a seat in an open public room (or a new one, as its host). Only relays whose /mp/info lists
      * 'quick' know it (see features()).
      * @param {{ name?: string, meta?: Record<string, unknown>, auth?: string, mode?: 'casual' | 'ranked' | 'battle' | 'cup' }} [opts]
@@ -89,11 +102,14 @@ export function createNet(opts = {}) {
       if (!net.connected || !playerId) return false;
       return raw({ t: 'invite', to: String(playerId) });
     },
-    /** @param {string} code @param {{ name?: string, meta?: Record<string, unknown>, auth?: string }} [opts] */
-    join(code, { name, meta, auth } = {}) {
+    /**
+     * @param {string} code
+     * @param {{ name?: string, meta?: Record<string, unknown>, auth?: string, key?: string }} [opts] key: a couch room's seat secret
+     */
+    join(code, { name, meta, auth, key } = {}) {
       const c = String(code ?? '').trim().toUpperCase();
       if (!/^[A-Z]{4}$/.test(c)) return Promise.reject(new Error('Enter the 4-letter room code.'));
-      return connect({ t: 'join', code: c, name, meta: meta || {}, ...(auth ? { auth } : {}) });
+      return connect({ t: 'join', code: c, name, meta: meta || {}, ...(auth ? { auth } : {}), ...(key ? { key } : {}) });
     },
     /**
      * Host only: the final standings of the race that just ended, for the match history. Each entry:
