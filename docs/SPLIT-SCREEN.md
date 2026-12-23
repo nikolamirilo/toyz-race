@@ -45,6 +45,9 @@ history, no oil drops, no challenges.
    brake / drift, item and power.
 9. Results show on the TV. "Again", "Change map" or "Change cars". Closing the session on the TV forgets everything.
 
+**It is a Single Race, only with people.** The same race as the Single Race mode (laps, items, signature powers,
+every track), nothing else changes. No other modes for now.
+
 **No bots.** Only the people playing are in the race: pick 4 players and 4 cars race, one per view. One player is a
 valid choice too: the whole screen for one car alone on the track, with the phone as the gamepad.
 
@@ -383,7 +386,6 @@ Left out for now: **vibration**. iPhone browsers cannot vibrate at all, so it wo
 
 ## 9. Decisions for you
 
-- **Modes:** start with Single Race only? Battery battle would suit a couch well as a second mode.
 - **Other controllers:** let a seat be a keyboard or a gamepad plugged into the computer as well as a phone?
 - **Remembering names:** the phone could prefill the last name typed, kept only on that phone (`localStorage`). Fine,
   or nothing kept at all?
