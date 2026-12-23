@@ -12,9 +12,11 @@ import { createNet } from '../net/index.js';
 import { CARS } from '../cars/defs.js';
 import { parsePadHash, cleanName, carTheme, INPUT_HZ, NAME_MAX } from '../couch/protocol.js';
 
+import { itemArtSvg } from '../ui/itemArt.js';
+import { powerIconSvg } from '../ui/gameIcons.js';
 const NAME_KEY = 'toyz-pad-name';
 const MODE_KEY = 'toyz-pad-steer'; // 'arrows' | 'wheel', remembered on the phone
-const WHEEL_LOCK = 135; // degrees of wheel turn for full lock
+const WHEEL_LOCK = 110; // degrees the wheel turns on the screen at full lock
 const TILT_LOCK = 32; // degrees of phone turn for full lock
 const TILT_DEAD = 2.5;
 
@@ -275,6 +277,7 @@ function applyTheme() {
   st.setProperty('--panel', th.panel); st.setProperty('--panelOn', th.panelOn); st.setProperty('--line', th.line);
   st.setProperty('--accent', th.accent); st.setProperty('--accentInk', th.accentInk);
   st.setProperty('--seat', (S.seat && S.seat.seatColor) || '#fff');
+  st.setProperty('--car', (S.seat && S.seat.carColor) || '#e8483b');
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', th.bottom);
   return car;
@@ -389,7 +392,7 @@ const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st',
 function raceScreen() {
   // top: where the car is, the steering switch, tilt
   const place = h('span'), lap = h('span'), item = h('span');
-  hudEls = { place, lap, item, ult: null, meter: null };
+  hudEls = { place, lap, item, itemB: null, itemArt: null, itemName: null, ult: null, ultArt: null, ultName: null, meter: null, itemId: '', pw: '', ready: false };
   const seg = h('div', { class: 'pd-seg' });
   for (const [mode, label] of [['arrows', 'Arrows'], ['wheel', 'Wheel']]) {
     const b = h('button', { type: 'button', class: S.steerMode === mode ? 'on' : '', text: label });
@@ -415,12 +418,15 @@ function raceScreen() {
   const act = (cls, icon, label) => h('button', { type: 'button', class: 'pd-btn pd-act ' + cls }, svg(icon), h('span', { text: label }));
   const brake = hold(act('brake', ICON.brake, 'Brake'), () => { ctl.brake = true; sendInput(); }, () => { ctl.brake = false; sendInput(); });
   const drift = hold(act('drift', ICON.drift, 'Drift'), () => { ctl.drift = true; sendInput(); }, () => { ctl.drift = false; sendInput(); });
-  const itemB = hold(act('item', ICON.item, 'Item'), () => { ctl.fireN++; sendInput(); }, () => {});
-  const ult = act('ult', ICON.ult, 'Ultimate');
+  // Item: the picture and name of the item held ("No item" when empty). Ultimate: the car's own power, its meter,
+  // and READY when it can be used.
+  const itemArt = h('span', { class: 'art' }, svg(ICON.item)), itemName = h('span', { class: 'nm', text: 'No item' });
+  const itemB = hold(h('button', { type: 'button', class: 'pd-btn pd-act item' }, itemArt, itemName), () => { ctl.fireN++; sendInput(); }, () => {});
+  const ultArt = h('span', { class: 'art' }), ultName = h('span', { class: 'nm', text: 'Ultimate' });
   const meter = h('span', { class: 'meter' }, h('i'));
-  ult.append(meter);
+  const ult = h('button', { type: 'button', class: 'pd-btn pd-act ult' }, ultArt, ultName, meter);
   hold(ult, () => { ctl.specialN++; sendInput(); }, () => {});
-  hudEls.ult = ult; hudEls.meter = /** @type {HTMLElement} */ (meter.firstChild);
+  Object.assign(hudEls, { itemB, itemArt, itemName, ult, ultArt, ultName, meter: /** @type {HTMLElement} */ (meter.firstChild) });
   // thumbs rest on the bottom row (the two held buttons), the taps sit above them
   const acts = h('div', { class: 'pd-acts' }, itemB, ult, drift, brake);
   const deck = h('div', { class: 'pd-deck' }, steer, acts);
@@ -431,55 +437,87 @@ function raceScreen() {
   return el;
 }
 
+/** a toy steering wheel in the car's colours (viewBox 200): chunky rim with grips, three spokes, a hub for the horn */
+function wheelSvg() {
+  let grips = '';
+  for (let k = 0; k < 28; k++) {
+    const a = (k / 28) * Math.PI * 2;
+    if (Math.abs(Math.sin(a)) > 0.97 && Math.cos(a) < 0) continue; // (not over the top mark)
+    const x = 100 + Math.sin(a) * 84, y = 100 - Math.cos(a) * 84;
+    grips += `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="3.2" ry="9" transform="rotate(${((a * 180) / Math.PI).toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})"/>`;
+  }
+  return '<defs><radialGradient id="pdHub" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#4a5170"/><stop offset="1" stop-color="#151a2c"/></radialGradient></defs>' +
+    // the spokes: left, right, down, under the rim
+    '<g fill="#232a44" stroke="#0b0e1a" stroke-width="3" stroke-linejoin="round">' +
+    '<path d="M18 92h52l8 10-8 10H18z"/><path d="M182 92h-52l-8 10 8 10h52z"/><path d="M88 128h24l6 56H82z"/></g>' +
+    '<path d="M22 97h46M178 97h-46" stroke="#fff" stroke-opacity=".18" stroke-width="3" stroke-linecap="round"/>' +
+    // the rim: dark edge, the car's colour, grips, a shine, the accent mark at the top
+    '<circle cx="100" cy="100" r="84" fill="none" stroke="#0b0e1a" stroke-width="34"/>' +
+    '<circle cx="100" cy="100" r="84" fill="none" style="stroke:var(--car)" stroke-width="27"/>' +
+    `<g fill="#000" fill-opacity=".2" stroke="none">${grips}</g>` +
+    '<path d="M34 66A76 76 0 0 1 100 24" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="6" stroke-linecap="round"/>' +
+    '<rect x="91" y="4" width="18" height="30" rx="5" style="fill:var(--accent)" stroke="#0b0e1a" stroke-width="3"/>' +
+    // the hub
+    '<circle cx="100" cy="102" r="40" fill="url(#pdHub)" stroke="#0b0e1a" stroke-width="4"/>' +
+    '<circle cx="100" cy="102" r="29" style="fill:var(--accent)" stroke="#0b0e1a" stroke-width="3"/>' +
+    '<path d="M86 96a16 12 0 0 1 22-6" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="4" stroke-linecap="round"/>' +
+    '<g style="stroke:var(--accentInk)" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M89 98v8h6l9 7V91l-9 7"/><path d="M110 96a8 8 0 0 1 0 12"/></g>';
+}
+
+/**
+ * The wheel. It steers by sliding the thumb sideways anywhere on the left half (from where it touched down), not by
+ * going round a circle: precise near the middle, full lock a short slide away. The wheel turns with it and springs back
+ * when the thumb lifts. A tap on the hub is the horn.
+ */
 function wheelEl() {
+  const zone = h('div', { class: 'pd-wheelzone' });
   const wrap = h('div', { class: 'pd-wheel' });
   const rim = h('div', { class: 'rim' });
-  rim.append(svg(
-    '<circle cx="50" cy="50" r="44" stroke-width="9"/>' +
-    '<path d="M8 50h28M64 50h28M50 64v30" stroke-width="7"/>' +
-    '<path d="M50 6v8" stroke-width="5" stroke="var(--accent)"/>', '0 0 100 100'));
-  const horn = tap('Horn', () => net.send('pad-horn', {}), 'pd-horn');
-  horn.addEventListener('pointerdown', (e) => e.stopPropagation());
-  wrap.append(rim, horn);
-  let id = null, startA = 0, startW = 0;
-  const angleAt = (e) => {
-    const r = wrap.getBoundingClientRect();
-    return (Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180) / Math.PI;
-  };
-  let lastA = 0, acc = 0;
-  wrap.addEventListener('pointerdown', (e) => {
+  rim.append(svg(wheelSvg(), '0 0 200 200'));
+  const hint = h('div', { class: 'pd-wheelhint', text: '◀ slide ▶' });
+  wrap.append(rim);
+  zone.append(wrap, hint);
+  let id = null, x0 = 0, y0 = 0, t0 = 0, onHub = false, moved = false;
+  const DEAD = 0.04;
+  const shape = (v) => { const a = Math.abs(v); if (a < DEAD) return 0; return Math.sign(v) * Math.pow((a - DEAD) / (1 - DEAD), 1.3); };
+  zone.addEventListener('pointerdown', (e) => {
     if (id != null) return;
     e.preventDefault();
     id = e.pointerId;
-    try { wrap.setPointerCapture(id); } catch { /* old browsers */ }
-    startA = lastA = angleAt(e); acc = 0; startW = ctl.wheel;
-    ctl.wheelHeld = true;
+    try { zone.setPointerCapture(id); } catch { /* old browsers */ }
+    x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); moved = false;
+    const r = wrap.getBoundingClientRect();
+    onHub = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height * 0.51)) < r.width * 0.22;
+    ctl.wheelHeld = true; ctl.wheel = 0;
     rim.classList.remove('back');
+    zone.classList.add('held');
+    if (onHub) wrap.classList.add('honk');
   });
-  wrap.addEventListener('pointermove', (e) => {
+  zone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== id) return;
-    const a = angleAt(e);
-    let d = a - lastA;
-    while (d > 180) d -= 360;
-    while (d < -180) d += 360;
-    lastA = a; acc += d; // unwrapped: a finger can go round past the left or right end
-    ctl.wheel = Math.max(-WHEEL_LOCK, Math.min(WHEEL_LOCK, startW + acc));
+    const r = wrap.getBoundingClientRect();
+    if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) { moved = true; wrap.classList.remove('honk'); }
+    // full lock after a slide of about a third of the wheel
+    const v = Math.max(-1, Math.min(1, (e.clientX - x0) / (r.width * 0.34)));
+    ctl.wheel = shape(v) * WHEEL_LOCK;
     rim.style.transform = `rotate(${ctl.wheel}deg)`;
     sendInput();
   });
   const up = (e) => {
     if (e.pointerId !== id) return;
     id = null;
+    if (onHub && !moved && performance.now() - t0 < 450 && e.type === 'pointerup') net.send('pad-horn', {});
+    wrap.classList.remove('honk');
+    zone.classList.remove('held');
     ctl.wheelHeld = false; ctl.wheel = 0; // springs back to the middle
     rim.classList.add('back');
     rim.style.transform = 'rotate(0deg)';
     sendInput();
   };
-  wrap.addEventListener('pointerup', up);
-  wrap.addEventListener('pointercancel', up);
-  wrap.addEventListener('lostpointercapture', up);
-  void startA;
-  return wrap;
+  zone.addEventListener('pointerup', up);
+  zone.addEventListener('pointercancel', up);
+  zone.addEventListener('lostpointercapture', up);
+  return zone;
 }
 
 function paintTilt() {
@@ -493,9 +531,23 @@ function paintHud() {
   const d = S.hud || {};
   hudEls.place.replaceChildren(h('b', { text: d.place ? ordinal(d.place) : '–' }), d.n ? ' / ' + d.n : '');
   hudEls.lap.textContent = d.laps ? `Lap ${Math.min(d.laps, d.lap || 1)}/${d.laps}` : '';
-  hudEls.item.textContent = d.done ? 'Finished' : d.item ? String(d.item) : '';
-  if (hudEls.ult) hudEls.ult.classList.toggle('full', (d.meter || 0) >= 1);
-  if (hudEls.meter) hudEls.meter.style.width = Math.round(Math.min(1, d.meter || 0) * 100) + '%';
+  hudEls.item.textContent = d.done ? 'Finished' : '';
+  const E = hudEls;
+  if (E.itemB && (d.item || '') !== E.itemId) {
+    E.itemId = d.item || '';
+    E.itemArt.innerHTML = E.itemId ? itemArtSvg(E.itemId) || '' : '';
+    if (!E.itemArt.innerHTML) E.itemArt.replaceChildren(svg(ICON.item));
+    E.itemName.textContent = E.itemId ? d.itemName || 'Item' : 'No item';
+    E.itemB.classList.toggle('has', !!E.itemId);
+    if (E.itemId) { E.itemB.classList.remove('pop'); void E.itemB.offsetWidth; E.itemB.classList.add('pop'); }
+  }
+  if (E.ult) {
+    if ((d.pw || '') !== E.pw) { E.pw = d.pw || ''; E.ultArt.innerHTML = powerIconSvg(E.pw); }
+    const ready = (d.meter || 0) >= 1;
+    E.ultName.textContent = ready ? (d.pwName || 'Ultimate') + ' · Ready' : d.pwName || 'Ultimate';
+    if (ready !== E.ready) { E.ready = ready; E.ult.classList.toggle('full', ready); }
+  }
+  if (E.meter) E.meter.style.width = Math.round(Math.min(1, d.meter || 0) * 100) + '%';
 }
 
 // stop the page from scrolling or zooming under a thumb

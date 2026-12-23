@@ -28,7 +28,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = S.exp || 1.1;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-document.body.appendChild(renderer.domElement);
+if (!S.views) document.body.appendChild(renderer.domElement); // (split views draw into a 2D canvas of their own, below)
 
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -214,6 +214,39 @@ for (const c of S.cars) {
 
 if (track.sun) { track.sun.castShadow = true; track.sun.shadow.mapSize.set(4096, 4096); if (track.followShadow) track.followShadow(o, 16); }
 
+if (S.views) {
+  // Split screen: one chase view per car in a 2x2 grid, each framed in its seat colour, as the TV shows a race
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  document.body.appendChild(out);
+  const g = out.getContext('2d');
+  g.fillStyle = '#0b0f1e'; g.fillRect(0, 0, W, H);
+  const gap = Math.round(W * 0.008), cw = Math.floor((W - gap) / 2), ch = Math.floor((H - gap) / 2);
+  renderer.setSize(cw, ch);
+  for (let i = 0; i < 4; i++) {
+    const c = S.cars[S.views[i].car], v = S.views[i];
+    const vc = new THREE.PerspectiveCamera(S.fov || 52, cw / ch, 0.1, 1500);
+    vc.position.copy(at([c.side + (v.dx || 0), 1.3, c.ahead - 4.4]));
+    vc.lookAt(at([c.side + (v.lx || 0), 0.5, c.ahead + 6]));
+    vc.updateMatrixWorld();
+    const rt = new THREE.WebGLRenderTarget(cw, ch, { type: THREE.HalfFloatType, samples: 4 });
+    const comp = new EffectComposer(renderer, rt);
+    comp.addPass(new RenderPass(scene, vc));
+    comp.addPass(new UnrealBloomPass(new THREE.Vector2(cw / 2, ch / 2), S.bloom ?? 0.2, 0.55, 0.9));
+    comp.addPass(new OutputPass());
+    comp.setSize(cw, ch);
+    comp.render(0.016); comp.render(0.016);
+    const x = (i % 2) * (cw + gap), y = Math.floor(i / 2) * (ch + gap);
+    g.drawImage(renderer.domElement, x, y, cw, ch);
+    const col = S.seats[i], lw = Math.max(3, Math.round(W * 0.005));
+    g.strokeStyle = col; g.lineWidth = lw; g.strokeRect(x + lw / 2, y + lw / 2, cw - lw, ch - lw);
+    // the seat's tag, top left, as on the TV
+    const th = Math.round(H * 0.06), tw = Math.round(th * 1.9), tx = x + lw * 3, ty = y + lw * 3;
+    g.fillStyle = col; g.beginPath(); g.roundRect(tx, ty, tw, th, th / 2); g.fill();
+    g.fillStyle = '#10131f'; g.font = `800 ${Math.round(th * 0.55)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('P' + (i + 1), tx + tw / 2, ty + th / 2 + 1);
+  }
+  window.__ready = true;
+} else {
 const cam = new THREE.PerspectiveCamera(S.fov || 32, W / H, 0.1, 1500);
 cam.position.copy(at(S.cam));
 cam.lookAt(at(S.look));
@@ -230,3 +263,4 @@ composer.setSize(W, H);
 composer.render(0.016);
 composer.render(0.016);
 window.__ready = true;
+}

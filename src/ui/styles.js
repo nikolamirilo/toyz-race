@@ -1110,7 +1110,7 @@ html.tr-touch .tr-ph-st{width:44px; height:44px}
 .tr-cup-past .tr-trophy{height:3em; width:auto}
 .tr-cup-past small{font-size:.62em; font-weight:600; color:#8f98b3; line-height:1.2}
 /* the notice bar of the main menu */
-.tr-hub.three{grid-template-columns:1.7fr 1fr 1fr 1fr}
+.tr-hub.three{grid-template-columns:1.3fr 1fr 1fr 1fr}
 .tr-hub.three .tr-tile-mode .tr-tile-s{font-size:.78em}
 .tr-hub.noted{grid-template-rows:auto 1fr 1fr auto}
 .tr-hub.noted > .tr-hub-low{grid-row:4}
@@ -1610,7 +1610,7 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-wordmark{left:calc(1.6em + var(--sal)); top:calc(.8em + var(--sat)); font-size:1.5em}
   .tr-hub{left:calc(1.6em + var(--sal)); right:calc(1.6em + var(--sar)); top:calc(3.9em + var(--sat)); bottom:calc(2.6em + var(--sab)); grid-template-columns:1.6fr 1fr 1fr; gap:.6em}
   .tr-hub-low{grid-template-columns:1.6fr 1fr 1fr; min-height:3.4em}
-  .tr-hub.three{grid-template-columns:1.35fr 1fr 1fr 1fr}
+  .tr-hub.three{grid-template-columns:1.15fr 1fr 1fr 1fr}
   .tr-tile{padding:.65em .85em; border-radius:.9em; gap:.3em}
   .tr-tile.tr-focus{outline-width:.15em; outline-offset:.14em; transform:translateY(-.12em)}
   .tr-tile-s{display:none}

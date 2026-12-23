@@ -77,4 +77,16 @@ export const SCENES = {
       { car: 'ironlunchbox', side: 2.4, ahead: -0.1 },
     ],
   },
+  // Split screen: four chase views, one per player, framed in the seat colours
+  couch: {
+    track: 'garden', t: 0.985, fov: 50, bloom: 0.15,
+    seats: ['#ff4d6d', '#3c8dff', '#ffd23f', '#41d67a'],
+    cars: [
+      { car: 'pipsqueak', side: -1.3, ahead: 6.5, steer: 0.1 },
+      { car: 'gruffstomper', side: 1.4, ahead: 3.2, steer: -0.1 },
+      { car: 'picnicrocket', side: -1.2, ahead: -0.2, steer: 0.05 },
+      { car: 'mudmuffin', side: 1.3, ahead: -3.6 },
+    ],
+    views: [{ car: 0, lx: 0.3 }, { car: 1, lx: -0.6 }, { car: 2, lx: 0.6 }, { car: 3, lx: -0.8 }],
+  },
 };

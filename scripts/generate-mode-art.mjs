@@ -23,7 +23,7 @@ try {
   process.exit(1);
 }
 
-const MODES = ['race', 'champ', 'elim', 'battle', 'tt', 'mp', 'garage', 'boards'];
+const MODES = ['race', 'champ', 'elim', 'battle', 'tt', 'mp', 'garage', 'boards', 'couch'];
 // most pictures fill a mode tile; the Single Race tile is the big one, so its picture is larger
 const SIZE = { race: [1200, 900] };
 const args = process.argv.slice(2);

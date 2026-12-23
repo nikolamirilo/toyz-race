@@ -170,7 +170,7 @@ function Main({ m, kit }) {
 }
 
 /** Tiles with a picture: staged photos from the game itself, made by `npm run mode-art` (scripts/mode-art/). */
-const TILE_ART = new Set(['champ', 'elim', 'battle', 'tt', 'mp', 'garage', 'boards']);
+const TILE_ART = new Set(['champ', 'elim', 'battle', 'tt', 'mp', 'garage', 'boards', 'couch']);
 
 /** One hub tile: picture, icon, label and line of detail, or custom children (the hero). */
 function HubTile({ it, i, nav, cls, style = undefined, children = null }) {
