@@ -131,23 +131,59 @@ steer = curve(clamp((angle - centre) / 35°, -1, 1))
   asked from a tap. The "Tap to start" screen is that tap. Android Chrome gives the data without asking.
 - **HTTPS only**: browsers give motion data only on secure pages. Production needs a domain with a certificate on
   Coolify (it issues one for an app with a domain); local testing on a phone needs HTTPS too (see [Risks](#7-risks)).
-- **Fallback**: if the sensor is missing or the permission is refused, the phone shows touch steering (left / right
-  buttons, as the existing touch controls in `src/ui/touch.js` do). The player can also switch to it on purpose.
+- **Fallback**: if the sensor is missing or the permission is refused, the phone starts in button steering (below).
 
-### Buttons (phone held sideways)
+### Two ways to steer, switch any time
+
+Every phone has a **Tilt / Buttons** switch at the top of the screen. It works in the lobby and in the middle of a
+race, so each player uses what suits them.
+
+- **Tilt**: tilting the phone steers left and right. That is all tilt does; everything else is a button.
+- **Buttons**: big ◀ and ▶ buttons steer instead. Steering is then full left, straight or full right, like the
+  touch controls on a phone today (`src/ui/touch.js`).
+
+Both modes have the same five action buttons, which are the game's own controls:
+
+| Button | What it does in the game |
+| --- | --- |
+| **Gas** | throttle |
+| **Brake** | brake, and reverse when held |
+| **Drift** | handbrake slide (drift boosts) |
+| **Item** | use the item picked up from a crate |
+| **Ultimate** | the car's signature power, once the style meter is full |
+
+Switching from buttons to tilt takes a new centre from how the phone is held at that moment.
+
+### Button layouts (phone held sideways)
+
+Tilt mode: the hands hold the phone like a wheel, so the buttons sit where the thumbs already are.
 
 ```
-┌───────────────────────────────────────────────────────────┐
-│  [ ITEM ]                                    [ POWER ]    │
-│                                                           │
-│                 P3 · Mia · 2nd · Lap 2/3                  │
-│                                                           │
-│  [ BRAKE / DRIFT ]                              [ GAS ]   │
-└───────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────┐
+│ [ ITEM ]          [ Tilt | Buttons ]          [ ULTIMATE ] │
+│                    P3 · Mia · 2nd · Lap 2/3                │
+│ [ DRIFT ]                                                  │
+│ [  BRAKE  ]                                  [    GAS    ] │
+└────────────────────────────────────────────────────────────┘
 ```
 
-- Thumbs rest on **gas** (right) and **brake / drift** (left), while the hands tilt the phone. Auto-gas is an option,
-  as in the existing touch controls.
+Buttons mode: the left thumb steers, the right thumb drives.
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ [ ITEM ]          [ Tilt | Buttons ]          [ ULTIMATE ] │
+│                    P3 · Mia · 2nd · Lap 2/3     [ DRIFT ]  │
+│ [    ◀    ] [    ▶    ]              [ BRAKE ] [   GAS   ] │
+└────────────────────────────────────────────────────────────┘
+```
+
+- **Big buttons.** Steering and gas take about a third of the screen height each, and no button is smaller than
+  about 15 mm, so they can be hit without looking down. The whole area around a button counts as the button.
+- **Several fingers at once** (steer + gas + item), and a finger that slides from ◀ to ▶ switches without lifting, as
+  the existing touch controls do.
+- **Auto-gas** is an option in both modes, on by default in buttons mode, which frees the right thumb for drift and
+  items.
+- The Ultimate button lights up when the power is ready, and the Item button shows the item the player holds.
 - The page keeps the screen on (Screen Wake Lock API) and goes full screen where the browser allows it.
 - On Android the phone buzzes on hits, item pickups and the finish (`navigator.vibrate`). iPhone browsers have no
   vibration API; there it is silent.
@@ -195,7 +231,7 @@ TV → phone:
 | Type | Data | When |
 | --- | --- | --- |
 | `pad-seat` | `{ seat, color, screen: 'name' \| 'car' \| 'wait' \| 'race' \| 'results' }` | the phone's screen changes |
-| `pad-hud` | `{ place, lap, laps, item }` | when one of them changes |
+| `pad-hud` | `{ place, lap, laps, item, meter }` (`meter` 0..1: the Ultimate button lights up at 1) | when one of them changes |
 | `pad-buzz` | `{ ms }` | a hit, a pickup, the finish |
 
 If the TV has heard nothing from a phone for half a second during a race, that car lets go of the gas (it coasts
@@ -277,6 +313,7 @@ Ranked by how much they could hurt.
   garage parts and paints would not apply either way.)
 - **Modes:** start with Single Race only? Battery battle would suit a couch well as a second mode.
 - **Other controllers:** let a seat be a keyboard or a gamepad plugged into the computer as well as a phone?
-- **Default steering:** tilt by default with touch as the fallback, or ask each player on their phone?
+- **Default steering:** each phone can switch between tilt and buttons at any time. Which should a new player start
+  with: tilt, buttons, or a question on the phone?
 - **Remembering names:** the phone could prefill the last name typed, kept only on that phone (`localStorage`). Fine,
   or nothing kept at all?
