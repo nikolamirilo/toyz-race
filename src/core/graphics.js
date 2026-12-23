@@ -114,12 +114,21 @@ export function createGraphics(renderer, scene, camera) {
   function beginFrame() {
     if (!compileWanted) return null;
     compileWanted = false;
-    const unculled = [];
-    scene.traverse((o) => { if (o.frustumCulled && o.visible) { o.frustumCulled = false; unculled.push(o); } });
-    return unculled;
+    const unculled = [], shown = [];
+    // Objects that are hidden now but may appear later (a car's dirt coat, the speed lines...) say so with
+    // `userData.warm`: they are drawn in this frame too, so their first showing mid-race compiles nothing. They
+    // are made to draw nothing in that state (clean coat, black additive lines). (Their parents must be visible.)
+    scene.traverse((o) => {
+      if (!o.visible && o.userData.warm) { o.visible = true; shown.push(o); }
+      if (o.frustumCulled && o.visible) { o.frustumCulled = false; unculled.push(o); }
+    });
+    return { unculled, shown };
   }
-  function endFrame(unculled) {
-    if (unculled) for (const o of unculled) o.frustumCulled = true;
+  function endFrame(f) {
+    if (f) {
+      for (const o of f.unculled) o.frustumCulled = true;
+      for (const o of f.shown) o.visible = false;
+    }
     for (let i = warming.length - 1; i >= 0; i--) {
       const w = warming[i];
       if (--w.frames > 0) continue;
