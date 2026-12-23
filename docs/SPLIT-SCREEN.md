@@ -27,12 +27,16 @@ history, no oil drops, no challenges.
 ## 1. How it feels to the players
 
 1. On the TV: main menu → **Split screen**.
-2. Pick the number of players: **1, 2, 3, 4, 5 or 6**.
-3. The TV shows a QR code, a 4-letter code under it, and one empty card per seat ("Player 3 — scan to join").
-4. Each player scans the QR code with their phone camera. A web page opens on the phone (no app to install).
+2. Pick the number of players: **1, 2, 3, 4, 5 or 6**. The number is chosen here, on the TV, not counted from who
+   joins.
+3. The TV splits right away into the layout of the race (see [Screen layouts](#3-screen-layouts)). **Every part of
+   the screen shows its own QR code**: "Player 3 — scan to join". So each player already sits where their view will
+   be during the race.
+4. Each player scans the QR code in their part of the screen. A web page opens on the phone (no app to install),
+   and that phone belongs to that seat.
 5. The phone asks for a name, then shows "Tap to start". That tap asks for the motion sensor (iPhone needs it) and
-   turns the phone into a controller.
-6. Car choice: the player's seat card on the TV shows a big car; the phone has ◀ ▶ and **Ready**.
+   turns the phone into a controller. On the TV, that seat's QR code is replaced by the player's name.
+6. Car choice: the player's part of the TV shows a big car; the phone has ◀ ▶ and **Ready**.
 7. When every seat is ready, player 1 picks the map (their phone works as the TV remote: ◀ ▶ and OK).
 8. The race starts. The screen is split into one view per player. Each phone steers by tilt, with buttons for gas,
    brake / drift, item and power.
@@ -151,12 +155,22 @@ steer = curve(clamp((angle - centre) / 35°, -1, 1))
 
 ### Joining safely
 
-The QR code holds the room code **and a session secret**:
-`https://<host>/pad.html?r=ABCD&k=<8 random characters>`. The relay only lets a controller into a couch room with the
-right secret, so somebody guessing 4-letter codes cannot take a seat. The TV can also remove a seat. The QR code is
-drawn on the TV by a small local library; no QR web service is used.
+Each seat has its own QR code, and each code holds the room code, the seat number **and a secret for that seat**:
+`https://<host>/pad.html?r=ABCD&s=3&k=<8 random characters>`. The TV makes one secret per seat when the session
+opens and tells the relay about them. The relay only lets a phone in with one of them, so somebody guessing 4-letter
+codes cannot get in. The TV checks that the secret belongs to that seat and gives the phone that seat.
 
-If a phone drops (screen locked, browser in the background), it reconnects with the same seat when it comes back.
+- A seat that is taken stops showing its QR code. If a second phone uses the same link anyway, it is told "Seat 3
+  is taken". It can take the seat over only when the first phone has been gone for a while (so a player can switch
+  phones).
+- The player count can change in the lobby, before the race. Adding a player adds a part of the screen with a new
+  QR code; removing a seat that has a player asks first.
+- The TV can also remove a player from a seat.
+- The QR codes are drawn on the TV by a small local library; no QR web service is used. Even at 6 players each part
+  of the screen is a sixth of the TV, so the code is big enough to scan from the sofa.
+
+If a phone drops (screen locked, browser in the background), it reconnects to the same seat with the same link when
+it comes back.
 Meanwhile the race pauses and that player's view says "Player 3 — controller lost". A split-screen race is local, so
 pausing is allowed, unlike an online race.
 
@@ -168,7 +182,7 @@ Phone → TV (sent to the host only, `to: hostId`):
 
 | Type | Data | When |
 | --- | --- | --- |
-| `pad-hello` | `{ name }` | after the name is typed |
+| `pad-hello` | `{ seat, key, name }` | after the name is typed; the TV checks `key` against the seat |
 | `pad-pick` | `{ action: 'left' \| 'right' \| 'ok' \| 'back' }` | car choice, map choice (player 1), menus |
 | `pad-in` | `{ s, th, st, hb, f, sp }` | while racing: 30 times a second and on every change |
 
@@ -191,10 +205,10 @@ rather than driving into a wall at full speed).
 
 | Where | Change |
 | --- | --- |
-| `server/relay.js` | `host` takes `kind: 'couch'`: a private room (never in Quick race), up to 7 members (TV + 6 phones), joins need the secret, `result` frames are ignored, no tokens. Does not log names. |
+| `server/relay.js` | `host` takes `kind: 'couch'`: a private room (never in Quick race), up to 7 members (TV + 6 phones), joins need one of the seat secrets the TV registered, `result` frames are ignored, no tokens. Does not log names. |
 | `pad.html`, `src/pad/` (new) | The phone controller page: name, car / map picker, tilt, buttons, wake lock, vibration, reconnect. No three.js. A second Vite entry in `vite.config.js`. |
 | `src/couch/layout.js` (new) | Player count + screen size → grid and viewport rectangles. Pure, tested. |
-| `src/couch/session.js` (new) | TV side: opens the couch room, builds the QR URL, maps phones to seats, keeps each seat's latest controls, detects lost controllers. |
+| `src/couch/session.js` (new) | TV side: opens the couch room, makes one secret and one QR link per seat, gives each phone its seat, keeps each seat's latest controls, detects lost controllers. |
 | `src/race/race-core.js` | **The big one.** Today a race has one local player (`race.player`, `_pst`) and `update(dt, controls)` takes one set of controls. New option `seats: [{ name, carId }]`: several local human cars, `update(dt, controlsBySeat)`, item and power taps per seat, and the end of the race follows the humans, as the network race already does (`_mpCheckOver`). One seat stays the default, so single player and online races are unchanged. |
 | `src/main.js` | One `GameCamera` per seat (the class already works per instance). In the frame loop, for each seat: follow its car, set the viewport and scissor, draw. About 40 places check `car === race.player` for camera shake, sound and HUD; they move to a "which seat owns this car" lookup. In couch mode every online hook is skipped: leaderboard laps, drops, challenges, match history, career. |
 | `src/core/graphics.js` | A split-screen render path. The post-processing chain (bloom, blur) is built for one full-screen view; split screen starts with plain rendering per viewport and turns effects back on per player count once measured. Shadows follow one car today (`focusSun`); with several cars far apart they need a wider shadow area or are turned off at 5–6 players. |
