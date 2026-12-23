@@ -301,15 +301,42 @@ function ensurePreviewCar(carId, paintId, build) {
 function onPreview(p) {
   if (game.state !== 'menu') return;
   Object.assign(game.preview, p || {});
+  game.preview.conditions = p && p.conditions; // (only the track screens send one)
   const wantTrack = isTrackScreen() && game.preview.trackId ? game.preview.trackId : null;
   clearTimeout(game.pendingTrackTimer);
   if (wantTrack && (!game.track || game.track.id !== wantTrack)) {
     game.pendingTrackTimer = setTimeout(() => {
       if (game.state !== 'menu') return;
       clearPreviewCar();
+      conditions.clear(); // (before the swap: it puts the old track's own sky and fog back)
       loadTrack(wantTrack);
+      previewConditions();
     }, trackCache.has(wantTrack) ? 0 : 220);
+  } else previewConditions();
+}
+
+/**
+ * The track screens show the track in the conditions its race will have. 'random' is rolled here, once per track
+ * and choice (game.previewRoll), and the race started from that screen takes this roll (previewRolled), so what was
+ * shown is what is raced. Every other screen, and an arena, is plain day.
+ */
+function previewConditions() {
+  const track = game.track, choice = isTrackScreen() ? game.preview.conditions : null;
+  let kind = 'day';
+  if (track && choice && track.id === game.preview.trackId && !isArena(track.id)) {
+    const r = game.previewRoll;
+    if (!r || r.trackId !== track.id || r.choice !== choice) game.previewRoll = { trackId: track.id, choice, kind: rollCondition(choice, track.id) };
+    kind = game.previewRoll.kind;
+    // a guest in a room cannot know what the host's 'random' rolls (the start message brings it)
+    if (choice === 'random' && game.preview.screen === 'lobby' && !(MULTIPLAYER && net.isHost)) kind = 'day';
   }
+  if (conditions.kind !== kind || (kind !== 'day' && conditions.track !== track)) conditions.apply(track, kind);
+}
+
+/** the conditions the track screen showed for a race on `trackId` with this choice ('random' rolled there), or undefined */
+function previewRolled(trackId, choice) {
+  const r = game.previewRoll;
+  return r && r.trackId === trackId && r.choice === (choice || 'random') ? r.kind : undefined;
 }
 
 function isTrackScreen() {
@@ -398,6 +425,7 @@ function startRace(config) {
   // (an arena is lit as it was built: battles have no weather)
   game.conditions = battle ? 'day' : CONDITIONS.includes(config.rolledConditions) ? config.rolledConditions : rollCondition(config.conditions, track.id);
   conditions.apply(track, game.conditions, race);
+  game.previewRoll = null; // (the track screen rolls afresh next time)
   // what the player did this race, for the day's challenges (sent with the race's claim)
   game.stats = { tricks: 0, hits: 0, ults: 0, items: 0, drifts: 0 };
   game.topSpeed = 0;
@@ -1330,7 +1358,8 @@ function mpStart(settings) {
   const cfg = {
     mode: battle ? 'battle' : 'race', trackId: roomTrackId(mp.settings), laps: mp.settings.laps, difficulty: mp.settings.difficulty,
     mirror: !battle && !isPublic() && !!mp.settings.mirror, // (a private room's choice; public rooms race the normal tracks)
-    conditions: battle ? 'day' : rollCondition(isPublic() ? 'random' : mp.settings.conditions || 'random', mp.settings.trackId), // rolled once, sent to all
+    // rolled once (on the track screen, when the host saw it there), sent to all
+    conditions: battle ? 'day' : mpConditions(isPublic() ? 'random' : mp.settings.conditions || 'random', roomTrackId(mp.settings)),
     carId: (me.meta && me.meta.carId) || CARS[0].id, playerName: me.name || 'Host', opponents,
     net: { role: 'host', localId: net.id, remotes },
     botNames: cup && Array.isArray(cup.standings) ? cup.standings.filter((x) => x.isBot).map((x) => x.name) : undefined, // the same bots all cup long
@@ -1342,6 +1371,11 @@ function mpStart(settings) {
   net.setRoomState({ settings: mp.settings, locked: true, vote: null });
   startRace(cfg);
   net.send('start', startMsg());
+}
+
+/** the conditions of the host's next race: what the lobby showed the host, else a fresh roll */
+function mpConditions(choice, trackId) {
+  return previewRolled(trackId, choice) || rollCondition(choice, trackId);
 }
 
 /** host: the 'start' message for the running race. Somebody who is not in its roster spectates it. */
@@ -1715,7 +1749,8 @@ const ui = createUI(document.getElementById('ui-root'), {
         startChampionshipRound();
       } else {
         game.championship = null;
-        startRace({ ...config, trackId: config.trackId || TRACKS[0].id });
+        const trackId = config.trackId || TRACKS[0].id;
+        startRace({ ...config, trackId, rolledConditions: previewRolled(trackId, config.conditions) }); // (as the track screen showed it)
       }
     },
     onPreview,
@@ -2323,6 +2358,7 @@ function frame(now) {
   } else if (track) {
     // menu / attract mode
     track.update(dt, time);
+    conditions.update(dt, camera, null); // (the track screen's preview of night / rain)
     if (isCarScreen()) {
       const pc = game.preview.carId || CARS[0].id;
       // multiplayer screens race in stock colours (the network only carries the car id)

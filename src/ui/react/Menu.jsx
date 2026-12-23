@@ -447,7 +447,7 @@ function TrackSelect({ m, kit }) {
     kit.selector('laps', 'Laps', { options: () => range(MIN_LAPS, MAX_LAPS), get: m.curLaps, set: (v) => { sel.laps = v; m.store.saveSel(); }, hidden: !need.laps }),
     kit.selector('opp', 'Opponents', { options: () => range(1, MAX_OPPONENTS), get: () => sel.opponents, set: (v) => { sel.opponents = v; m.store.saveSel(); }, hidden: !need.opponents }),
     kit.selector('diff', 'Difficulty', { options: () => DIFFICULTIES, get: () => sel.difficulty, set: (v) => { sel.difficulty = v; m.store.saveSel(); }, hidden: !need.difficulty, cls: 'tr-diff' }),
-    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => sel.conditions || 'random', set: (v) => { sel.conditions = v; m.store.saveSel(); }, hidden: arena }),
+    kit.selector('cond', 'Conditions', { options: () => CONDITION_CHOICES, get: () => sel.conditions || 'random', set: (v) => { sel.conditions = v; m.store.saveSel(); m.emitPreview(); }, hidden: arena }),
     // mirror mode: every turn goes the other way (own leaderboards); locked until driver level 10
     kit.selector('mirror', 'Mirror', {
       options: () => (mirror.open ? [{ value: false, label: 'Off' }, { value: true, label: 'On' }] : [{ value: false, label: 'Locked' }]),
