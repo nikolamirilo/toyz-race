@@ -134,49 +134,80 @@ steer = curve(clamp((angle - centre) / 35°, -1, 1))
   Coolify (it issues one for an app with a domain); local testing on a phone needs HTTPS too (see [Risks](#7-risks)).
 - **Fallback**: if the sensor is missing or the permission is refused, tilt stays off and the arrows steer.
 
-### One controller, tilt on or off
+### Steering: arrows or wheel, tilt on or off
 
-The controller looks the same for everyone, all the time. The ◀ ▶ arrows are **always on screen and always work**.
-Tilt is extra, turned on or off with one button.
+The left side of the controller steers. A switch at the top picks **how**: **Arrows** or **Wheel**. Every player
+starts on Arrows. Tilt is a separate button that works with either.
 
-- **Tilt off** (how every player starts): the arrows steer: full left, straight or full right, like the touch controls on a phone today
-  (`src/ui/touch.js`).
-- **Tilt on**: tilting the phone steers left and right. That is all tilt does; everything else is a button. The
-  arrows still work: **while an arrow is held, it wins over the tilt**, and when it is let go the tilt steers again.
-- **Switching in the middle of a race** is allowed and safe. The tilt button is one tap and works at any moment;
-  turning tilt on takes a new centre from how the phone is held at that moment, so the car does not jerk to one
-  side. And since the arrows work with tilt on too, a player who wants to stop tilting in a hurry can just press an
-  arrow, without finding the tilt button at all.
+- **Arrows** (the default): big ◀ and ▶ buttons, full left, straight or full right, like the touch controls on a
+  phone today (`src/ui/touch.js`).
+- **Wheel**: a real-looking steering wheel drawn on the left side, about as tall as the screen. The player puts one
+  finger on it and turns it in a circle, left or right, like a real wheel; the car turns as far as the wheel is
+  turned. Let go and the wheel springs back to straight, as a car's wheel does. Unlike the arrows this is gradual
+  steering: a little turn of the wheel is a gentle curve, a big turn is a sharp one.
+- **Tilt** (off at the start): tilting the phone steers left and right. Turning it on takes a new centre from how
+  the phone is held at that moment, so the car does not jerk to one side. **While a finger is on the arrows or the
+  wheel, the finger wins over the tilt**; when it lets go, the tilt steers again.
 
-This is the usual way for phone racing games: one fixed layout, with tilt as a setting on top of it, so the buttons
-never move under the player's thumbs.
+All three can be changed **in the middle of a race**: each is one tap, and the side the thumb is on never moves, so
+the right-hand buttons stay exactly where they were.
+
+How the wheel works inside:
+
+```
+finger angle  = atan2(finger − wheel centre)       (each move adds the change in angle,
+wheel angle   = clamp(sum of changes, −135°, +135°)  so going past the bottom is fine)
+steer         = curve(wheel angle / 135°)          −1 … 1, sent to the game like the arrows
+```
+
+- One finger turns it. The finger can slide off the wheel and keep turning (the page keeps following that finger
+  until it lifts).
+- A touch very near the centre does not count until the finger moves out a little, so the wheel cannot spin wildly.
+- The wheel is drawn as a picture (SVG) and turned with a CSS rotation: cheap, smooth on any phone, and it can look
+  like the toy cars' own wheels (in the seat colour, with a horn button in the middle that plays the horn).
+- About ±135° from straight to full lock, so a quick flick of the finger is enough for a sharp turn.
 
 The action buttons are the game's own controls:
 
 | Button | What it does in the game |
 | --- | --- |
-| **◀ ▶** | steer (always there, with or without tilt) |
+| **◀ ▶** or **wheel** | steer (always on the left side) |
 | **Gas** | throttle |
 | **Brake** | brake, and reverse when held |
 | **Drift** | handbrake slide (drift boosts) |
 | **Item** | use the item picked up from a crate |
 | **Ultimate** | the car's signature power, once the style meter is full |
+| **Arrows / Wheel** | which one steers |
 | **Tilt** | tilt steering on / off (and a new centre when it goes on) |
 
 ### Layout (phone held sideways)
 
-The left thumb has the arrows, the right thumb has gas, brake and drift, and item and ultimate sit in the top
-corners. With tilt on, the hands hold the phone like a wheel and the thumbs stay on the same buttons.
+The left thumb steers, the right thumb has gas, brake and drift, and item and ultimate sit in the top corners.
+
+Arrows:
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ [ ITEM ]            [ TILT: ON ]              [ ULTIMATE ] │
+│ [ ITEM ]   [ ARROWS | wheel ]  [ TILT: OFF ]  [ ULTIMATE ] │
 │                    P3 · Mia · 2nd · Lap 2/3     [ DRIFT ]  │
 │ [    ◀    ] [    ▶    ]              [ BRAKE ] [   GAS   ] │
 └────────────────────────────────────────────────────────────┘
 ```
 
-- **Big buttons.** Steering and gas take about a third of the screen height each, and no button is smaller than
+Wheel:
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ [ ITEM ]   [ arrows | WHEEL ]  [ TILT: OFF ]  [ ULTIMATE ] │
+│    .─────────.     P3 · Mia · 2nd · Lap 2/3     [ DRIFT ]  │
+│   /  ╲  │  ╱  \                                            │
+│  │  ── (●) ──  │                       [ BRAKE ] [   GAS ] │
+│   \     │     /                                            │
+│    '─────────'                                             │
+└────────────────────────────────────────────────────────────┘
+```
+
+- **Big buttons.** The arrows and gas take about a third of the screen height each (the wheel nearly all of it), and no button is smaller than
   about 15 mm, so they can be hit without looking down. The whole area around a button counts as the button.
 - **Several fingers at once** (steer + gas + item), and a finger that slides from ◀ to ▶ switches without lifting, as
   the existing touch controls do.
