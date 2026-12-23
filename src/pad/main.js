@@ -40,7 +40,9 @@ const S = {
   editing: false, // changing the name between races
   steerMode: store.get(MODE_KEY) === 'wheel' ? 'wheel' : 'arrows',
   tilt: false,
-  tiltOk: typeof window !== 'undefined' && 'DeviceMotionEvent' in window,
+  // tilt can work here: the browser has motion events and the page is secure (iPhone gives no motion data over http)
+  tiltOk: typeof window !== 'undefined' && 'DeviceMotionEvent' in window && window.isSecureContext !== false,
+  tiltNote: '', // why tilt did not turn on, shown under the steering until the next try
   carId: CARS[0].id,
 };
 
@@ -89,26 +91,31 @@ function onMotion(e) {
   if (S.tilt) { sendInput(); paintTilt(); }
 }
 
+/**
+ * Tilt on or off. Must be called straight from a `click` (a finished tap): iPhone only shows its "allow motion"
+ * question for a tap that has ended, and refuses without asking from a touch that is still down. A refusal or a phone
+ * that sends no readings leaves a note and the button stays usable, so the player can try again.
+ */
 async function setTilt(on) {
   if (on) {
+    S.tiltNote = '';
     const DM = /** @type {any} */ (window).DeviceMotionEvent;
     if (DM && typeof DM.requestPermission === 'function') {
-      // iPhone: asked once, from this tap
-      try {
-        const r = await DM.requestPermission();
-        if (r !== 'granted') { S.tiltOk = false; render(); return; }
-      } catch { S.tiltOk = false; render(); return; }
+      // iPhone: the question is asked from this tap (requestPermission must be the first thing the tap does)
+      let r = 'denied';
+      try { r = await DM.requestPermission(); } catch { r = 'denied'; }
+      if (r !== 'granted') { S.tiltNote = 'Motion blocked: reload this page, tap Tilt, then Allow'; render(); return; }
     }
     window.addEventListener('devicemotion', onMotion);
-    tiltZero = null; // re-centre: the way the phone is held now is straight ahead
+    tiltZero = null; tiltAngle = null; // re-centre: the way the phone is held now is straight ahead
   } else {
     window.removeEventListener('devicemotion', onMotion);
     ctl.tiltSteer = 0;
   }
   S.tilt = on;
   render();
-  // no reading after a moment: this phone has no sensor (or the page is not on https)
-  if (on) setTimeout(() => { if (S.tilt && tiltAngle == null) { S.tiltOk = false; setTilt(false); } }, 1200);
+  // no reading after a moment: this phone sends no motion data
+  if (on) setTimeout(() => { if (S.tilt && tiltAngle == null) { setTilt(false); S.tiltNote = 'No motion readings from this phone'; render(); } }, 1500);
 }
 
 // ---------------------------------------------------------------- the screen wake lock
@@ -400,7 +407,12 @@ function raceScreen() {
     seg.append(b);
   }
   const tiltBtn = h('button', { type: 'button', class: 'pd-tilt' + (S.tilt ? ' on' : '') + (S.tiltOk ? '' : ' na'), text: S.tilt ? 'Tilt on' : 'Tilt' });
-  tiltBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (S.tiltOk) setTilt(!S.tilt); });
+  tiltBtn.addEventListener('pointerdown', (e) => e.preventDefault()); // (no focus ring, no double-tap zoom)
+  // a click, not pointerdown: iPhone only allows the motion question from a finished tap
+  tiltBtn.addEventListener('click', () => {
+    if (S.tiltOk) setTilt(!S.tilt);
+    else { S.tiltNote = window.isSecureContext === false ? 'Tilt needs the https address of the game' : 'This browser has no tilt'; render(); }
+  });
   const bar = h('div', { class: 'pd-bar' }, h('span', { class: 'pd-seat' }, h('i'), String(link ? link.seat + 1 : '')), h('div', { class: 'pd-hud' }, place, lap, item), seg, tiltBtn);
 
   // left: steering
@@ -413,6 +425,7 @@ function raceScreen() {
     steer.append(wheelEl());
   }
   if (S.tilt) { tiltEl = h('div', { class: 'pd-tiltmark' }); steer.append(tiltEl); paintTilt(); }
+  else if (S.tiltNote) steer.append(h('div', { class: 'pd-tiltmark note', text: S.tiltNote }));
 
   // right: actions
   const act = (cls, icon, label) => h('button', { type: 'button', class: 'pd-btn pd-act ' + cls }, svg(icon), h('span', { text: label }));

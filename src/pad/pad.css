@@ -73,6 +73,7 @@ html, body {
   border-radius: 2em; border: .12em solid var(--line); background: transparent; touch-action: none; }
 .pd-tilt.on { background: var(--accent); color: var(--accentInk); border-color: var(--accent); }
 .pd-tilt.na { opacity: .4; }
+.pd-tiltmark.note { opacity: 1; color: #fff; background: rgba(10,12,24,.72); border-radius: 1em; padding: .35em .8em; left: 50%; right: auto; transform: translateX(-50%); white-space: nowrap; z-index: 2; }
 
 .pd-deck { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); min-height: 0; }
 .pd-steer { position: relative; display: flex; align-items: center; justify-content: flex-start; gap: var(--gap); min-height: 0; max-width: calc(var(--btn) * 3.6); }
