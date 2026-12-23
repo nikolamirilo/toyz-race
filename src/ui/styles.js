@@ -146,7 +146,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-hubscr::before{content:""; position:absolute; inset:0; background:linear-gradient(180deg,rgba(9,11,20,.74) 0%,rgba(9,11,20,.58) 45%,rgba(9,11,20,.8) 100%)}
 .tr-wordmark{position:absolute; left:calc(2.6em + var(--sal)); top:calc(.95em + var(--sat)); font-family:var(--ui); font-weight:800; font-size:2.05em; letter-spacing:.03em; line-height:1; color:#fff; animation:tr-slide .3s cubic-bezier(.2,.9,.3,1) both}
 .tr-wordmark span{color:var(--orange)}
-.tr-hub{position:absolute; left:calc(2.6em + var(--sal)); right:calc(2.6em + var(--sar)); top:calc(5.4em + var(--sat)); bottom:calc(3.6em + var(--sab)); max-width:84em; max-height:40em; margin:0 auto; display:grid; grid-template-columns:2fr 1fr 1fr; grid-template-rows:1fr 1fr auto; gap:1em; font-family:var(--ui); pointer-events:auto; animation:tr-hub-in .36s cubic-bezier(.2,.9,.3,1) both}
+.tr-hub{position:absolute; left:calc(2.6em + var(--sal)); right:calc(2.6em + var(--sar)); top:calc(6.4em + var(--sat)); bottom:calc(3.6em + var(--sab)); max-width:84em; max-height:40em; margin:0 auto; display:grid; grid-template-columns:2fr 1fr 1fr; grid-template-rows:1fr 1fr auto; gap:1em; font-family:var(--ui); pointer-events:auto; animation:tr-hub-in .36s cubic-bezier(.2,.9,.3,1) both}
 @keyframes tr-hub-in{from{opacity:0; transform:translateY(.8em)}to{opacity:1; transform:none}}
 .tr-tile{position:relative; display:flex; flex-direction:column; justify-content:space-between; gap:.6em; min-width:0; min-height:0; padding:1.3em 1.4em; border-radius:1.3em; background:rgba(22,27,46,.97); border:.07em solid rgba(255,255,255,.14); color:#fff; cursor:pointer; overflow:hidden; box-shadow:0 .6em 1.6em rgba(0,0,0,.3); transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease}
 .tr-tile:hover{border-color:rgba(255,255,255,.3)}
@@ -1608,7 +1608,7 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
 
   /* main menu: logo on top, the six entries in two columns */
   .tr-wordmark{left:calc(1.6em + var(--sal)); top:calc(.8em + var(--sat)); font-size:1.5em}
-  .tr-hub{left:calc(1.6em + var(--sal)); right:calc(1.6em + var(--sar)); top:calc(3.9em + var(--sat)); bottom:calc(2.6em + var(--sab)); grid-template-columns:1.6fr 1fr 1fr; gap:.6em}
+  .tr-hub{left:calc(1.6em + var(--sal)); right:calc(1.6em + var(--sar)); top:calc(4.6em + var(--sat)); bottom:calc(2.6em + var(--sab)); grid-template-columns:1.6fr 1fr 1fr; gap:.6em}
   .tr-hub-low{grid-template-columns:1.6fr 1fr 1fr; min-height:3.4em}
   .tr-hub.three{grid-template-columns:1.15fr 1fr 1fr 1fr}
   .tr-tile{padding:.65em .85em; border-radius:.9em; gap:.3em}
