@@ -172,7 +172,7 @@ export function attachRelay(httpServer, opts = {}) {
    * seats kept for party members on their way in (player id -> until).
    * @type {Map<string, { code: string, members: any[], state: import('../src/types/relay-protocol.js').RoomState,
    *   race?: { startedAt: Date, members: Map<string, any>, reported: boolean } | null,
-   *   pub?: { mode: string, createdAt: number, startsAt: number, rating?: number, ratings?: number[], cup?: any } | null, held?: Map<string, number> }>}
+   *   pub?: { mode: string, createdAt: number, startsAt: number, rating?: number, ratings?: number[], cup?: any } | null, held?: Map<string, number>, couch?: { keys: Set<string> } | null }>}
    */
   const rooms = new Map();
   let nextId = 1;
