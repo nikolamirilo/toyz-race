@@ -9,6 +9,7 @@
 import qrcode from 'qrcode-generator';
 import { couchLayout } from './layout.js';
 import { WEATHER_NAMES } from './session.js';
+import { createMinimap } from '../ui/minimap.js';
 
 const CSS = `
 .cc-root { position: absolute; inset: 0; z-index: 30; pointer-events: none; color: #fff6e0; font: 800 16px/1.2 "Arial Black", "Segoe UI Black", system-ui, sans-serif;
@@ -88,6 +89,9 @@ const CSS = `
 .cc-ult:empty { display: none; }
 .cc-ult svg { width: 1.5em; height: 1.5em; }
 @keyframes cc-ult { to { transform: scale(1.06); } }
+.cc-mini { position: absolute; right: calc(var(--u) * .9); bottom: calc(var(--u) * .9); width: min(30%, 38%, calc(var(--u) * 14)); aspect-ratio: 1;
+  background: rgba(11,15,34,.6); border: .14em solid #0b0f22; border-radius: 18%; overflow: hidden; }
+.cc-mini canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; will-change: transform; }
 .cc-mid { position: absolute; left: 0; right: 0; top: 38%; text-align: center; font-size: calc(var(--u) * 4.4); text-shadow: 0 .1em 0 #000, 0 0 .5em rgba(0,0,0,.5);
   text-transform: uppercase; letter-spacing: .06em; }
 .cc-mid small { display: block; font-size: .34em; letter-spacing: .12em; margin-top: .4em; }
@@ -294,9 +298,13 @@ export function createCouchOverlay(parent, o) {
       const ult = el('div', 'cc-ult');
       const mid = el('div', 'cc-mid');
       const lost = el('div', 'cc-lost', 'Phone lost<small style="font-size:.6em;opacity:.8">Waiting for it to come back</small>');
+      // the same heading-up minimap as a single race, in every view
+      const mbox = el('div', 'cc-mini');
+      const mcv = /** @type {HTMLCanvasElement} */ (el('canvas'));
+      mbox.append(mcv);
       if (frame) v.append(frame);
-      v.append(tag, pos, item, meter, ult, mid, lost);
-      return { v, ult, ultKey: '', pos, place: /** @type {HTMLElement} */ (pos.firstChild), lap: /** @type {HTMLElement} */ (pos.lastChild), item, itemId: '', meter, fill: /** @type {HTMLElement} */ (meter.firstChild), mid, midText: '', key: '' };
+      v.append(tag, pos, item, meter, ult, mbox, mid, lost);
+      return { v, mbox, mini: createMinimap(mbox, mcv), mm: { points: null, heading: 0, cars: [] }, ult, ultKey: '', pos, place: /** @type {HTMLElement} */ (pos.firstChild), lap: /** @type {HTMLElement} */ (pos.lastChild), item, itemId: '', meter, fill: /** @type {HTMLElement} */ (meter.firstChild), mid, midText: '', key: '' };
     });
     const nodes = views.map((x) => x.v);
     spare = null;
@@ -382,6 +390,29 @@ export function createCouchOverlay(parent, o) {
       lastKey = key;
     },
     relayout(s) { if (s.screen === 'race') buildRace(s); else this.show(s); },
+    /**
+     * every frame: each view's minimap turns with its own car (it redraws ~20 times a second by itself)
+     * @param {any} points the track's minimap points
+     * @param {{ x: number, z: number, heading: number, color: string }[]} cars one per seat, in seat order
+     */
+    minimaps(points, cars) {
+      if (!views || !points) return;
+      const now = performance.now();
+      views.forEach((v, i) => {
+        const me = cars[i];
+        if (!me) return;
+        const mm = v.mm;
+        mm.points = points;
+        mm.heading = me.heading;
+        while (mm.cars.length < cars.length) mm.cars.push({ x: 0, z: 0, color: '#fff', isPlayer: false });
+        mm.cars.length = cars.length;
+        for (let k = 0; k < cars.length; k++) {
+          const e = mm.cars[k], c = cars[k];
+          e.x = c.x; e.z = c.z; e.color = c.color; e.isPlayer = k === i;
+        }
+        v.mini.draw(mm, now);
+      });
+    },
     /**
      * the race HUD, every frame (it only writes what changed)
      * @param {{ place: number, n: number, lap: number, laps: number, item: string | null, meter: number, ready: boolean,

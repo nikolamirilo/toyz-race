@@ -1585,6 +1585,8 @@ function couchFrame(dt) {
     }, dt);
     return d;
   });
+  // every view's own minimap, heading-up, every frame (like the single race HUD)
+  couch.ov.minimaps(track.minimap, cars.map((c, i) => ({ x: c.pos.x, z: c.pos.z, heading: c.heading, color: (s.seats[i] && s.seats[i].color) || '#fff' })));
   couch.hudT -= dt;
   if (couch.hudT <= 0) {
     couch.hudT = 0.1;
