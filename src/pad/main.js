@@ -200,6 +200,55 @@ net.on('message', (/** @type {string} */ type, /** @type {any} */ data) => {
   }
 });
 
+// ---------------------------------------------------------------- always landscape
+// No browser on iPhone can lock the orientation, and with rotation on, the tilt itself turns the page upright (the
+// phone is turned like a wheel). So when the page is upright, #pad is turned a quarter with CSS and the controller stays
+// landscape, the way round the player last held it (it does not jump when the phone flips while steering).
+let turn = 0; // 0, 90 or -90: how #pad is turned
+let lastLand = 90; // the screen angle of the last landscape (90: turned anticlockwise, the usual way)
+const screenAngle = () => {
+  const o = /** @type {any} */ (screen).orientation;
+  let a = o && typeof o.angle === 'number' ? o.angle : typeof window.orientation === 'number' ? window.orientation : 0;
+  a = ((a % 360) + 360) % 360;
+  return a === 270 ? -90 : a;
+};
+function layoutTurn() {
+  const el = /** @type {HTMLElement} */ (document.getElementById('pad'));
+  const w = window.innerWidth, h = window.innerHeight;
+  const a = screenAngle();
+  if (w >= h) { turn = 0; if (a === 90 || a === -90) lastLand = a; }
+  else {
+    // upright: turn back by the difference to the last landscape (0 -> 90 or -90; upside down -> the other way)
+    let t = lastLand - a;
+    while (t > 180) t -= 360;
+    while (t <= -180) t += 360;
+    turn = t === -90 ? -90 : 90;
+  }
+  const long = Math.max(w, h), short = Math.min(w, h);
+  el.style.setProperty('--sh', short / 100 + 'px');
+  el.style.setProperty('--lw', long / 100 + 'px');
+  el.classList.toggle('pd-turned', turn !== 0);
+  if (turn === 0) {
+    el.style.width = w + 'px'; el.style.height = h + 'px'; el.style.left = '0px'; el.style.top = '0px'; el.style.transform = 'none';
+  } else {
+    el.style.width = h + 'px'; el.style.height = w + 'px';
+    el.style.transformOrigin = '0 0';
+    el.style.left = turn === 90 ? w + 'px' : '0px';
+    el.style.top = turn === 90 ? '0px' : h + 'px';
+    el.style.transform = `rotate(${turn}deg)`;
+  }
+}
+/** a pointer's position in the controller's own (landscape) frame */
+function local(e) {
+  if (turn === 90) return { x: e.clientY, y: window.innerWidth - e.clientX };
+  if (turn === -90) return { x: window.innerHeight - e.clientY, y: e.clientX };
+  return { x: e.clientX, y: e.clientY };
+}
+window.addEventListener('resize', layoutTurn);
+window.addEventListener('orientationchange', () => setTimeout(layoutTurn, 60));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', layoutTurn);
+layoutTurn();
+
 // ---------------------------------------------------------------- drawing
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -444,8 +493,7 @@ function raceScreen() {
   const acts = h('div', { class: 'pd-acts' }, itemB, ult, drift, brake);
   const deck = h('div', { class: 'pd-deck' }, steer, acts);
 
-  const rotate = h('div', { class: 'pd-veil pd-rotate' }, h('div', { class: 'pd-title', text: 'Turn your phone sideways' }), h('div', { class: 'pd-sub', text: 'The controller is made for landscape.' }));
-  const el = h('div', { class: 'pd-race' }, bar, deck, rotate);
+  const el = h('div', { class: 'pd-race' }, bar, deck);
   paintHud();
   return el;
 }
@@ -521,9 +569,10 @@ function wheelEl() {
     e.preventDefault();
     id = e.pointerId;
     try { zone.setPointerCapture(id); } catch { /* old browsers */ }
-    x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); moved = false;
-    const r = wrap.getBoundingClientRect();
-    onHub = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height * 0.51)) < r.width * 0.22;
+    const p = local(e);
+    x0 = p.x; y0 = p.y; t0 = performance.now(); moved = false;
+    const r = wrap.getBoundingClientRect(); // (square: the same size turned or not)
+    onHub = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)) < r.width * 0.22;
     ctl.wheelHeld = true; ctl.wheel = 0;
     rim.classList.remove('back');
     zone.classList.add('held');
@@ -533,13 +582,14 @@ function wheelEl() {
   zone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== id) return;
     const r = wrap.getBoundingClientRect();
-    if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) { moved = true; wrap.classList.remove('honk'); }
+    const p = local(e);
+    if (Math.hypot(p.x - x0, p.y - y0) > 10) { moved = true; wrap.classList.remove('honk'); }
     // full lock after a slide of about a quarter of the wheel (a comfortable thumb move); past it the start point
     // follows the thumb, so sliding back always answers at once instead of first travelling through dead distance
     const span = r.width * 0.27;
-    if (e.clientX - x0 > span) x0 = e.clientX - span;
-    if (e.clientX - x0 < -span) x0 = e.clientX + span;
-    const v = Math.max(-1, Math.min(1, (e.clientX - x0) / span));
+    if (p.x - x0 > span) x0 = p.x - span;
+    if (p.x - x0 < -span) x0 = p.x + span;
+    const v = Math.max(-1, Math.min(1, (p.x - x0) / span));
     ctl.wheel = shape(v) * WHEEL_LOCK;
     rim.style.transform = `rotate(${ctl.wheel}deg)`;
     paintRail(shape(v));

@@ -6,7 +6,7 @@
 // Options has the same button for good, plus "Check now" (UpdateRow in src/ui/react/Menu.jsx).
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { pwaStore, canShowInstall, promptInstall, applyUpdate, applyUpdateIfSafe, markOfflineReadySeen } from './register.js';
+import { pwaStore, canShowInstall, promptInstall, applyUpdate, applyUpdateIfSafe, markOfflineReadySeen, isIOS } from './register.js';
 
 const DISMISS_KEY = 'tt.pwa.installHintDismissed';
 const SAFE_SCREENS = ['title', 'main'];
@@ -23,6 +23,7 @@ const CSS = `
 .tr-pwa-go:hover span, .tr-pwa-go:focus-visible span{text-decoration:underline}
 .tr-pwa-ios{font-weight:600; padding:.6em .2em .6em .9em}
 .tr-pwa-ios b{font-weight:800}
+.tr-pwa-ios .tr-pwa-h{display:block; font-family:var(--display); font-style:italic; text-transform:uppercase; letter-spacing:.03em; margin-bottom:.2em}
 .tr-pwa-ios svg{width:1em; height:1em; vertical-align:-.14em}
 .tr-pwa-x{flex:none; width:1.9em; height:1.9em; margin:.1em .2em .1em 0; border-radius:50%; line-height:1; display:inline-flex; align-items:center; justify-content:center; opacity:.7}
 .tr-pwa-x:hover, .tr-pwa-x:focus-visible{opacity:1; background:rgba(11,15,34,.14)}
@@ -52,9 +53,14 @@ function injectCss() {
   document.head.appendChild(s);
 }
 
+// iPhone has no way to put a page in full screen except Add to Home Screen, so there the hint comes back a few days
+// after it was closed; elsewhere (a real install dialog) once closed is closed.
+const IOS_AGAIN_MS = 3 * 24 * 3600 * 1000;
 const readDismissed = () => {
   try {
-    return !!localStorage.getItem(DISMISS_KEY);
+    const v = localStorage.getItem(DISMISS_KEY);
+    if (!v) return false;
+    return !(isIOS() && Date.now() - Number(v) > IOS_AGAIN_MS);
   } catch {
     return false;
   }
@@ -68,7 +74,7 @@ export function PwaLayer({ menu, overlays }) {
   injectCss();
   const pwa = useSyncExternalStore(pwaStore.subscribe, pwaStore.get, pwaStore.get);
   const [dismissed, setDismissed] = useState(readDismissed);
-  const [ios, setIos] = useState(false);
+  const [ios, setIos] = useState(isIOS); // iPhone: the steps at once (there is no install dialog to open)
   const [later, setLater] = useState(false);
 
   // only on the title / main menu, with nothing else on top
@@ -124,7 +130,7 @@ export function PwaLayer({ menu, overlays }) {
       {showInstall ? (
         <div className={'tr-pwa-pill' + (ios ? ' ios' : '')} role="region" aria-label="Install app" {...shield}>
           {ios ? (
-            <div className="tr-pwa-ios">To install: tap <b>Share</b> {ICON_SHARE} in the browser bar, then <b>Add to Home Screen</b>.</div>
+            <div className="tr-pwa-ios"><b className="tr-pwa-h">Play full screen</b>Tap <b>Share</b> {ICON_SHARE} in the browser bar, then <b>Add to Home Screen</b>, and start the game from its new icon.</div>
           ) : (
             <button
               type="button"
