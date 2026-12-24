@@ -17,6 +17,11 @@ const ITEM = {
   jumbo: '<path d="M7 8h10v12.5H7z"/><path d="M7 8l2-3.5h6L17 8M14 4.5l2.5-2.5"/><path d="M9.5 13.5h5M12 11v5"/>',
   glider: '<path d="M2.8 11.2L21 4l-6 16.5-3.2-6.3z"/><path d="M11.8 14.2L21 4"/>',
   jammer: '<path d="M12 21.5V11"/><circle cx="12" cy="9" r="2"/><path d="M8 5.2a5.6 5.6 0 0 0 0 7.6M16 5.2a5.6 5.6 0 0 1 0 7.6M5 2.6a9.6 9.6 0 0 0 0 12.8M19 2.6a9.6 9.6 0 0 1 0 12.8"/>',
+  volley: '<path d="M12 21v-9M12 12l-1.6-2.2L12 4l1.6 5.8zM7 21l-2-7.5M5 13.5l-1-2.5 2.5-3.5.5 4zM17 21l2-7.5M19 13.5l1-2.5-2.5-3.5-.5 4z"/>',
+  hunter: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/><path d="M12 1.8v4M12 18.2v4M1.8 12h4M18.2 12h4"/>',
+  balloon: '<path d="M12 2.8c3.9 0 6.6 3 6.6 6.8 0 4.5-3.4 7.7-6.6 7.7s-6.6-3.2-6.6-7.7c0-3.8 2.7-6.8 6.6-6.8z"/><path d="M12 17.3l-1.2 1.8h2.4zM12 19.1c-.6 1.2.2 2.1 1 2.6"/><path d="M9 7.5c.5-1 1.3-1.6 2.2-1.9"/>',
+  snowglobe: '<circle cx="12" cy="10.5" r="7.5"/><path d="M5.5 18h13l1.2 3.5H4.3z"/><path d="M12 6.5v8M8.5 8.5l7 4M8.5 12.5l7-4"/>',
+  warp: '<circle cx="12" cy="12" r="9"/><path d="M12 12a1.5 1.5 0 0 1 1.5 1.5A3 3 0 0 1 10.5 16.5 4.5 4.5 0 0 1 6 12a6 6 0 0 1 6-6 7 7 0 0 1 7 6"/>',
 };
 
 export const POWER = {
@@ -57,4 +62,5 @@ export const ITEM_COLOR = {
   rocket: '#ff4d5e', turbo: '#5ec8ff', glue: '#9b7bff', pulse: '#b79bff', marble: '#62b6ff', shield: '#19e68c',
   zaptow: '#ff6ad5', shockcloud: '#ffd84a', pogo: '#ffa23a', bigpaw: '#ff8f6b', blocks: '#ffc23a', jumbo: '#ff7ac8',
   glider: '#e8f0ff', jammer: '#ff4dff', spintwins: '#48c8ff', firecracker: '#ff5a3a', boomerang: '#18d6c0', tickbomb: '#ff8a2a',
+  volley: '#ffb02e', hunter: '#ff2a3a', balloon: '#3aa8ff', snowglobe: '#9be4ff', warp: '#b46bff',
 };

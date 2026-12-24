@@ -556,8 +556,9 @@ ok(['zaptow', 'shockcloud', 'pogo'].every((id) => ITEMS.some((i) => i.id === id)
   const tally = (pos) => { const c = {}; for (let i = 0; i < 20000; i++) { const it = pickItemFor(pos, 8, rnd); c[it.id] = (c[it.id] || 0) + 1; } return c; };
   const lead = tally(1), last = tally(8), mid = tally(4);
   const live = ITEMS.filter((i) => !i.retired), even = (c, ids) => { const m = 20000 / ids.length; return ids.every((id) => c[id] > m * 0.85 && c[id] < m * 1.15); };
-  ok(even(last, live.map((i) => i.id)) && even(mid, live.map((i) => i.id)), 'every item equally likely behind the leader');
-  const fromFront = live.filter((i) => !['rocket', 'firecracker', 'spintwins', 'boomerang', 'zaptow', 'shockcloud', 'bigpaw', 'jammer'].includes(i.id)).map((i) => i.id);
+  // (the Warp Tunnel is for the back half of the field, the Snow Globe never for the last car)
+  ok(even(last, live.map((i) => i.id).filter((id) => id !== 'snowglobe')) && even(mid, live.map((i) => i.id).filter((id) => id !== 'warp')), 'every item equally likely behind the leader');
+  const fromFront = live.filter((i) => !['rocket', 'firecracker', 'spintwins', 'boomerang', 'jammer', 'volley', 'hunter', 'balloon', 'warp'].includes(i.id)).map((i) => i.id);
   ok(even(lead, fromFront) && Object.keys(lead).every((id) => fromFront.includes(id)), 'the leader: an even pick of the items that work from the front');
   ok(!lead.marble && !last.marble, 'the retired Mega Marble never comes out of a crate');
   const pct = (c) => ITEMS.map((i) => i.id + ' ' + ((c[i.id] / 200) | 0) + '%').join(', ');

@@ -240,7 +240,7 @@ export const EVENT_LAPS = 3;
 /** event races that count per day */
 export const EVENT_PER_DAY = 10;
 /** the items 'rockets' allows */
-export const ATTACK_ITEMS = ['rocket', 'firecracker', 'spintwins', 'boomerang', 'tickbomb', 'pulse', 'zaptow', 'bigpaw', 'jammer', 'shockcloud'];
+export const ATTACK_ITEMS = ['rocket', 'firecracker', 'spintwins', 'boomerang', 'tickbomb', 'pulse', 'jammer', 'volley', 'hunter', 'balloon'];
 
 /** the week of a date: { n, start, end } (ms), week 1 starts at EPOCH */
 export function weekOf(d = Date.now()) {

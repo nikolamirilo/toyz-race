@@ -56,7 +56,7 @@ for (const c of CARS) c.power = powerFor(c.id);
 // They use a short-lived WebGL renderer of their own (a synchronous read-back), so that module and three.js's
 // WebGLRenderer live in a chunk of their own, fetched right after boot. Until it arrives a tile shows its SVG car.
 let carThumbs = null;
-for (const c of CARS) c.thumb = (color, accent) => (carThumbs ? carThumbs.get(c.id, color, accent) : null);
+for (const c of CARS) c.thumb = (color, accent, scale) => (carThumbs ? carThumbs.get(c.id, color, accent, scale) : null);
 function loadCarThumbs() {
   import('./core/carthumbs.js').then((m) => { carThumbs = m.createCarThumbs(createCarMesh); }, () => {});
 }
@@ -701,7 +701,7 @@ function wireRace(race) {
     const dh = DIRT_HITS[itemId];
     if (dh && car.mesh) addDirt(car.mesh, dh[0], dh[1]);
     const v = distVolume(car);
-    if (v > 0.05) audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: v });
+    if (v > 0.05) audio.play(/shock|pulse|zap|snow/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo|balloon/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: v });
     if (car === race.player) {
       gameCam.addShake(0.8);
       sideKick(car, 1);
@@ -981,6 +981,19 @@ function wireFeel(race, me) {
     sideKick(car, 1);
     hitStop(0.06);
     haptics.pulse(0.85, 140);
+  });
+  race.on('hunted', (car) => {
+    if (!me(car)) return;
+    play('paw-warn');
+    popup('LEADER HUNTER INCOMING!', { kind: 'warn' });
+  });
+  race.on('warp', (car) => {
+    if (!me(car)) return;
+    play('whoosh');
+    popup('WARP!', { kind: 'boost' });
+    screenFx('flash', 260);
+    gameCam.snap();
+    haptics.pulse(0.6, 120);
   });
   race.on('rescue', (car) => {
     if (!me(car)) return;
@@ -1468,11 +1481,19 @@ function wireCouch(race) {
   race.on('hit', (car, itemId) => {
     const dh = DIRT_HITS[itemId];
     if (dh && car.mesh) addDirt(car.mesh, dh[0], dh[1]);
-    audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: 0.6 });
+    audio.play(/shock|pulse|zap|snow/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo|balloon/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: 0.6 });
     const v = seatView(car);
     if (v) v.gc.addShake(0.8);
   });
   race.on('boost', (car) => { if (seatView(car)) audio.play('boost', { volume: 0.6 }); });
+  race.on('hunted', (car) => { if (seatView(car)) { audio.play('paw-warn', { volume: 0.7 }); flash(car, 'Leader Hunter<small>incoming!</small>', 1.8); } });
+  race.on('warp', (car) => {
+    const v = seatView(car);
+    if (!v) return;
+    v.gc.snap();
+    audio.play('whoosh', { volume: 0.8 });
+    flash(car, 'Warp!', 0.9);
+  });
   race.on('crash', (car, strength) => {
     const v = seatView(car);
     if (!v) return;
@@ -1585,6 +1606,8 @@ function couchFrame(dt) {
     }, dt);
     return d;
   });
+  // every view's own minimap, heading-up, every frame (like the single race HUD)
+  couch.ov.minimaps(track.minimap, cars.map((c, i) => ({ x: c.pos.x, z: c.pos.z, heading: c.heading, color: (s.seats[i] && s.seats[i].color) || '#fff' })));
   couch.hudT -= dt;
   if (couch.hudT <= 0) {
     couch.hudT = 0.1;

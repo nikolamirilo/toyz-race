@@ -149,6 +149,7 @@ export class Car {
     this.boostMul = 1;           // strength of the running boost; back to 1 when boostTime reaches 0
     this.boostLevel = 0;         // nitro level 1..NITRO_MAX of the running boost (0: none, or a drift / start boost)
     this.steerFlip = 0;          // s; steering inverted while > 0
+    this.iceTime = 0;            // s; frozen over (Snow Globe): little grip and a slow, weak turn-in while > 0
     this.glideTime = 0;          // s; airborne: low gravity, capped sink, full steering. Zeroed on landing
     this.massMul = 1;            // x def.mass in resolveCarCollisions
     this.sizeMul = 1;            // radius = def.radius x sizeMul
@@ -265,7 +266,7 @@ export class Car {
     this._padIndex = -1; this._rampIndex = -1; this.rampJump = 0;
     this._clearStunts();
     this.freeFlight = false; this.shortcutLanded = false; this.offTrack = false; this.surface = null;
-    this.glideTime = 0; this.steerFlip = 0; this._wobble = 0; this._hbPrev = false;
+    this.glideTime = 0; this.steerFlip = 0; this.iceTime = 0; this._wobble = 0; this._hbPrev = false;
     if (track) {
       const p = track.project(this.pos); // global search
       this.trackT = p.t; this.lateral = p.lateral; this.halfWidth = p.halfWidth; this.branch = p.branch ?? -1;
@@ -340,6 +341,8 @@ export class Car {
     let steerIn = spinning ? 0 : clamp(+c.steer || 0, -1, 1);
     const steerRaw = steerIn;                       // what the driver asks for (picks the trick)
     if (this.steerFlip > 0) { steerIn = -steerIn; this.steerFlip = Math.max(0, this.steerFlip - dt); }
+    const icy = this.iceTime > 0;
+    if (icy) this.iceTime = Math.max(0, this.iceTime - dt);
     const handbrake = !spinning && !!c.handbrake;
     const throttleRaw = throttle;
     if (boosting && throttle > -0.1) throttle = 1;
@@ -366,6 +369,7 @@ export class Car {
     let yawTarget = this.steerAngle * maxYawRate(def, vf, def.topSpeed) * (vf >= 0 ? 1 : -1);
     if (handbrake && grounded) yawTarget *= 1.3;
     if (gripMul !== 1) yawTarget *= clamp(1 + 0.3 * (gripMul - 1), 0.6, 1.6);   // grip power-ups also turn in harder
+    if (icy) yawTarget *= 0.38;                                                  // on ice: the wheels barely bite
     if (!grounded) { if (!gliding) yawTarget *= AIR_STEER; }
     else if (this.drifting && yawTarget * this.sideSpeed < 0) {
       // drift assist: stop the nose from over-rotating into a spin once the slide angle is big
@@ -423,6 +427,7 @@ export class Car {
       const spd = Math.hypot(vf, vl);
       let gripRate = 15 * def.gripFactor * gripMul;
       let maxLat = maxLateralAccel(def) * gripMul;
+      if (icy) { gripRate *= 0.22; maxLat *= 0.3; } // frozen over: it slides
       if (surf) { gripRate *= surf.grip; maxLat *= surf.grip; }
       if (handbrake) { gripRate *= HBRAKE.grip + (SLIDE.grip - HBRAKE.grip) * slide; maxLat *= HBRAKE.lat + (SLIDE.lat - HBRAKE.lat) * slide; }
       else if (spinning) { gripRate *= 0.12; maxLat *= 0.25; }
