@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TRACKS, ARENAS, isArena, buildTrack } from './tracks/index.js';
 import * as carsModule from './cars/index.js';
 import { CARS, createCarMesh, setCarDetail, setCarShadows, refreshCarMaterials } from './cars/index.js';
-import { addDirt, rinseDirt, getDirt, setDirt, savedDirt, saveDirt, prepareDirt } from './cars/dirt.js';
+import { addDirt, rinseDirt, getDirt, setDirt, prepareDirt } from './cars/dirt.js';
 import { createWheelBatch } from './cars/wheelbatch.js';
 import { NITRO_COLORS } from './cars/car.js';
 import { ITEMS, Race } from './race/index.js';
@@ -288,7 +288,6 @@ function ensurePreviewCar(carId, paintId, build) {
   const slot = game.track.startGrid[0];
   mesh.position.copy(slot.pos);
   mesh.rotation.y = slot.heading;
-  if (ONLINE) setDirt(mesh, savedDirt(carId)); // the garage is where it gets washed (offline builds have none)
   scene.add(mesh);
   game.previewCar = mesh;
   game.previewCarId = key;
@@ -442,8 +441,7 @@ function startRace(config) {
   ultFx.run = null; ultFx.marks.length = 0; if (ui.ultiMarks) ui.ultiMarks(null);
   game.photoAt = 0;
   if (!couchRun) applyLooks(race);
-  if (ONLINE && !couchRun) setDirt(race.player.mesh, savedDirt(config.carId)); // as dirty as it was left, until washed in the garage
-  for (const c of race.cars) if (c.mesh) prepareDirt(c.mesh); // every car's dirt coat, warmed with the rest below
+  for (const c of race.cars) if (c.mesh) prepareDirt(c.mesh); // every car's dirt coat (clean at the start of every race), warmed with the rest below
   game.paint = paint;
   if (ONLINE && !couchRun && !config.challenge && online.challenge) online.setChallenge(null); // a "beat my lap" link holds for its own races only
   if (track.setHazardsEnabled) track.setHazardsEnabled(!timetrial && !networked);
@@ -997,6 +995,33 @@ function wireFeel(race, me) {
     gameCam.snap();
     haptics.pulse(0.6, 120);
   });
+  // the Sky Ramp (race/skyramp.js): up ahead near the end, a launch into the sky for whoever hits it
+  race.on('skyramp', () => {
+    if (game.config.couch) return;
+    play('meter-full');
+    ui.flashMessage('SKY RAMP AHEAD!', 2200);
+    popup('Hit it at full speed to fly ahead', { kind: 'bonus' });
+  });
+  race.on('skylaunch', (car) => {
+    if (!me(car)) {
+      if (ui.ticker) ui.ticker([{ t: car.name || 'A rival', cls: 'n' }, { t: 'took the' }, { t: 'Sky Ramp', cls: 'x', color: '#ffd23a' }]);
+      return;
+    }
+    play('start-boost');
+    play('whoosh');
+    popup('SKY LAUNCH!', { kind: 'boost' });
+    screenFx('flash', 260);
+    gameCam.addShake(0.6);
+    haptics.pulse(0.8, 160);
+  });
+  race.on('skyland', (car) => {
+    if (!me(car)) return;
+    play('trick-land');
+    gameCam.addShake(0.5);
+    haptics.pulse(0.6, 100);
+  });
+  race.on('skymiss', (car) => { if (me(car)) popup('Missed the Sky Ramp!', { kind: 'warn' }); });
+  race.on('skyslow', (car) => { if (me(car)) { play('bump'); popup('Too slow! Hit it at full speed', { kind: 'warn' }); } });
   race.on('rescue', (car) => {
     if (!me(car)) return;
     play('rescue');
@@ -1087,7 +1112,6 @@ function onRaceOver(standings) {
   standings = standings || race.standings();
   game.state = 'results';
   if (game.tutorial) { game.tutorial.end(); game.tutorial = null; setTutorialDone(); }
-  if (ONLINE && race.player && race.player.def) saveDirt(race.player.def.id, getDirt(race.player.mesh)); // washed in the garage
   input.capture = false;
   ui.hidePause();
   ui.hideHUD();
@@ -1502,6 +1526,21 @@ function wireCouch(race) {
     audio.play('whoosh', { volume: 0.8 });
     flash(car, 'Warp!', 0.9);
   });
+  race.on('skyramp', () => {
+    audio.play('meter-full', { volume: 0.8 });
+    for (const st of race.seats || []) flash(st.car, 'Sky Ramp ahead!<small>hit it at full speed</small>', 2.2);
+  });
+  race.on('skylaunch', (car) => {
+    const v = seatView(car);
+    if (!v) return;
+    audio.play('whoosh', { volume: 0.8 });
+    audio.play('start-boost', { volume: 0.7 });
+    v.gc.addShake(0.6);
+    flash(car, 'Sky launch!', 1.2);
+  });
+  race.on('skyland', (car) => { const v = seatView(car); if (v) { audio.play('trick-land', { volume: 0.7 }); v.gc.addShake(0.5); } });
+  race.on('skymiss', (car) => { if (seatView(car)) flash(car, 'Missed it!', 0.9); });
+  race.on('skyslow', (car) => { if (seatView(car)) flash(car, 'Too slow!<small>full speed needed</small>', 1.2); });
   race.on('crash', (car, strength) => {
     const v = seatView(car);
     if (!v) return;
@@ -1627,7 +1666,9 @@ function couchFrame(dt) {
     return d;
   });
   // every view's own minimap, heading-up, every frame (like the single race HUD)
-  couch.ov.minimaps(track.minimap, cars.map((c, i) => ({ x: c.pos.x, z: c.pos.z, heading: c.heading, color: (s.seats[i] && s.seats[i].color) || '#fff' })));
+  const skyUp = race.sky && race.sky.active;
+  couch.ov.minimaps(track.minimap, cars.map((c, i) => ({ x: c.pos.x, z: c.pos.z, heading: c.heading, color: (s.seats[i] && s.seats[i].color) || '#fff' })),
+    skyUp ? { x: skyUp.mesh.position.x, z: skyUp.mesh.position.z } : null);
   couch.hudT -= dt;
   if (couch.hudT <= 0) {
     couch.hudT = 0.1;
@@ -2173,12 +2214,6 @@ const ui = createUI(document.getElementById('ui-root'), {
       const open = progress.unlockAll || level >= MIRROR_LEVEL || (!c && progress.races >= MIRROR_RACES);
       return { open, hint: c ? `Reach driver level ${MIRROR_LEVEL}` : `Finish ${MIRROR_RACES} races (${Math.min(progress.races, MIRROR_RACES)}/${MIRROR_RACES})` };
     },
-    /** the garage's Wash: the saved dirt goes, and the preview car is washed on screen */
-    onWash(carId) {
-      saveDirt(carId, null);
-      if (game.previewCar && game.previewCar.userData.carId === carId) game.washing = { mesh: game.previewCar, from: getDirt(game.previewCar), t: 0 };
-      play('ui-select');
-    },
     onResume: resume,
     onPhoto: openPhoto,
     onRestart() {
@@ -2638,6 +2673,8 @@ function updateHUD() {
   hud.airborne = !car.onGround && (car.airTime || 0) > 0.15;
   hud.minimap.points = game.track.minimap;
   hud.minimap.heading = car.heading; // the minimap turns heading-up
+  const skyUp = race.sky && race.sky.active;
+  hud.minimap.sky = skyUp ? { x: skyUp.mesh.position.x, z: skyUp.mesh.position.z } : null;
   const cars = hud.minimap.cars;
   // in the dark (Blackout) the map shows only the player; a car under Mirage is not on it
   const blind = game.darkUntil > performance.now();
@@ -2791,14 +2828,6 @@ function frame(now) {
       // the garage shows the parts being looked at; everywhere else the car wears what is fitted
       const build = game.preview.screen === 'garage' && game.preview.build ? game.preview.build : myBuild(pc, false);
       ensurePreviewCar(pc, mpScreen ? null : game.preview.paintId || progress.getPaint(pc), build);
-      if (game.washing && game.washing.mesh === game.previewCar) {
-        // the wash: the dirt fades off over a second
-        const w8 = game.washing;
-        w8.t += dt;
-        const k = Math.max(0, 1 - w8.t / 1.1);
-        setDirt(w8.mesh, { mud: w8.from.mud * k, sand: w8.from.sand * k, soot: w8.from.soot * k });
-        if (k <= 0) game.washing = null;
-      }
       // the showroom: the car turns on its plate, the camera only sways in front of it
       showroom.update(dt, game.previewCar);
       const p = game.previewCar.position;

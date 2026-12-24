@@ -9,7 +9,6 @@
 import { cleanName, DEFAULT_SETTINGS } from '../storage.js';
 import { PARTS, SLOTS, PAINT_COLORS, PAINT_PRICE, POWER_PRICE, FINISH_IDS, buyCheck, ownsPart, buildFor, stockBuild } from '../../cars/tuning.js';
 import { COSMETICS, COSMETIC_BY_ID, EVENT_LAPS } from '../../online/career.js';
-import { savedDirt, dirtAmount } from '../../cars/dirt.js';
 import { boardIdOf, baseTrackId, isMirrorBoard } from '../../tracks/rules.js';
 import { attachExtras } from './extrasModel.js';
 
@@ -423,13 +422,6 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     m.sound('ui-select');
     await saveDraft();
     return gsay(`Bought ${what}. ${online.drops} oil drops left.`, false);
-  };
-  /** how dirty the car on the garage screen is (0..1; cars/dirt.js), and the Wash that cleans it */
-  m.garageDirt = () => dirtAmount(savedDirt(gg.carId));
-  m.washCar = () => {
-    if (m.garageDirt() < 0.02) return;
-    if (h.onWash) h.onWash(gg.carId);
-    gsay('Washed. Good as new.', false);
   };
   m.garageBack = () => {
     saveDraft().catch(() => {});

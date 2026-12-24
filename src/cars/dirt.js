@@ -1,5 +1,5 @@
-// Toyz Race — dirt on the cars: mud, sand and soot build up over a race (surfaces, shortcuts, rain, hits) and stay
-// on the player's car until it is washed in the garage.
+// Toyz Race — dirt on the cars: mud, sand and soot build up over a race (surfaces, shortcuts, rain, hits). Every race
+// starts with a clean car: nothing is kept from one race to the next.
 //
 // A see-through coat over the car's paint: the paint geometry again (shared, no copy) with a node material whose
 // opacity is a noise mask that grows with the amount of dirt (mud clings low on the body first). Every coat shares
@@ -135,19 +135,5 @@ export function setDirt(group, d) {
 
 export const dirtAmount = (d) => (d ? clamp01((+d.mud || 0) + (+d.sand || 0) + (+d.soot || 0)) : 0);
 
-// ---------------------------------------------------------------- saved dirt (the player's cars, per car id)
-function load() {
-  try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; }
-}
-export function savedDirt(carId) {
-  const d = load()[carId];
-  return d ? { mud: clamp01(+d.mud || 0), sand: clamp01(+d.sand || 0), soot: clamp01(+d.soot || 0) } : { mud: 0, sand: 0, soot: 0 };
-}
-export function saveDirt(carId, d) {
-  const all = load();
-  const r2 = (x) => Math.round(clamp01(+x || 0) * 100) / 100;
-  if (dirtAmount(d) < 0.02) delete all[carId];
-  else all[carId] = { mud: r2(d.mud), sand: r2(d.sand), soot: r2(d.soot) };
-  try { localStorage.setItem(KEY, JSON.stringify(all)); } catch (e) { /* in memory only */ }
-}
-export const washCar = (carId) => saveDirt(carId, null);
+// dirt used to be kept per car between races (washed off in the garage): the old record goes
+try { if (typeof localStorage !== 'undefined') localStorage.removeItem(KEY); } catch (e) { /* none to clear */ }

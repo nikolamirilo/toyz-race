@@ -167,6 +167,22 @@ export function createMinimap(mapBox, canvas) {
     const cars = mm.cars;
     if (!cars) return;
     const r = mapPx * 0.03;
+    // the Sky Ramp (race/skyramp.js), while it is up: a pulsing gold star
+    const sky = mm.sky;
+    if (sky) {
+      const x = sky.x * mapScale + mapOx, y = sky.z * mapScale + mapOy, k = 1 + 0.22 * Math.sin(now * 0.012), R = r * 2.4 * k;
+      g.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5, q = i & 1 ? R * 0.45 : R;
+        if (i) g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); else g.moveTo(x + Math.cos(a) * q, y + Math.sin(a) * q);
+      }
+      g.closePath();
+      g.fillStyle = '#ffd23a';
+      g.fill();
+      g.lineWidth = mapPx * 0.012;
+      g.strokeStyle = '#0b0f22';
+      g.stroke();
+    }
     let me = null;
     g.lineWidth = mapPx * 0.014;
     g.strokeStyle = '#0b0f22';
@@ -218,7 +234,7 @@ export function createMinimap(mapBox, canvas) {
   }
 
   return {
-    /** draw `mm` ({ points, heading, cars: [{ x, z, color, isPlayer }] }); cheap to call every frame */
+    /** draw `mm` ({ points, heading, cars: [{ x, z, color, isPlayer }], sky: { x, z } | null }); cheap to call every frame */
     draw: drawMap,
     /** the box changed size: measure again (and redraw at once) */
     measure() { measureMap(); mapLastDraw = 0; },

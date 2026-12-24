@@ -157,13 +157,10 @@ export function Garage({ m, kit }) {
   });
   const back = kit.button('back', 'Back', null, () => m.backs.garage(), 'tr-small');
   back.click = () => { m.sound('ui-back'); m.backs.garage(); };
-  // a dirty car (mud, sand, soot from its races) gets a Wash
-  const dirt = m.garageDirt();
-  const wash = dirt >= 0.02 ? kit.button('wash', 'Wash the car', null, () => m.washCar(), 'tr-small tr-gg-wash') : null;
   // the trophy shelf stands in the garage
   const shelf = kit.button('shelf', 'Trophies', null, () => m.openTrophies('garage'), 'tr-small', { hidden: !m.openTrophies });
   shelf.click = () => { m.sound('ui-select'); m.openTrophies('garage'); };
-  const items = [carRow, ...rows, ...(wash ? [wash] : []), shelf, back];
+  const items = [carRow, ...rows, shelf, back];
   useItems(m, items);
   // on a phone the part rows scroll: keep the highlighted one in view (scrollTop only, the stage itself never moves)
   const rowsEl = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -236,7 +233,6 @@ export function Garage({ m, kit }) {
                 : fRow ? 'Parts count in races, championships, elimination and multiplayer. Time Trial uses the stock car, with your paint.' : ''}
         </div>
         <div className="tr-pf-foot">
-          {wash ? <Item it={wash} i={items.indexOf(wash)} nav={m.nav} /> : null}
           <Item it={shelf} i={items.indexOf(shelf)} nav={m.nav} />
           <Item it={back} i={items.length - 1} nav={m.nav} />
         </div>
