@@ -400,6 +400,12 @@ export const SOUNDS = {
     for (let i = 0; i < 14; i++) noise(ctx, out, nb, { t: t + 0.25 + i * 0.15 + Math.random() * 0.05, dur: 0.05, vol: 0.07 * v, f: 1900, q: 1.5 });
     [[67, 0, 0.12], [72, 0.13, 0.12], [76, 0.26, 0.12], [79, 0.39, 0.5]].forEach(([m, d, len]) => brass(ctx, out, t + d, m, len, 0.14 * v));
   } },
+  // a firework over the podium: a rising whistle, a deep pop and a crackle
+  firework: { gap: 0.18, fn(ctx, out, nb, t, v) {
+    tone(ctx, out, { type: 'sine', f: 900, f2: 2100, t, dur: 0.32, vol: 0.035 * v });
+    noise(ctx, out, nb, { t: t + 0.3, dur: 0.5, vol: 0.2 * v, f: 260, q: 0.7, attack: 0.004 });
+    for (let i = 0; i < 9; i++) noise(ctx, out, nb, { t: t + 0.42 + Math.random() * 0.55, dur: 0.03, vol: 0.05 * v, type: 'highpass', f: 2600 + Math.random() * 2000 });
+  } },
   // a car picked in the showroom: two blips of the throttle
   rev: { gap: 0.35, fn(ctx, out, nb, t, v) {
     [[0, 0.26, 70, 210], [0.24, 0.5, 80, 300]].forEach(([d, len, f1, f2]) => {

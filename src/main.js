@@ -24,8 +24,8 @@ import { REACTIONS, reactionKey } from './ui/reactions.js';
 import { initStage } from './core/stage.js';
 import { initPWA } from './pwa/register.js';
 import { powerFor, colorOf, powerById } from './race/powers.js';
-import { powerIconSvg, ITEM_COLOR } from './ui/gameIcons.js';
-import { itemArtSvg } from './ui/itemArt.js';
+import { ITEM_COLOR } from './ui/gameIcons.js';
+import { itemArtSvg, powerArtSvg } from './ui/itemArt.js';
 import { createReplay } from './core/replay.js';
 import { createPodium, PODIUM_SECONDS } from './core/podium.js';
 import { createPhotoMode } from './ui/photo.js';
@@ -84,6 +84,8 @@ const speedLines = createSpeedLines(scene, camera);
 // every car's wheels in a few instanced draw calls (see cars/wheelbatch.js)
 const wheelBatch = createWheelBatch(scene);
 const podium = createPodium(scene);
+// each firework over the podium pops (a little quieter behind the results)
+podium.onBurst = () => play('firework', { volume: game.podium && game.podium.intro ? 0.55 : 0.3 });
 const showroom = createShowroom(scene);
 const haptics = createHaptics();
 const ghosts = createGhosts(scene);
@@ -762,7 +764,7 @@ function wireMoments(race) {
     const it = ITEMS.find((x) => x.id === id);
     if (it) return { t: it.name, cls: 'x', color: ITEM_COLOR[id], icon: itemArtSvg(id) };
     const p = powerById(id);
-    return { t: p ? p.name : 'Power', cls: 'x', color: hexCss(colorOf(id)), icon: powerIconSvg(id) };
+    return { t: p ? p.name : 'Power', cls: 'x', color: hexCss(colorOf(id)), icon: powerArtSvg(id) };
   };
   const tick = (parts) => { if (ui.ticker) ui.ticker(parts); };
   let last = { key: '', at: 0 };
@@ -935,7 +937,7 @@ function wireFeel(race, me) {
     if (me(car)) {
       if (car === race.player) { game.stats.ults++; ultStart(race, car, power); }
       // the wind-up: the camera pushes in, the name in its colour across the screen (gold with the Gold ultimate)
-      if (ui.ultiBanner) ui.ultiBanner(name, col, powerIconSvg(id), car === race.player && lookParts(myLook()).gold);
+      if (ui.ultiBanner) ui.ultiBanner(name, col, powerArtSvg(id), car === race.player && lookParts(myLook()).gold);
       else popup(name.toUpperCase() + '!', { kind: 'boost' });
       gameCam.punch(1.3);
       gameCam.addShake(0.3);
@@ -1205,19 +1207,20 @@ function onRaceOver(standings) {
 }
 
 /**
- * The top three cars on the podium at the start line: a few seconds on their own (a tap or a key skips), then
- * `done()` shows the results over it. Returns false (and shows nothing) for a race without three cars.
+ * The top three cars (or two, when only two raced) on the podium at the start line: a few seconds on their own (a
+ * tap, a key or a phone's Item button skips), then `done()` shows the results over it. Returns false (and shows
+ * nothing) for a race of one car, and for a time trial.
  */
 function startPodium(standings, done) {
   const race = game.race;
   if (!race || game.state !== 'results' || game.mode === 'timetrial') return false;
   const top = standings.slice(0, 3).map((s) => s.car).filter((c) => c && c.mesh);
   const boxes = race.pickups ? [race.pickups.boxes, race.pickups.rings] : [];
-  if (top.length < 3 || !podium.show(game.track, race.cars, top, boxes)) return false;
+  if (top.length < 2 || !podium.show(game.track, race.cars, top, boxes)) return false;
   const onPointer = () => endPodiumIntro();
   window.addEventListener('pointerdown', onPointer, true);
   game.podium = { done, onPointer, padHeld: true, intro: true };
-  ui.podiumLabel(standings.slice(0, 3).map((s) => ({ name: s.name, isPlayer: !!s.isPlayer })));
+  ui.podiumLabel(standings.slice(0, top.length).map((s) => ({ name: s.name, isPlayer: !!s.isPlayer && !game.config.couch })));
   play('podium');
   return true;
 }
@@ -1253,6 +1256,10 @@ function stepPodium(dt, padFire) {
   const top = game.race.player;
   focusSun(top.mesh ? top.mesh.position : top.pos);
   camera.clearViewOffset();
+  if (game.config && game.config.couch) {
+    // split screen: the podium has the whole screen, through the main camera
+    camera.aspect = stage.width / stage.height;
+  }
   podium.update(dt, camera);
 }
 
@@ -1307,7 +1314,7 @@ function couchOverlay() {
   couch.ov = createCouchOverlay(/** @type {HTMLElement} */ (document.getElementById('ui-root')), {
     cars: CARS,
     itemSvg: (id) => itemArtSvg(id),
-    powerSvg: (id) => powerIconSvg(id),
+    powerSvg: (id) => powerArtSvg(id),
     onCount: (n) => { play('ui-select'); couch.s.start(n).catch(() => {}); },
     onPlayers: (n) => { play('ui-move'); couch.s.setCount(n); },
     onLeave: () => { play('ui-back'); closeCouch(); toMenu('main'); },
@@ -1384,6 +1391,7 @@ function couchChanged() {
     previewConditions();
   }
   if (s.screen === 'results') couch.ov.show(s, { rows: couchRows() });
+  else if (s.screen === 'race' && game.podium && game.podium.intro) { /* the podium has the screen */ }
   else couch.ov.show(s, { rolled: s.weather === 'random' ? s.rolled : null });
 }
 
@@ -1522,6 +1530,7 @@ function couchRows() {
 
 function couchRaceOver() {
   if (game.state !== 'racing' && game.state !== 'paused') return;
+  const race = game.race;
   game.state = 'results';
   input.capture = false;
   ui.hidePause();
@@ -1530,7 +1539,10 @@ function couchRaceOver() {
   const rows = couchRows();
   const places = [];
   for (const r of rows) places[r.seat] = r.place;
-  if (couch.s) couch.s.toResults(places);
+  const results = () => { if (couch.s && game.state === 'results' && game.race === race) couch.s.toResults(places); };
+  // the top cars on the podium first, over the whole screen (the views and their HUD make room), then the results
+  if (startPodium(race.standings(), results)) couch.ov.hide();
+  else results();
 }
 
 const couchCtl = Array.from({ length: 6 }, () => ({ throttle: 0, steer: 0, handbrake: false, fire: false, special: false }));
@@ -1549,8 +1561,10 @@ function couchFrame(dt) {
     couch.ov.relayout(s);
   }
   const n = cars.length;
+  let padFire = false;
   for (let i = 0; i < n; i++) {
     s.controls(i, couchCtl[i]);
+    if (couchCtl[i].fire || couchCtl[i].special) padFire = true;
     if (race.state === 'countdown') couchCtl[i].throttle = 0; // (auto-gas would burn out the rocket start)
     if (game.state !== 'racing') { const c = couchCtl[i]; c.throttle = 0; c.steer = 0; c.handbrake = false; c.fire = false; c.special = false; }
   }
@@ -1569,8 +1583,14 @@ function couchFrame(dt) {
   if (!held && game.state !== 'paused') {
     if (track.setHazardTime) track.setHazardTime(race.clock != null ? race.clock : race.time);
     track.update(dt, time);
-    updateCarFx(race, dt);
+    if (game.podium) {
+      // the cars stand on the podium: no tyre marks or trails from where the race has them
+      for (const c of race.cars) { skids.track(c, 0); trails.emit(c, 0, 0, dt); }
+      skids.update(dt);
+      trails.update(dt);
+    } else updateCarFx(race, dt);
   }
+  if (game.podium) stepPodium(game.state === 'paused' ? 0 : dt, padFire);
   const live = !held && game.state !== 'paused';
   for (let i = 0; i < n; i++) couch.views[i].gc.follow(cars[i], live ? dt : 0, track);
   conditions.update(live ? dt : 0, couch.views[0].cam, race.cars);
@@ -1626,7 +1646,12 @@ const couchRects = [];
 function renderCouch() {
   const cars = couchCars();
   const views = couch.views;
-  if (!cars.length || views.length !== cars.length) { gfx.render(0); return; }
+  if (!cars.length || views.length !== cars.length || game.podium) {
+    // (the podium: the main camera, over the whole screen)
+    if (game.podium) { camera.aspect = stage.width / stage.height; camera.updateProjectionMatrix(); }
+    gfx.render(0);
+    return;
+  }
   if (views.length === 1) {
     // one player: the full picture, post-processing and all, as in Single Race
     camera.position.copy(views[0].cam.position);
@@ -2509,7 +2534,7 @@ function ultStart(race, car, power) {
   const id = power && power.id;
   if (!id) return;
   const st = race.states.find((s) => s.car === car);
-  ultFx.run = { id, name: power.name || 'Power', color: colorOf(id), icon: powerIconSvg(id), t0: race.time, until: race.time + ULT_WINDOW,
+  ultFx.run = { id, name: power.name || 'Power', color: colorOf(id), icon: powerArtSvg(id), t0: race.time, until: race.time + ULT_WINDOW,
     pos0: st ? st.position : 0, hit: new Set(), shown: false };
   if (id === 'blackout') {
     // it reaches everyone at once: say how many are in the dark

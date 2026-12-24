@@ -3,8 +3,8 @@
 
 import { clamp, fmtTime, ordinalSuffix, retrigger } from './util.js';
 import { createMinimap } from './minimap.js';
-import { powerIconSvg, ITEM_COLOR } from './gameIcons.js';
-import { itemArtSvg } from './itemArt.js';
+import { ITEM_COLOR } from './gameIcons.js';
+import { itemArtSvg, powerArtSvg } from './itemArt.js';
 
 const SPEED_SCALE = 3.6; // units/s -> "km/h" style number
 const TOAST_KINDS = ['trick', 'boost', 'bonus', 'warn'];
@@ -237,7 +237,7 @@ export function createHUD(node, fx) {
       if (last.sp !== spKey) {
         last.sp = spKey;
         text.pwn.data = (sp && sp.name) || 'POWER';
-        setIcon(pwIcEl, powerIconSvg(sp && sp.id), '★');
+        setIcon(pwIcEl, powerArtSvg(sp && sp.id), '★');
       }
     }
 
@@ -542,13 +542,16 @@ export function createHUD(node, fx) {
   /** the names under the podium: [{ name, isPlayer }] for 1st, 2nd, 3rd; null hides them */
   function podiumLabel(list) {
     if (!podlEl) return;
-    if (!list || list.length < 3) { podlEl.classList.remove('on'); return; }
+    if (!list || list.length < 2) { podlEl.classList.remove('on'); return; }
     const b = podlEl.querySelector('b');
     b.textContent = String(list[0].name);
     b.classList.toggle('me', !!list[0].isPlayer);
     podlEl.querySelectorAll('em').forEach((el, i) => {
-      el.textContent = String(list[i + 1].name);
-      el.classList.toggle('me', !!list[i + 1].isPlayer);
+      // (a podium of two: no 3rd)
+      const e = list[i + 1];
+      if (el.parentElement) el.parentElement.style.display = e ? '' : 'none';
+      el.textContent = e ? String(e.name) : '';
+      el.classList.toggle('me', !!(e && e.isPlayer));
     });
     retrigger(podlEl, 'on');
   }

@@ -164,7 +164,7 @@ export const ITEM_TUNING = {
   turbo: { boost: 2.4, boost2: 3.8 },
   // level 2: three puddles in a row across the road, `spread` apart
   glue: { spin: 0.9, slow: 0.45, life: 18, radius: 2.0, arm: 1.2, spread: 3.7 },
-  pulse: { spin: 0.9, launch: 3.5, impulse: 5, radius: 10, duration: 0.45, radius2: 15 },
+  pulse: { spin: 0.9, launch: 3.5, impulse: 5, radius: 13, duration: 0.55, radius2: 19 },
   // level 2: two marbles side by side (`spread` either side, `fan` rad apart)
   marble: { spin: 0.8, launch: 4, impulse: 9, life: 7, speed: 46, radius: 0.75, spread: 1.4, fan: 0.09 },
   shield: { time: 6, time2: 10 },

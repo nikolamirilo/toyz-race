@@ -417,7 +417,7 @@ export function Results({ results, kit, online = null }) {
   // the top two within a blink of each other
   const fin = standings.filter((s) => s.finished && !s.estimated && s.finishTime != null && !s.eliminated);
   const photo = !tt && !stunt && !elim && !battle && fin.length >= 2 && fin[1].finishTime - fin[0].finishTime < PHOTO_FINISH ? Math.max(0, fin[1].finishTime - fin[0].finishTime) : null;
-  const podium = !champ && !tt && !stunt && Array.isArray(d.podium) && d.podium.length >= 3 ? d.podium : null;
+  const podium = !champ && !tt && !stunt && Array.isArray(d.podium) && d.podium.length >= 2 ? d.podium : null;
 
   // ---- standings
   const leader = standings.find((s) => s.finished && s.finishTime != null);

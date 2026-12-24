@@ -704,7 +704,8 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 6 laps, 3 huma
       // A resets itself a little behind B (on its own simulation), matching B's pace
       const tr = sa.track, t = (((hB.car.trackT - 16 / tr.length) % 1) + 1) % 1, sp = tr.sample(t);
       A.player.placeAt(sp.pos.clone(), Math.atan2(sp.tangent.x, sp.tangent.z), tr);
-      const v = Math.max(8, hsp(hB.car));
+      // (below A's own top speed: a car already at the beam's cap cannot be seen to be reeled in)
+      const v = Math.min(Math.max(8, hsp(hB.car)), (A.player.def.topSpeed || 30) * 0.85);
       A.player.vel.set(sp.tangent.x * v, 0, sp.tangent.z * v);
       S.measure = false;
       wait(2);
@@ -716,9 +717,11 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 6 laps, 3 huma
       const n = { towA: evCount('A', 'tow'), towB: evCount('B', 'tow'), towH: evCount('H', 'tow'), hitB: evCount('B', 'hit', (c, id) => c === B.player && id === 'zaptow') };
       const pa = A._pst, pb = B._pst, topB = B.player.def.topSpeed;
       sa.fire = true;
-      let t0 = -1, v0 = 0, vPull = 0, close = false, latched = false, beamA = false, beamB = false, beamH = false, slowedB = false, overB = 0, spun = false;
+      let t0 = -1, v0 = 0, vPull = 0, gap0 = 0, gap = 0, close = false, latched = false, beamA = false, beamB = false, beamH = false, slowedB = false, overB = 0, spun = false;
       S.run((s) => {
-        if (pa.towTarget && t0 < 0) { t0 = s.T; v0 = A.player.speed; sa.override = { throttle: 0, handbrake: false }; } // coast: any gain is the beam
+        const gapNow = Math.hypot(A.player.pos.x - A.cars[iB].pos.x, A.player.pos.z - A.cars[iB].pos.z);
+        if (pa.towTarget && t0 < 0) { t0 = s.T; v0 = A.player.speed; gap0 = gapNow; sa.override = { throttle: 0, handbrake: false }; } // coast: any gain is the beam
+        if (t0 >= 0) gap = gapNow;
         if (t0 >= 0) {
           latched = latched || pa.towTarget === A.states[iB];
           beamA = beamA || !!(pa.towMesh && pa.towMesh.visible && pa.towMesh.parent === A.root);
@@ -736,7 +739,9 @@ section('B. items, effects, shield, respawn, dropRemote (kitchen, 6 laps, 3 huma
       done = t0 >= 0;
       if (!done) { wait(1); continue; }
       ok(latched && hA.towTarget === hB, 'tow: client A latched onto client B (host + A agree)');
-      ok(vPull > v0 + 1.5 || close, `tow: A's real car is reeled in on its own simulation while coasting (${v0.toFixed(1)} -> ${vPull.toFixed(1)} u/s${close ? ', caught up' : ''})`);
+      // (reeled in: it speeds up, catches up, or, coasting behind a faster car, does not fall back)
+      const held = hsp(B.player) > hsp(A.player) + 5 && gap < gap0 + 4;
+      ok(vPull > v0 + 1.5 || close || held, `tow: A's real car is reeled in on its own simulation while coasting (${v0.toFixed(1)} -> ${vPull.toFixed(1)} u/s, gap ${gap0.toFixed(1)} -> ${gap.toFixed(1)}${close ? ', caught up' : ''})`);
       ok(slowedB && overB <= Z.slow + 0.03, `tow: B's real car drags on its own simulation (cap ${Z.slow} x, saw ${overB.toFixed(2)} x)`);
       ok(!spun, 'tow: nobody spins');
       ok(beamA && beamB && beamH, 'tow: beam visible on the host and both clients');

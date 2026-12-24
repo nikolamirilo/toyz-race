@@ -12,8 +12,7 @@ import { createNet } from '../net/index.js';
 import { CARS } from '../cars/defs.js';
 import { parsePadHash, cleanName, carTheme, INPUT_HZ, NAME_MAX } from '../couch/protocol.js';
 
-import { itemArtSvg } from '../ui/itemArt.js';
-import { powerIconSvg } from '../ui/gameIcons.js';
+import { itemArtSvg, powerArtSvg } from '../ui/itemArt.js';
 const NAME_KEY = 'toyz-pad-name';
 const MODE_KEY = 'toyz-pad-steer'; // 'arrows' | 'wheel', remembered on the phone
 const WHEEL_LOCK = 110; // degrees the wheel turns on the screen at full lock
@@ -635,7 +634,7 @@ function paintHud() {
     if (E.itemId) { E.itemB.classList.remove('pop'); void E.itemB.offsetWidth; E.itemB.classList.add('pop'); }
   }
   if (E.ult) {
-    if ((d.pw || '') !== E.pw) { E.pw = d.pw || ''; E.ultArt.innerHTML = powerIconSvg(E.pw); }
+    if ((d.pw || '') !== E.pw) { E.pw = d.pw || ''; E.ultArt.innerHTML = powerArtSvg(E.pw); }
     const ready = (d.meter || 0) >= 1;
     E.ultName.textContent = ready ? (d.pwName || 'Ultimate') + ' · Ready' : d.pwName || 'Ultimate';
     if (ready !== E.ready) { E.ready = ready; E.ult.classList.toggle('full', ready); }
