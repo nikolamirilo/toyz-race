@@ -42,6 +42,7 @@ const S = {
   // tilt can work here: the browser has motion events and the page is secure (iPhone gives no motion data over http)
   tiltOk: typeof window !== 'undefined' && 'DeviceMotionEvent' in window && window.isSecureContext !== false,
   tiltNote: '', // why tilt did not turn on, shown under the steering until the next try
+  lockTipUntil: 0, // (iPhone) until when the "turn on Portrait Orientation Lock" tip shows (performance.now ms)
   carId: CARS[0].id,
 };
 
@@ -75,6 +76,7 @@ setInterval(() => sendInput(true), 1000 / INPUT_HZ);
 function onMotion(e) {
   const g = e.accelerationIncludingGravity;
   if (!g || g.x == null || g.y == null) return;
+  holdSide(g);
   // the turn of the phone about its screen (like a wheel): the direction of gravity in the screen's plane.
   // (iOS reports the opposite sign of Android for every axis; a half turn of both does not change the difference.)
   if (Math.hypot(g.x, g.y) < 2.5) return; // lying flat: no reading
@@ -203,8 +205,27 @@ net.on('message', (/** @type {string} */ type, /** @type {any} */ data) => {
 // No browser on iPhone can lock the orientation, and with rotation on, the tilt itself turns the page upright (the
 // phone is turned like a wheel). So when the page is upright, #pad is turned a quarter with CSS and the controller stays
 // landscape, the way round the player last held it (it does not jump when the phone flips while steering).
+// iOS still plays its own turn of the page when it flips, and no web page can stop that: with Portrait Orientation
+// Lock on (Control Center) the page never turns, and the controller is turned the way the phone is held, from gravity
+// (holdSide). The first flip while tilting on an iPhone shows a tip saying so.
+const IOS = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1));
 let turn = 0; // 0, 90 or -90: how #pad is turned
 let lastLand = 90; // the screen angle of the last landscape (90: turned anticlockwise, the usual way)
+let heldSide = 0; // 90 / -90: which way round the phone is held sideways, from gravity (0: not known yet)
+let lockTipShown = false;
+/**
+ * Which way round the phone is held, from the motion readings: its right edge up is the 90° landscape (turned
+ * anticlockwise). iOS reports gravity with the opposite sign to the standard (Android). Only a clear reading counts,
+ * so a phone flat on a table or turned mid-steer keeps the last answer.
+ */
+function holdSide(g) {
+  const upX = IOS ? -g.x : g.x;
+  if (Math.abs(upX) < 4 || Math.abs(upX) < Math.abs(g.y)) return;
+  const side = upX > 0 ? 90 : -90;
+  if (side === heldSide) return;
+  heldSide = side;
+  if (turn !== 0) layoutTurn(); // upright page: turn the controller the way the phone is held
+}
 const screenAngle = () => {
   const o = /** @type {any} */ (screen).orientation;
   let a = o && typeof o.angle === 'number' ? o.angle : typeof window.orientation === 'number' ? window.orientation : 0;
@@ -215,13 +236,22 @@ function layoutTurn() {
   const el = /** @type {HTMLElement} */ (document.getElementById('pad'));
   const w = window.innerWidth, h = window.innerHeight;
   const a = screenAngle();
+  const was = turn;
   if (w >= h) { turn = 0; if (a === 90 || a === -90) lastLand = a; }
+  else if (a === 0 && heldSide) turn = heldSide; // upright page (iOS flipped it, or the orientation lock): as held
   else {
     // upright: turn back by the difference to the last landscape (0 -> 90 or -90; upside down -> the other way)
     let t = lastLand - a;
     while (t > 180) t -= 360;
     while (t <= -180) t += 360;
     turn = t === -90 ? -90 : 90;
+  }
+  // iOS just turned the page upright while the player steers by tilt: once, say how to stop it
+  if (IOS && was === 0 && turn !== 0 && S.tilt && !lockTipShown) {
+    lockTipShown = true;
+    S.lockTipUntil = performance.now() + 9000;
+    setTimeout(() => { if (S.phase === 'seat') render(); }, 9100);
+    if (S.phase === 'seat') setTimeout(render, 0);
   }
   const long = Math.max(w, h), short = Math.min(w, h);
   el.style.setProperty('--sh', short / 100 + 'px');
@@ -474,6 +504,9 @@ function raceScreen() {
   }
   if (S.tilt) { tiltEl = h('div', { class: 'pd-tiltmark' }); steer.append(tiltEl); paintTilt(); }
   else if (S.tiltNote) steer.append(h('div', { class: 'pd-tiltmark note', text: S.tiltNote }));
+  const lockTip = performance.now() < S.lockTipUntil
+    ? h('div', { class: 'pd-locktip', text: 'Screen turning while you steer? Open Control Center and turn on Portrait Orientation Lock (the lock icon). The controller stays sideways.' })
+    : null;
 
   // right: actions
   const act = (cls, icon, label) => h('button', { type: 'button', class: 'pd-btn pd-act ' + cls }, svg(icon), h('span', { text: label }));
@@ -493,6 +526,7 @@ function raceScreen() {
   const deck = h('div', { class: 'pd-deck' }, steer, acts);
 
   const el = h('div', { class: 'pd-race' }, bar, deck);
+  if (lockTip) el.append(lockTip);
   paintHud();
   return el;
 }

@@ -136,3 +136,10 @@ html, body {
    The safe areas then lie along its left and right sides (the notch and the home bar). */
 #pad.pd-turned { padding: max(env(safe-area-inset-left), 8px) max(env(safe-area-inset-top), env(safe-area-inset-bottom), 14px)
   max(env(safe-area-inset-right), 8px) max(env(safe-area-inset-top), env(safe-area-inset-bottom), 14px); }
+
+/* (iPhone) the tip shown once when the screen flips while steering by tilt */
+.pd-locktip { position: absolute; left: 50%; top: calc(14 * var(--sh)); transform: translateX(-50%); width: min(70%, calc(60 * var(--lw)));
+  z-index: 5; pointer-events: none; text-align: center; color: #fff; background: rgba(10,12,24,.86); border: 1px solid rgba(255,255,255,.25);
+  border-radius: 1em; padding: .6em 1em; font-size: clamp(12px, calc(3.6 * var(--sh)), 16px); line-height: 1.35; font-weight: 600;
+  animation: pd-locktip-in .25s ease-out; }
+@keyframes pd-locktip-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translateX(-50%); } }
