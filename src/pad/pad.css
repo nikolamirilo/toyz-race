@@ -81,14 +81,27 @@ html, body {
 .pd-arrow { flex: 1 1 0; min-width: 0; height: 100%; max-height: calc(var(--btn) * 2.4); border-radius: 1.2em; padding: 0;
   display: flex; align-items: center; justify-content: center; }
 .pd-arrow svg { width: clamp(36px, 16svh, 90px); height: clamp(36px, 16svh, 90px); flex: none; }
-.pd-wheelzone { position: relative; flex: 1; align-self: stretch; display: flex; align-items: center; justify-content: center; touch-action: none; border-radius: 1.2em; }
-.pd-wheel { position: relative; height: min(100%, 66svh); aspect-ratio: 1; flex: none; pointer-events: none; filter: drop-shadow(0 .5em .7em rgba(0,0,0,.45)); }
+.pd-wheelzone { position: relative; flex: 1; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .5em; touch-action: none; border-radius: 1.4em; background: rgba(0,0,0,.08); box-shadow: inset 0 0 0 2px rgba(255,255,255,.08); transition: background .15s; }
+.pd-wheelzone.held { background: rgba(0,0,0,.14); }
+.pd-wheel { position: relative; height: min(calc(100% - 3.2em), 62svh); aspect-ratio: 1; flex: none; pointer-events: none;
+  filter: drop-shadow(0 .45em .5em rgba(0,0,0,.4)); transition: transform .12s; }
+.pd-wheelzone.held .pd-wheel { transform: scale(1.03); }
 .pd-wheel .rim { position: absolute; inset: 0; will-change: transform; }
 .pd-wheel .rim svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.pd-wheel .rim.back { transition: transform .2s cubic-bezier(.3, 1.4, .5, 1); }
-.pd-wheel.honk .rim { transform: scale(.96); }
-.pd-wheelhint { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-size: clamp(10px, 2.6svh, 13px); letter-spacing: .14em;
-  text-transform: uppercase; opacity: .55; pointer-events: none; transition: opacity .2s; }
+.pd-wheel .rim.back { transition: transform .22s cubic-bezier(.3, 1.5, .5, 1); }
+.pd-wheel.honk .rim { transform: scale(.95); }
+/* the slide rail: a knob that follows the thumb, filled from the middle */
+.pd-rail { display: flex; align-items: center; gap: .5em; width: min(86%, 62svh); flex: none; pointer-events: none; }
+.pd-rail .end { font-size: clamp(11px, 3svh, 16px); opacity: .55; }
+.pd-rail .track { position: relative; flex: 1; height: .5em; border-radius: 1em; background: rgba(0,0,0,.28); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); }
+.pd-rail .track u { position: absolute; left: 50%; top: -.25em; bottom: -.25em; width: 2px; margin-left: -1px; background: currentColor; opacity: .45; }
+.pd-rail .fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; border-radius: 1em; background: var(--accent); }
+.pd-rail .knob { position: absolute; top: 50%; left: 50%; width: 1.35em; height: 1.35em; margin: -.675em 0 0 -.675em; border-radius: 50%;
+  background: var(--accent); border: 3px solid #0b0e1a; box-shadow: 0 2px 4px rgba(0,0,0,.4); }
+.pd-wheelzone:not(.held) .pd-rail .knob, .pd-wheelzone:not(.held) .pd-rail .fill { transition: left .22s cubic-bezier(.3, 1.5, .5, 1), width .22s; }
+.pd-wheelhint { position: absolute; left: 0; right: 0; top: .5em; text-align: center; font-size: clamp(10px, 2.5svh, 13px); letter-spacing: .12em;
+  text-transform: uppercase; opacity: .6; pointer-events: none; transition: opacity .2s; }
 .pd-wheelzone.held .pd-wheelhint { opacity: 0; }
 .pd-tiltmark { position: absolute; left: 0; right: 0; bottom: -.2em; text-align: center; font-size: clamp(10px, 2.6svh, 13px); opacity: .75;
   text-transform: uppercase; letter-spacing: .1em; pointer-events: none; }
