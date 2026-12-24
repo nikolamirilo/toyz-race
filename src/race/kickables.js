@@ -12,6 +12,7 @@
 // mesh is a pooled toy block (one geometry, four paints) under race.root.
 import * as THREE from 'three';
 import { canvasTexture } from './particles.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 const G = 28;              // a touch floatier than the cars (30)
 const CAR_TOP = 0.95;      // height of a car body above its ground point, for the vertical overlap test
@@ -24,6 +25,58 @@ const MAX_AWAY = 16;       // ...and after this long whatever it is doing
 const SHRINK_TIME = 0.25, GROW_TIME = 0.4;
 const MAX_TEMPS = 24;      // temporary props alive at once (the oldest makes room)
 const BLOCK_COLORS = [0xff4d4d, 0x3d8bff, 0xffd23f, 0x41d67a];
+// ABC toy blocks: a face colour, the letter's colour, and the six letters of each paint (+x, -x, +y, -y, +z, -z)
+const BLOCK_PAINTS = [
+  { face: '#ff5a5f', edge: '#c93339', ink: '#ffffff', letters: 'ATZ1KO' },
+  { face: '#3d8bff', edge: '#2361c7', ink: '#ffe14d', letters: 'BRY2MU' },
+  { face: '#ffd23f', edge: '#d9a514', ink: '#e8413c', letters: 'CSX3NE' },
+  { face: '#41d67a', edge: '#23a457', ink: '#ffffff', letters: 'DPW4GI' },
+];
+/** a rounded cube whose six faces each show one cell of a 3 x 2 texture atlas */
+function blockGeometry() {
+  const g = new RoundedBoxGeometry(1, 1, 1, 2, 0.13);
+  const pos = g.attributes.position, uv = g.attributes.uv, n = pos.count;
+  for (let i = 0; i + 2 < n; i += 3) {
+    const cx = pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2);
+    const cy = pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2);
+    const cz = pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2);
+    const ax = Math.abs(cx), ay = Math.abs(cy), az = Math.abs(cz);
+    const face = ax >= ay && ax >= az ? (cx > 0 ? 0 : 1) : ay >= az ? (cy > 0 ? 2 : 3) : (cz > 0 ? 4 : 5);
+    const col = face % 3, row = (face / 3) | 0;
+    for (let j = i; j < i + 3; j++) uv.setXY(j, (col + uv.getX(j)) / 3, (row + uv.getY(j)) / 2);
+  }
+  uv.needsUpdate = true;
+  return g;
+}
+/** the atlas of one paint: six faces, each a raised panel with a big letter */
+function blockAtlas(paint) {
+  if (typeof document === 'undefined') return null;
+  const C = 128, c = document.createElement('canvas');
+  c.width = C * 3; c.height = C * 2;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const round = (x, y, w, h, r) => {
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  };
+  for (let f = 0; f < 6; f++) {
+    // (canvas rows run top-down, texture rows bottom-up)
+    const x = (f % 3) * C, y = (1 - ((f / 3) | 0)) * C;
+    ctx.fillStyle = paint.edge; ctx.fillRect(x, y, C, C);
+    const g = ctx.createLinearGradient(x, y, x + C, y + C);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.12, paint.face); g.addColorStop(1, paint.face);
+    ctx.fillStyle = g; round(x + 9, y + 9, C - 18, C - 18, 14); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 3; round(x + 18, y + 18, C - 36, C - 36, 10); ctx.stroke();
+    ctx.font = '900 76px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const L = paint.letters[f], tx = x + C / 2, ty = y + C / 2 + 4;
+    ctx.lineJoin = 'round'; ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(0,0,0,0.28)'; ctx.strokeText(L, tx + 2, ty + 3);
+    ctx.fillStyle = paint.ink; ctx.fillText(L, tx, ty);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
 
 const _axis = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -59,14 +112,12 @@ export class Kickables {
   // ---- temporary props ----------------------------------------------------------------------------------
   _blockRes() {
     if (this._blockGeo) return;
-    this._blockGeo = new THREE.BoxGeometry(1, 1, 1);
-    // one greyscale face (frame + a big dot) tinted by the four paints
-    this._blockTex = canvasTexture(64, (ctx, S) => {
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, S, S);
-      ctx.fillStyle = '#9a9a9a'; ctx.fillRect(0, 0, S, 7); ctx.fillRect(0, S - 7, S, 7); ctx.fillRect(0, 0, 7, S); ctx.fillRect(S - 7, 0, 7, S);
-      ctx.fillStyle = '#c4c4c4'; ctx.beginPath(); ctx.arc(S / 2, S / 2, S * 0.24, 0, Math.PI * 2); ctx.fill();
+    this._blockGeo = blockGeometry();
+    this._blockTex = BLOCK_PAINTS.map(blockAtlas);
+    this._blockMats = BLOCK_COLORS.map((c, i) => {
+      const map = this._blockTex[i];
+      return new THREE.MeshStandardMaterial({ color: map ? 0xffffff : c, map, roughness: 0.42, metalness: 0.02 });
     });
-    this._blockMats = BLOCK_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, map: this._blockTex, roughness: 0.55, metalness: 0.02 }));
   }
 
   _blockMesh(size, paint) {
@@ -104,10 +155,11 @@ export class Kickables {
       mass: o.mass > 0 ? o.mass : 0.24, bounce: o.bounce >= 0 ? o.bounce : 0.4, roll: !!o.roll,
       share: o.share > 0 ? o.share : CAR_SHARE,
     };
+    const lift = o.lift > 0 ? o.lift : 0;
     const it = {
       k, mesh,
-      pos: new THREE.Vector3(k.x, k.y + rest, k.z), vel: new THREE.Vector3(0, o.vy > 0 ? o.vy : 0, 0), spin: new THREE.Vector3(),
-      t: NaN, ground: k.y, onGround: !(o.vy > 0),
+      pos: new THREE.Vector3(k.x, k.y + rest + lift, k.z), vel: new THREE.Vector3(0, o.vy > 0 ? o.vy : 0, 0), spin: new THREE.Vector3(),
+      t: NaN, ground: k.y, onGround: !(o.vy > 0) && !lift,
       awake: true, still: 0, away: 0,
       phase: 2, phaseT: 0,
       lastHit: null, lastHitAt: -1,
@@ -116,6 +168,7 @@ export class Kickables {
     mesh.position.copy(it.pos);
     mesh.quaternion.identity();
     if (o.heading) mesh.rotation.y = o.heading;
+    if (o.spin) it.spin.set(+o.spin.x || 0, +o.spin.y || 0, +o.spin.z || 0);
     mesh.scale.setScalar(0.001);
     if (own && this.race.root) this.race.root.add(mesh);
     this.temps.push(it);
@@ -189,7 +242,7 @@ export class Kickables {
     if (this._blockGeo) {
       this._blockGeo.dispose();
       for (const m of this._blockMats) m.dispose();
-      if (this._blockTex) this._blockTex.dispose();
+      for (const t of this._blockTex || []) if (t) t.dispose();
       this._blockGeo = this._blockMats = this._blockTex = null;
     }
     for (const it of this.items) { it.phase = 0; this._home(it); }
