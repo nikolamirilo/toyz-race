@@ -2047,6 +2047,13 @@ export class RaceCore {
         car.mesh.visible = true;
         if (car.mesh.parent) car.mesh.parent.remove(car.mesh);
         else this.scene.remove(car.mesh);
+        // free its own geometry and materials (cars/mesh.js; the shared ones stay): every race builds new cars,
+        // and without this each race left about 60 geometries on the GPU
+        const free = car.mesh.userData && car.mesh.userData.dispose;
+        if (typeof free === 'function') { car.mesh.userData.dispose = null; try { free(); } catch (e) { /* freed as far as it goes */ } }
+        // and tell the renderer each part is gone: it keeps a listener on the shared materials and wheel geometry for
+        // every part it has drawn, which would hold on to the whole car (three.js RenderObject, 'dispose' event)
+        car.mesh.traverse((/** @type {any} */ o) => { if (o.isMesh || o.isSprite || o.isLine || o.isPoints) o.dispatchEvent({ type: 'dispose' }); });
       }
       if (typeof car.dispose === 'function') car.dispose();
     }

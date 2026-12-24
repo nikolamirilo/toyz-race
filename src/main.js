@@ -22,6 +22,7 @@ import { boardIdOf } from './tracks/rules.js';
 import { createConditions, rollCondition, CONDITIONS } from './core/conditions.js';
 import { REACTIONS, reactionKey } from './ui/reactions.js';
 import { initStage } from './core/stage.js';
+import { device } from './core/device.js';
 import { initPWA } from './pwa/register.js';
 import { powerFor, colorOf, powerById } from './race/powers.js';
 import { ITEM_COLOR } from './ui/gameIcons.js';
@@ -97,7 +98,7 @@ const presence = ONLINE && MULTIPLAYER ? createPresence({ url: import.meta.env.V
 let basePixelRatio = 1;
 // Adaptive resolution: drops the render scale when frames run long, probes back up when there is headroom.
 const perf = createPerf({
-  minScale: stage.isTouch ? 0.6 : 0.68,
+  minScale: stage.isTouch || device.lean ? 0.6 : 0.68,
   apply(scale) {
     renderer.setPixelRatio(basePixelRatio * scale);
     gfx.resize();
@@ -141,19 +142,30 @@ const game = {
   sunOffset: new THREE.Vector3(),
 };
 
-function applyQuality(q) {
+/** A TV or low-memory device (core/device.js) draws at most this many pixels: about 720p, scaled up to the screen. */
+const LEAN_PIXELS = 1280 * 720;
+
+/** The renderer's pixel ratio for quality `q` at the stage's current size (before the adaptive scale). */
+function pixelRatioFor(q) {
   const dpr = window.devicePixelRatio || 1;
   // Phones get a lighter pipeline at the same setting: fewer pixels, bloom only on "high", only the colour grade
-  // ('lite': saturation + vignette, one cheap pass) on "medium", nothing on "low".
+  // ('lite': saturation + vignette, one cheap pass) on "medium", nothing on "low". TVs and low-memory devices are
+  // treated like phones, and draw no more than LEAN_PIXELS however big the screen is.
+  if (device.lean) return Math.min(dpr, 1, Math.sqrt(LEAN_PIXELS / Math.max(1, stage.width * stage.height)));
   const cap = stage.isTouch ? (q === 'low' ? 1 : q === 'high' ? 1.75 : 1.35) : (q === 'low' ? 1 : q === 'high' ? 2 : 1.5);
-  basePixelRatio = Math.min(dpr, cap);
+  return Math.min(dpr, cap);
+}
+
+function applyQuality(q) {
+  const light = stage.isTouch || device.lean;
+  basePixelRatio = pixelRatioFor(q);
   renderer.setPixelRatio(basePixelRatio * perf.scale);
   perf.reset();
-  gfx.setQuality(stage.isTouch ? (q === 'high' ? 'medium' : q === 'medium' ? 'lite' : 'low') : q);
+  gfx.setQuality(light ? (q === 'high' ? 'medium' : q === 'medium' ? 'lite' : 'low') : q);
   // phones: no shadow-map shadows from cars (the soft contact shadow under each car stays)
-  setCarShadows(!stage.isTouch, scene);
+  setCarShadows(!light, scene);
   // clear-coat car paint and polished rims only where the post-processing runs at full quality (desktop High)
-  setCarDetail(stage.isTouch ? (q === 'high' ? 'medium' : 'low') : q);
+  setCarDetail(light ? (q === 'high' ? 'medium' : 'low') : q);
   refreshCarMaterials(scene);
   gfx.resize();
   renderer.shadowMap.enabled = q !== 'low';
@@ -187,6 +199,8 @@ function applySettings(s) {
 
 function resize() {
   const w = stage.width, h = stage.height;
+  // (a lean device's pixel ratio depends on the screen size)
+  if (device.lean && game.quality) { basePixelRatio = pixelRatioFor(game.quality); renderer.setPixelRatio(basePixelRatio * perf.scale); }
   renderer.setSize(w, h, false);
   gfx.resize();
   camera.aspect = w / h;
@@ -198,10 +212,27 @@ stage.onChange(resize);
 // Every track is built once and kept (src/tracks builds them synchronously: geometry, canvas textures, and then
 // the GPU has to compile their shaders). The boot loader builds them all up front, so picking another track in a
 // menu, or starting a race on it, only swaps one group for another.
+// A TV or low-memory device (core/device.js) has no room for all of them: it builds only the first one at boot,
+// the others when they are first shown, and keeps the last TRACK_KEEP (the rest are freed, and built again if needed).
 const trackCache = new Map();
+const TRACK_KEEP = device.lean ? 2 : Infinity;
+function evictTracks() {
+  const kept = [...new Set(trackCache.values())]; // least recently used first
+  while (kept.length > TRACK_KEEP) {
+    const old = kept.find((t) => t !== game.track);
+    if (!old) break;
+    kept.splice(kept.indexOf(old), 1);
+    for (const [k, v] of trackCache) if (v === old) trackCache.delete(k);
+    if (old.group.parent) old.group.parent.remove(old.group);
+    try { old.dispose(); } catch (e) { /* freed as far as it goes */ }
+  }
+}
 function getTrack(id) {
   const hit = trackCache.get(id);
-  if (hit) return hit;
+  if (hit) {
+    if (device.lean) for (const [k, v] of [...trackCache]) if (v === hit) { trackCache.delete(k); trackCache.set(k, v); } // (most recent last)
+    return hit;
+  }
   const track = buildTrack(id);
   // The visible barrier sits outside ±halfWidth (kerb strip in between) while cars clamp their
   // centre at halfWidth - radius, so widen the physics band until bodywork just touches the wall.
@@ -212,6 +243,7 @@ function getTrack(id) {
   gfx.prepareTrack(track);
   trackCache.set(id, track);
   if (track.id !== id) trackCache.set(track.id, track);
+  if (device.lean) evictTracks();
   return track;
 }
 
@@ -2892,7 +2924,8 @@ function bootDone() {
  * the GPU; warm the cars too. Behind the loader, one track per frame, so the page keeps breathing.
  */
 async function preloadEverything() {
-  const all = TRACKS.concat(ARENAS), ids = all.map((t) => t.id);
+  // (a TV or low-memory device builds only the first track now: see getTrack)
+  const all = device.lean ? [TRACKS[0]] : TRACKS.concat(ARENAS), ids = all.map((t) => t.id);
   const steps = ids.length + 1;
   for (let i = 0; i < ids.length; i++) {
     bootProgress(i / steps, 'Building ' + all[i].name);
@@ -2945,7 +2978,7 @@ function preloadCarThumbs() {
 
 async function boot() {
   // which renderer runs: shown in Options next to the version (helps with "it is slow in browser X")
-  document.documentElement.dataset.renderer = backendName(renderer) === 'webgpu' ? 'WebGPU' : 'WebGL 2';
+  document.documentElement.dataset.renderer = (backendName(renderer) === 'webgpu' ? 'WebGPU' : 'WebGL 2') + (device.lean ? ' · Lite' : '');
 gfx.init();
 loadCarThumbs();
 resize();
@@ -2953,7 +2986,8 @@ applySettings(ui.getSettings());
 if (!game.quality) { game.quality = 'medium'; applyQuality('medium'); }
 await preloadEverything();
 bootDone();
-preloadCarThumbs();
+// (a TV or low-memory device draws each car picture when a menu first shows it, not all of them up front)
+if (!device.lean) preloadCarThumbs();
 if (ONLINE) online.start(); // check the profile with the server, send laps that were waiting
 // a device link (#profile=<secret>): offer to use that profile here. The secret leaves the address bar at once.
 const linkToken = ONLINE ? (/[#&]profile=([A-Za-z0-9_-]{20,128})/.exec(location.hash) || [])[1] : null;

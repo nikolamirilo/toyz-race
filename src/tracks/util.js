@@ -265,5 +265,15 @@ export function disposeObject(root) {
     }
     if (o.isLight && o.shadow && o.shadow.map) o.shadow.map.dispose();
     if (o.dispose && o.isInstancedMesh) o.dispose();
+    // (the renderer drops what it keeps for this object, also where the geometry or material is shared)
+    else if (o.isMesh || o.isSprite || o.isLine || o.isPoints) o.dispatchEvent({ type: 'dispose' });
   });
+  // The renderer remembers the last lights it lit each view with (three.js Lighting): a light still attached here
+  // would keep this whole tree, every mesh and its vertex arrays, alive. Detached, only the bare light is kept.
+  const lights = [];
+  root.traverse((o) => { if (o.isLight) lights.push(o); });
+  for (const l of lights) {
+    l.removeFromParent();
+    if (l.target && l.target.parent) l.target.removeFromParent();
+  }
 }
