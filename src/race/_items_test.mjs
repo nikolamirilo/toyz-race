@@ -2,7 +2,7 @@
 // Mock cars on the mock ring for the exact checks; a last section runs everything on the real cars (+ real track).
 import * as THREE from 'three';
 import { RaceCore } from './race-core.js';
-import { ITEMS, ITEM_BY_ID, ITEM_TUNING, ORIGINAL_ITEM_IDS, pickItemFor } from './items.js';
+import { ITEMS, ITEM_BY_ID, ITEM_TUNING, ORIGINAL_ITEM_IDS, LOCAL_ONLY_ITEMS, pickItemFor } from './items.js';
 import { POWERS, POWER_TUNING, Powers, powerFor, colorOf } from './powers.js';
 import * as mocks from './_mocks.mjs';
 import { catchUp, METER_CATCH_UP } from './stunts.js';
@@ -104,24 +104,33 @@ const dist = (a, b) => Math.hypot(a.car.pos.x - b.car.pos.x, a.car.pos.z - b.car
 section('item table, pickItemFor');
 {
   const NEW = ['bigpaw', 'blocks', 'jumbo', 'glider', 'jammer'], THROW = ['spintwins', 'firecracker', 'boomerang', 'tickbomb'];
-  ok(ITEMS.length === 18 && ITEMS.slice(0, 9).every((it, i) => it.id === ORIGINAL_ITEM_IDS[i]) && ITEMS.slice(9, 14).every((it, i) => it.id === NEW[i])
-    && ITEMS.slice(14).every((it, i) => it.id === THROW[i]), 'eighteen items in wire order: the original nine, the five newer ones, the four throwables');
+  const CHANGERS = ['volley', 'hunter', 'balloon', 'snowglobe', 'warp'];
+  ok(ITEMS.length === 23 && ITEMS.slice(0, 9).every((it, i) => it.id === ORIGINAL_ITEM_IDS[i]) && ITEMS.slice(9, 14).every((it, i) => it.id === NEW[i])
+    && ITEMS.slice(14, 18).every((it, i) => it.id === THROW[i]) && ITEMS.slice(18).every((it, i) => it.id === CHANGERS[i]),
+    'twenty-three items in wire order: the original nine, five newer ones, four throwables, five race changers');
   ok(ITEMS.every((it) => it.id && it.name && it.icon && typeof it.description === 'string' && it.description.length > 10 && ITEM_BY_ID[it.id] === it && T[it.id]),
     'every item has id, name, icon, description and tuning');
-  ok(new Set(ITEMS.map((i) => i.name)).size === 18 && new Set(ITEMS.map((i) => i.icon)).size === 18, 'names and icons are distinct');
-  ok(ITEMS.filter((it) => it.retired).map((it) => it.id).join() === 'marble', 'Mega Marble is the one retired item');
+  ok(new Set(ITEMS.map((i) => i.name)).size === 23 && new Set(ITEMS.map((i) => i.icon)).size === 23, 'names and icons are distinct');
+  ok(ITEMS.filter((it) => it.retired).map((it) => it.id).join() === 'marble,zaptow,shockcloud,bigpaw,jumbo', 'retired: Mega Marble, Magna Tug, Grumble Cloud, Big Paw, Super Size');
   const draw = (pos, total, n, opts, seed = 7) => { const r = seeded(seed), got = {}; for (let i = 0; i < n; i++) { const it = pickItemFor(pos, total, r, opts); got[it.id] = (got[it.id] || 0) + 1; } return got; };
-  const lead = draw(1, 8, 6000), last = draw(8, 8, 17000), mid = draw(4, 8, 17000), solo = draw(1, 1, 3000);
+  const lead = draw(1, 8, 8000), last = draw(8, 8, 18000), mid = draw(4, 8, 18000), back = draw(6, 8, 18000), solo = draw(1, 1, 3000);
   const live = ITEMS.filter((it) => !it.retired).map((it) => it.id);
   const even = (got, n, ids) => { const m = n / ids.length; return ids.every((id) => got[id] > m * 0.85 && got[id] < m * 1.15); };
-  ok(live.length === 17 && even(mid, 17000, live) && even(last, 17000, live), 'every item equally likely behind the leader (' + live.map((id) => id + ' ' + mid[id]).join(', ') + ')');
-  ok(!mid.marble && !last.marble && !lead.marble, 'Mega Marble is never handed out');
-  const aheadOnly = ['rocket', 'firecracker', 'spintwins', 'boomerang', 'zaptow', 'shockcloud', 'bigpaw', 'jammer'];
-  ok(aheadOnly.every((id) => !lead[id]) && even(lead, 6000, live.filter((id) => !aheadOnly.includes(id))) && lead.tickbomb > 0,
+  ok(live.length === 18, 'eighteen items handed out (' + live.join(', ') + ')');
+  const midLive = live.filter((id) => id !== 'warp'), lastLive = live.filter((id) => id !== 'snowglobe');
+  ok(even(mid, 18000, midLive) && even(back, 18000, live) && even(last, 18000, lastLive),
+    'every item equally likely behind the leader (' + live.map((id) => id + ' ' + back[id]).join(', ') + ')');
+  ok(!mid.warp && back.warp > 0 && last.warp > 0 && !lead.warp && !draw(2, 4, 3000).warp && draw(2, 2, 3000).warp > 0, 'Warp Tunnel: the back half of the field only');
+  ok(!last.snowglobe && mid.snowglobe > 0 && lead.snowglobe > 0, 'Snow Globe: never for the car in last place');
+  ok(['marble', 'zaptow', 'shockcloud', 'bigpaw', 'jumbo'].every((id) => !mid[id] && !last[id] && !lead[id] && !back[id]), 'retired items are never handed out');
+  const aheadOnly = ['rocket', 'firecracker', 'spintwins', 'boomerang', 'jammer', 'volley', 'hunter', 'balloon'];
+  ok(aheadOnly.every((id) => !lead[id]) && even(lead, 8000, live.filter((id) => !aheadOnly.includes(id) && id !== 'warp')) && lead.tickbomb > 0,
     'the leader gets an even pick of the items that work from the front (' + Object.keys(lead).join(', ') + ')');
-  ok(!solo.bigpaw && !solo.jammer && !solo.tickbomb && Object.keys(solo).length >= 4, 'alone on the track: nothing that needs another car');
+  ok(!solo.jammer && !solo.tickbomb && !solo.snowglobe && !solo.warp && !solo.hunter && Object.keys(solo).length >= 4, 'alone on the track: nothing that needs another car');
+  const net = draw(8, 8, 6000, { exclude: LOCAL_ONLY_ITEMS });
+  ok(!net.warp && Object.keys(net).length === lastLive.length - 1, 'network races: no Warp Tunnel, everything else as usual');
   const orig = draw(8, 8, 4000, { pool: ORIGINAL_ITEM_IDS });
-  ok(Object.keys(orig).every((id) => ORIGINAL_ITEM_IDS.includes(id)) && Object.keys(orig).length >= 7, 'pool: the original nine only (network races)');
+  ok(Object.keys(orig).every((id) => ORIGINAL_ITEM_IDS.includes(id)) && Object.keys(orig).length >= 4, 'pool: limited to the ids given');
   const one = draw(1, 8, 200, { pool: ['bigpaw'] });
   ok(Object.keys(one).length === 1 && ITEM_BY_ID[Object.keys(one)[0]], 'pool with nothing on offer still returns an item');
   ok(Object.keys(draw(3, 8, 300, { pool: ['glider'] })).join() === 'glider', 'pool of one');
@@ -980,6 +989,116 @@ section('powers: Spark Blink');
   c.race.dispose();
 }
 
+// ====================================================================== the race changers
+section('Rocket Volley');
+{
+  const a = arena([[22, -2], [30, 2], [40, 0], [-12, 0]]);
+  const me = a.me, ahead = [a.at(0), a.at(1), a.at(2)], behind = a.at(3);
+  ok(a.W.use(me, 'volley', 1) === true && a.W.rockets.length === T.volley.count, 'use(): five rockets at once');
+  ok(new Set(a.W.rockets.map((r) => r.target)).size === 3 && a.W.rockets.every((r) => r.item === 'volley' && r.owner === me), 'each car ahead has a rocket of its own');
+  sim(a.race, 3);
+  const hit = ahead.filter((o) => a.ev('hit', o.car, 'volley').length > 0);
+  ok(hit.length === 3, 'all three cars ahead are hit (' + hit.length + ')');
+  ok(a.ev('hit', behind.car).length === 0 && a.ev('hit', me.car).length === 0, 'nothing behind, never the thrower');
+  sim(a.race, 3);
+  neutral(a, 'volley');
+  a.W.use(me, 'volley', 2);
+  ok(a.W.rockets.length === T.volley.count2, 'level 2: eight rockets');
+  a.race.dispose();
+}
+
+section('Leader Hunter');
+{
+  const a = arena([[16, 0], [30, 0], [170, 0]]);
+  const me = a.me, near1 = a.at(0), near2 = a.at(1), leader = a.at(2);
+  sim(a.race, 0.2);
+  ok(leader.position === 1 && me.position === 4, 'the far car leads, the player is last');
+  const hunted = [];
+  a.race.on('hunted', (c) => hunted.push(c));
+  a.W.use(me, 'hunter', 1);
+  const r = a.W.rockets[0];
+  ok(a.W.rockets.length === 1 && r.hunter && r.target === leader && hunted[0] === leader.car && !!r.lock, "one big rocket after the leader ('hunted', lock ring)");
+  let high = 0;
+  sim(a.race, 0.8, null, () => { if (a.W.rockets[0]) { const pr = a.track.project(a.W.rockets[0].pos); high = Math.max(high, a.W.rockets[0].pos.y - pr.y); } });
+  ok(high > T.hunter.alt * 0.7, 'it flies high over the pack (' + high.toFixed(1) + ' up)');
+  sim(a.race, 4);
+  ok(a.ev('hit', leader.car, 'hunter').length === 1 && leader.car.spinTime > 0 || a.ev('hit', leader.car, 'hunter').length === 1, 'the leader is blown up');
+  ok(a.ev('hit', near1.car).length === 0 && a.ev('hit', near2.car).length === 0, 'the cars it flew over are untouched');
+  sim(a.race, 3);
+  neutral(a, 'hunter');
+  // a leader who uses it: it goes for the car in second
+  const b = arena([[-20, 0], [-40, 0]]);
+  sim(b.race, 0.2);
+  b.W.use(b.me, 'hunter', 1);
+  ok(b.W.rockets[0].target === b.at(0), 'used from the front: the car in second');
+  b.race.dispose();
+  a.race.dispose();
+}
+
+section('Water Balloon');
+{
+  const a = arena([[26, 0], [27, 3], [70, 0], [-8, 0]]);
+  const me = a.me, A = a.at(0), B = a.at(1), far = a.at(2), back = a.at(3);
+  ok(a.W.use(me, 'balloon', 1) === true && a.W.shots.length === 1 && a.W.shots[0].kind === 5, 'one balloon lobbed');
+  let top = 0;
+  sim(a.race, 2, null, () => { const s = a.W.shots[0]; if (s) top = Math.max(top, s.pos.y); });
+  ok(top > me.car.pos.y + 3, 'a high arc (' + top.toFixed(1) + ')');
+  ok(a.ev('hit', A.car, 'balloon').length === 1 && a.ev('hit', B.car, 'balloon').length === 1, 'bursts on the car ahead and soaks the one beside it');
+  ok(a.ev('hit', far.car).length === 0 && a.ev('hit', back.car).length === 0 && a.ev('hit', me.car).length === 0, 'nobody outside the splash');
+  sim(a.race, 2);
+  neutral(a, 'balloon');
+  a.race.dispose();
+}
+
+section('Snow Globe');
+{
+  const a = arena([[-14, 0], [-30, 1], [-90, 0], [20, 0]]);
+  const me = a.me, B1 = a.at(0), B2 = a.at(1), far = a.at(2), ahead = a.at(3);
+  ok(a.W.use(me, 'snowglobe', 1) === true && a.W.specials.globes.length === 1, 'use(): the globe pops up');
+  let ice = 0;
+  sim(a.race, 1.2, null, () => { ice = Math.max(ice, B1.car.iceTime || 0, B2.car.iceTime || 0); });
+  ok(a.ev('hit', B1.car, 'snowglobe').length === 1 && a.ev('hit', B2.car, 'snowglobe').length === 1, 'the two cars on its tail are frozen');
+  ok(ice > 1.5 && B1.slowTime > 0 && !!B1.iceMesh && B1.car.spinTime === 0, 'on ice: car.iceTime, a speed cap and the ice shell, no spin');
+  ok(a.ev('hit', far.car).length === 0 && a.ev('hit', ahead.car).length === 0, 'not the car far back, not the one ahead');
+  sim(a.race, 3);
+  ok(!B1.iceMesh && !(B1.iceT > 0) && !(B1.car.iceTime > 0), 'thawed: the shell is gone');
+  neutral(a, 'snowglobe');
+  a.race.dispose();
+}
+
+section('Warp Tunnel');
+{
+  const a = arena([[6, 0], [60, 0]]);
+  const me = a.me;
+  const warps = [];
+  a.race.on('warp', (c) => warps.push(c));
+  sim(a.race, 0.3, { throttle: 1, steer: 0, handbrake: false });
+  const p0 = me.progress;
+  ok(a.W.use(me, 'warp', 1) === true && a.W.specials.portals.length === 1 && !!me.warp, 'use(): a portal opens ahead');
+  sim(a.race, 1.2, { throttle: 1, steer: 0, handbrake: false });
+  const jumped = me.progress - p0;
+  ok(warps.length === 1 && warps[0] === me.car, "'warp' once");
+  ok(jumped > T.warp.skip * 0.95 && jumped < T.warp.skip + 0.08, 'a quarter of a lap further on (' + jumped.toFixed(3) + ' of a lap)');
+  ok(me.car.speed > 10 && me.car.boostTime > 0 && fin(me.car.pos.x), 'out at speed, with a boost');
+  sim(a.race, 2);
+  ok(a.W.specials.portals.length === 0 && !me.warp, 'both portals close');
+  neutral(a, 'warp', { spin: false });
+  a.race.dispose();
+  // never across the finish line on the last lap
+  const b = arena([[6, 0]], { race: { laps: 1 } });
+  for (const f of [0.4, 0.82]) { // (in two hops: a jump of over half a lap reads as going backwards)
+    const s = b.track.sample(b.tOf(f * b.track.length));
+    b.me.car.placeAt(s.pos, Math.atan2(s.tangent.x, s.tangent.z), b.track);
+    b.me.jumpOk = true;
+    sim(b.race, 0.2, { throttle: 1, steer: 0, handbrake: false });
+  }
+  const q0 = b.me.progress;
+  b.W.use(b.me, 'warp', 1);
+  sim(b.race, 1.2, { throttle: 1, steer: 0, handbrake: false });
+  ok(q0 > 0.75 && !b.me.finished && b.me.progress < 1 && b.me.progress > q0 + 0.05, 'last lap: it stops short of the line (' + q0.toFixed(2) + ' -> ' + b.me.progress.toFixed(2) + ')');
+  b.race.dispose();
+}
+
 // ====================================================================== dispose in the middle of everything
 section('dispose with everything running');
 {
@@ -989,6 +1108,7 @@ section('dispose with everything running');
   W.use(me, 'jumbo', 2); W.use(me, 'glider', 2); W.use(me, 'blocks', 2); W.use(me, 'bigpaw', 2); W.use(me, 'jammer', 2);
   W.use(a.at(1), 'bigpaw', 1); W.use(a.at(1), 'rocket', 2); W.use(a.at(1), 'glue', 2); W.use(a.at(1), 'zaptow', 2); W.use(a.at(1), 'shockcloud', 2);
   W.use(a.at(0), 'shield', 2); W.use(a.at(0), 'marble', 2); W.use(a.at(0), 'pulse', 2); W.use(a.at(0), 'pogo', 2);
+  W.use(a.at(2), 'volley', 2); W.use(a.at(1), 'hunter', 2); W.use(a.at(3), 'balloon', 2); W.use(me, 'snowglobe', 2); W.use(a.at(1), 'warp', 1);
   P.use(me, 'crumbplough'); P.use(a.at(0), 'scorchmarks'); P.use(a.at(1), 'sparkblink'); P.use(a.at(2), 'needledart'); P.use(a.at(3), 'zoomies');
   sim(a.race, 1.3);
   ok(extras(a).length > 8, 'lots on screen (' + extras(a).length + ' objects)');

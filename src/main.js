@@ -701,7 +701,7 @@ function wireRace(race) {
     const dh = DIRT_HITS[itemId];
     if (dh && car.mesh) addDirt(car.mesh, dh[0], dh[1]);
     const v = distVolume(car);
-    if (v > 0.05) audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: v });
+    if (v > 0.05) audio.play(/shock|pulse|zap|snow/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo|balloon/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: v });
     if (car === race.player) {
       gameCam.addShake(0.8);
       sideKick(car, 1);
@@ -981,6 +981,19 @@ function wireFeel(race, me) {
     sideKick(car, 1);
     hitStop(0.06);
     haptics.pulse(0.85, 140);
+  });
+  race.on('hunted', (car) => {
+    if (!me(car)) return;
+    play('paw-warn');
+    popup('LEADER HUNTER INCOMING!', { kind: 'warn' });
+  });
+  race.on('warp', (car) => {
+    if (!me(car)) return;
+    play('whoosh');
+    popup('WARP!', { kind: 'boost' });
+    screenFx('flash', 260);
+    gameCam.snap();
+    haptics.pulse(0.6, 120);
   });
   race.on('rescue', (car) => {
     if (!me(car)) return;
@@ -1468,11 +1481,19 @@ function wireCouch(race) {
   race.on('hit', (car, itemId) => {
     const dh = DIRT_HITS[itemId];
     if (dh && car.mesh) addDirt(car.mesh, dh[0], dh[1]);
-    audio.play(/shock|pulse|zap/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: 0.6 });
+    audio.play(/shock|pulse|zap|snow/i.test(String(itemId)) ? 'zap' : /slick|glue|puddle|goo|balloon/i.test(String(itemId)) ? 'splat' : 'explosion', { volume: 0.6 });
     const v = seatView(car);
     if (v) v.gc.addShake(0.8);
   });
   race.on('boost', (car) => { if (seatView(car)) audio.play('boost', { volume: 0.6 }); });
+  race.on('hunted', (car) => { if (seatView(car)) { audio.play('paw-warn', { volume: 0.7 }); flash(car, 'Leader Hunter<small>incoming!</small>', 1.8); } });
+  race.on('warp', (car) => {
+    const v = seatView(car);
+    if (!v) return;
+    v.gc.snap();
+    audio.play('whoosh', { volume: 0.8 });
+    flash(car, 'Warp!', 0.9);
+  });
   race.on('crash', (car, strength) => {
     const v = seatView(car);
     if (!v) return;

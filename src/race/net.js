@@ -176,7 +176,7 @@ export class HostNet {
     if (this.isWaiting) m.w = 1;
     if (r.pickups) m.pk = r.pickups.mask();
     const W = r.weapons;
-    if (W.rockets.length) m.r = W.rockets.map((x) => [x.id, r2(x.pos.x), r2(x.pos.y), r2(x.pos.z), r3(x.ang), r1(x.speed)]);
+    if (W.rockets.length) m.r = W.rockets.map((x) => [x.id, r2(x.pos.x), r2(x.pos.y), r2(x.pos.z), r3(x.ang), r1(x.speed), x.hunter ? 1 : x.item === 'volley' ? 2 : 0]); // (7th: the look)
     if (W.marbles.length) m.m = W.marbles.map((x) => [x.id, r2(x.pos.x), r2(x.pos.y), r2(x.pos.z), r3(x.dx), r3(x.dz), r1(x.speed)]);
     if (W.puddles.length) {
       const p = [];
@@ -620,6 +620,7 @@ export class ClientNet {
         else if (item.id === 'jumbo') r.weapons._jumbo(st);  // own car: really grows (mass, size, speed); others: the look
         else if (item.id === 'glider') r.weapons._glider(st); // own car: the hop and the glide; others: the wings
         else if (item.id === 'blocks') r.weapons._dropBlocks(st); // props are every machine's own copy (kickables.js)
+        else if (item.id === 'snowglobe') r.weapons.specials.globeFx(st); // the globe and its burst (the freezing is the host's)
         r._emit('fire', car, item, 1);
         break;
       }
@@ -629,6 +630,7 @@ export class ClientNet {
         if (id === 'shockcloud') r.weapons._shrink(st, ITEM_TUNING.shockcloud.time); // zapped small
         else if (id === 'jammer') r.weapons._jamOn(st);                               // steering flipped (own car) + static
         else if (id === 'tickbomb' && st.bombMesh) r.weapons.thrown.bombOff(st, true); // the bomb on this car went off
+        else if (id === 'snowglobe') r.weapons.specials.iceOn(st);                     // frozen over (own car: the ice too)
         r._hitFx(st, id);
         r._emit('hit', car, id);
         const bi = e[5], bySt = Number.isInteger(bi) && bi >= 0 && bi !== st.index ? r.states[bi] : null;

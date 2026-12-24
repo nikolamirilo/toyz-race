@@ -1,4 +1,4 @@
-// The throwables: Spin Twins, Firecracker Fan, Boomerang and Tick Bomb.
+// The throwables: Spin Twins, Firecracker Fan, Boomerang, Tick Bomb and Water Balloon.
 //
 // Every thrown thing is a "shot" in one list, simulated by the host (or single player) and replicated to clients as
 // [id, x, y, z, ang, speed, kind] in the snapshot's `y` field. A tick bomb stuck on a car is a per-car status
@@ -13,8 +13,9 @@ const mr = Math.random;
 const _v = new THREE.Vector3();
 
 /** shot kinds (wire format: never renumber) */
-export const SHOT = { firecracker: 1, spintwins: 2, boomerang: 3, tickbomb: 4 };
-const KIND_ID = ['', 'firecracker', 'spintwins', 'boomerang', 'tickbomb'];
+export const SHOT = { firecracker: 1, spintwins: 2, boomerang: 3, tickbomb: 4, balloon: 5 };
+const KIND_ID = ['', 'firecracker', 'spintwins', 'boomerang', 'tickbomb', 'balloon'];
+const BALLOON_G = 30; // the lob's gravity (u/s²)
 
 function wrapAngle(a) {
   while (a > Math.PI) a -= TAU;
@@ -99,6 +100,18 @@ export class Throwables {
       fuse: keep(new THREE.MeshStandardMaterial({ color: 0x6b5232, roughness: 0.9 })),
       spark: glow(0xffb347, 1),
     };
+
+    // --- water balloon: a fat, shiny, half see-through blue balloon with a tied knot
+    const knot = new THREE.ConeGeometry(0.13, 0.22, 8);
+    knot.rotateX(Math.PI);
+    knot.translate(0, -0.66, 0);
+    this.balloonGeo = { body: keep(new THREE.SphereGeometry(0.62, 22, 16)), knot: keep(knot), core: keep(new THREE.SphereGeometry(0.42, 14, 10)) };
+    this.balloonMat = {
+      body: keep(new THREE.MeshStandardMaterial({ color: 0x3aa8ff, roughness: 0.08, metalness: 0.05, transparent: true, opacity: 0.78, emissive: 0x0a3a7a, emissiveIntensity: 0.6 })),
+      core: keep(new THREE.MeshBasicMaterial({ color: 0xbff0ff, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false })),
+      knot: keep(new THREE.MeshStandardMaterial({ color: 0x1f7fe0, roughness: 0.4 })),
+      glow: glow(0x7fd8ff, 0.5),
+    };
   }
 
   // ------------------------------------------------------------------ meshes
@@ -174,7 +187,19 @@ export class Throwables {
     return g;
   }
 
+  _balloonMesh() {
+    const g = new THREE.Group(), wob = new THREE.Group(), G = this.balloonGeo, M = this.balloonMat;
+    g.add(wob);
+    wob.add(new THREE.Mesh(G.body, M.body), new THREE.Mesh(G.core, M.core), new THREE.Mesh(G.knot, M.knot));
+    const gl = new THREE.Sprite(M.glow);
+    gl.scale.setScalar(2.2);
+    wob.add(gl);
+    g.userData.wob = wob;
+    return g;
+  }
+
   _meshFor(kind) {
+    if (kind === SHOT.balloon) return this._balloonMesh();
     if (kind === SHOT.firecracker) return this._fcMesh();
     if (kind === SHOT.spintwins) return this._twinsMesh();
     if (kind === SHOT.boomerang) return this._boomMesh();
@@ -186,9 +211,9 @@ export class Throwables {
     const s = {
       id, kind, owner: null, target: null, mesh,
       pos: new THREE.Vector3(x, y, z), ang, speed,
-      life: kind === SHOT.firecracker ? T.firecracker.life : kind === SHOT.spintwins ? T.spintwins.life
+      life: kind === SHOT.balloon ? T.balloon.air * 2.2 : kind === SHOT.firecracker ? T.firecracker.life : kind === SHOT.spintwins ? T.spintwins.life
         : kind === SHOT.boomerang ? T.boomerang.life : T.tickbomb.life,
-      t: undefined, branch: undefined, age: 0, acc: 0, leg: 0, side: 1, level: 1, hits: null,
+      t: undefined, branch: undefined, age: 0, acc: 0, leg: 0, side: 1, level: 1, hits: null, vy: 0,
       net: null, nt: 0,
     };
     mesh.position.copy(s.pos);
@@ -246,6 +271,25 @@ export class Throwables {
         }
         break;
       }
+      case 'balloon': {
+        // lobbed high over the cars in front, to land where the car ahead will be (or up the road)
+        const B = T.balloon, len = race.track.length || 500;
+        const tg = race._targetAhead(st, B.range / len);
+        let lx, lz, ly;
+        if (tg) {
+          const tp = tg.car.pos, tv = tg.car.vel;
+          lx = tp.x + tv.x * B.air; lz = tp.z + tv.z * B.air; ly = tp.y;
+        } else {
+          const sp = race.track.sample(((car.trackT || 0) + B.lob / len) % 1, undefined, car.branch);
+          lx = sp && sp.pos ? sp.pos.x : p.x + fx_ * B.lob; lz = sp && sp.pos ? sp.pos.z : p.z + fz_ * B.lob; ly = sp && sp.pos ? sp.pos.y : p.y;
+        }
+        const ox = p.x + fx_ * 1.4, oz = p.z + fz_ * 1.4, oy = p.y + 1.4;
+        const dist = Math.hypot(lx - ox, lz - oz);
+        const s = launch(SHOT.balloon, Math.atan2(lx - ox, lz - oz), dist / B.air, 0, 1.4, 1.4);
+        s.vy = (ly + 0.4 - oy + 0.5 * BALLOON_G * B.air * B.air) / B.air;
+        s.target = tg;
+        break;
+      }
       case 'tickbomb': {
         const B = T.tickbomb;
         let tg = race._targetAhead(st, 0.4), back = false;
@@ -275,7 +319,7 @@ export class Throwables {
   /** the throw: a flash and a puff at the hand-off point */
   _muzzle(s) {
     const fx = this.race.fx, sm = this.race.smoke, p = s.pos;
-    const col = s.kind === SHOT.spintwins ? [0.5, 0.85, 1] : s.kind === SHOT.boomerang ? [0.6, 1, 0.9] : [1, 0.8, 0.4];
+    const col = s.kind === SHOT.spintwins || s.kind === SHOT.balloon ? [0.5, 0.85, 1] : s.kind === SHOT.boomerang ? [0.6, 1, 0.9] : [1, 0.8, 0.4];
     for (let k = 0; k < 10; k++) {
       fx.emit(p.x, p.y, p.z, Math.sin(s.ang) * 6 + (mr() - 0.5) * 5, 1 + mr() * 3, Math.cos(s.ang) * 6 + (mr() - 0.5) * 5,
         0.3, 0.5, 0.05, col[0], col[1], col[2], 1, 4, 1);
@@ -297,6 +341,18 @@ export class Throwables {
       const s = this.shots[i], kind = s.kind;
       s.life -= dt;
       s.age += dt;
+      if (kind === SHOT.balloon) { // a lob: over everything, bursts where it comes down
+        s.pos.x += Math.sin(s.ang) * s.speed * dt;
+        s.pos.z += Math.cos(s.ang) * s.speed * dt;
+        s.pos.y += s.vy * dt;
+        s.vy -= BALLOON_G * dt;
+        const pb = track.project(s.pos, s.t);
+        if (pb && fin(pb.t)) s.t = pb.t;
+        const ground = pb && fin(pb.y) ? pb.y : -1e9;
+        this._look(s, dt, time);
+        if ((s.vy < 0 && s.pos.y <= ground + 0.45) || s.life <= 0) { this._splash(s); this._kill(i); }
+        continue;
+      }
       let pr = track.project(s.pos, s.t);
       if (pr && fin(pr.t)) { s.t = pr.t; s.branch = pr.branch; } else pr = null;
 
@@ -424,6 +480,35 @@ export class Throwables {
     race._emit('explode', s.pos.clone(), 'spintwins');
   }
 
+  /** water balloon: a splash that spins out everyone it soaks */
+  _splash(s) {
+    const race = this.race, S = race.states, B = T.balloon;
+    const R = s.level >= 2 ? B.splash2 : B.splash;
+    for (let k = 0; k < S.length; k++) {
+      const st = S[k];
+      if (st === s.owner || gone(st)) continue;
+      const cp = st.car.pos, cx = cp.x - s.pos.x, cz = cp.z - s.pos.z, d = Math.hypot(cx, cz);
+      if (d > R + (st.car.radius || 1) || Math.abs(cp.y - s.pos.y) > 4) continue;
+      const inv = d > 1e-3 ? 1 / d : 0, v = st.car.vel;
+      race._hit(st, 'balloon', B.spin, B.hop, -v.x * B.slow + cx * inv * B.push, -v.z * B.slow + cz * inv * B.push, B.slow, s.owner);
+    }
+    this._splashFx(s.pos.x, s.pos.y, s.pos.z, R);
+    race._emit('explode', s.pos.clone(), 'balloon');
+  }
+
+  _splashFx(x, y, z, R) {
+    const W = this.W, fx = this.race.fx, sm = this.race.smoke;
+    W.shockRing(x, y + 0.05, z, R, 0x48b8ff, 0.5);
+    W.shockRing(x, y + 0.1, z, R * 0.6, 0xdff6ff, 0.35);
+    for (let k = 0; k < 90; k++) { // a crown of water flung up and out, falling back
+      const a = mr() * TAU, sp = 4 + mr() * (R * 1.3), up = 5 + mr() * 9, w = mr();
+      fx.emit(x, y + 0.3, z, Math.cos(a) * sp, up, Math.sin(a) * sp, 0.7 + mr() * 0.4, 0.45 + mr() * 0.35, 0.1,
+        0.55 + w * 0.45, 0.85 + w * 0.15, 1, 1, 22, 0.4);
+    }
+    fx.burst(x, y + 0.4, z, 14, 3, 0.35, 2.6, 0.5, 0.85, 0.97, 1, 0.9, 0, 3, 0.5, mr);
+    sm.burst(x, y + 0.5, z, 10, 4, 0.9, 1.4, 3.4, 0.85, 0.93, 1, 0.45, -0.5, 1.5, 0.5, mr); // spray mist
+  }
+
   _burstFx(x, y, z, R) {
     const W = this.W, fx = this.race.fx;
     W.shockRing(x, y - 0.6, z, R, 0x48c8ff, 0.5);
@@ -488,6 +573,14 @@ export class Throwables {
           fx.emit(s.pos.x + ox * sg, s.pos.y + u.spin.position.y, s.pos.z + oz * sg, (mr() - 0.5) * 2, (mr() - 0.5) * 2, (mr() - 0.5) * 2,
             0.35, 0.4, 0.05, 0.4, 0.8, 1, 0.9, 0, 0);
         }
+      }
+    } else if (kind === SHOT.balloon) {
+      const w = m.userData.wob, q = Math.sin(s.age * 17) * 0.09;
+      w.scale.set(1 + q, 1.12 - q, 1 + q);           // sloshing
+      w.rotation.x += dt * 5;
+      while (s.acc >= 2) {
+        s.acc -= 2;
+        fx.emit(s.pos.x, s.pos.y - 0.3, s.pos.z, (mr() - 0.5) * 1.5, -1 - mr(), (mr() - 0.5) * 1.5, 0.45, 0.22, 0.06, 0.6, 0.9, 1, 0.9, 14, 0);
       }
     } else if (kind === SHOT.boomerang) {
       m.userData.spin.rotation.y += dt * 20;
@@ -650,6 +743,7 @@ export class Throwables {
       if (s._seen) continue;
       // gone on the host: the matching end here (the host's hits arrive as their own events)
       if (s.kind === SHOT.spintwins) this._burstFx(s.pos.x, s.pos.y, s.pos.z, T.spintwins.radius);
+      else if (s.kind === SHOT.balloon) this._splashFx(s.pos.x, s.pos.y, s.pos.z, T.balloon.splash);
       else if (s.kind === SHOT.firecracker) this._pop(s.pos.x, s.pos.y, s.pos.z);
       else this._fizzle(s);
       this._kill(i);
@@ -686,6 +780,7 @@ export class Throwables {
       case 'spintwins': return (!!race._targetAhead(st, 55 / len) && (due || wants)) || held > 10;
       case 'boomerang': return (!!race._targetAhead(st, 35 / len) && (due || wants)) || held > 10;
       case 'tickbomb': return ((!!race._targetAhead(st, 45 / len) || st.position <= 1) && (due || wants)) || held > 10;
+      case 'balloon': return (!!race._targetAhead(st, T.balloon.range / len) && (due || wants)) || held > 9;
       default: return due;
     }
   }
@@ -697,6 +792,7 @@ export class Throwables {
     add(this._twinsMesh());
     add(this._boomMesh());
     add(this._bombMesh());
+    add(this._balloonMesh());
   }
 
   dispose() {

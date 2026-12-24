@@ -12,10 +12,12 @@ import { canvasTexture } from './particles.js';
 import { BigPaw } from './bigpaw.js';
 import { ShieldFx } from './shieldfx.js';
 import { Throwables } from './throwables.js';
+import { Specials } from './specials.js';
 
 const TAU = Math.PI * 2;
 const mr = Math.random; // for new visual-only randomness (the race's generator stays with the simulation)
 const _v = new THREE.Vector3();
+const CONFETTI_RGB = [[1, 0.35, 0.37], [0.24, 0.55, 1], [1, 0.82, 0.25], [0.26, 0.84, 0.48]];
 const _axis = new THREE.Vector3();
 
 function wrapAngle(a) {
@@ -83,6 +85,14 @@ export class Weapons {
     this.coreMat = keep(
       new THREE.SpriteMaterial({
         map: this.glowTex, color: 0xffffff, transparent: true, opacity: this.glowTex ? 1 : 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      })
+    );
+
+    // the Leader Hunter's red halo
+    this.hunterGlow = keep(
+      new THREE.SpriteMaterial({
+        map: this.glowTex, color: 0xff3a3a, transparent: true, opacity: this.glowTex ? 0.85 : 0,
         blending: THREE.AdditiveBlending, depthWrite: false,
       })
     );
@@ -241,7 +251,8 @@ export class Weapons {
     }));
 
     this.paw = new BigPaw(this);
-    this.thrown = new Throwables(this); // spin twins, firecrackers, boomerangs, tick bombs
+    this.thrown = new Throwables(this); // spin twins, firecrackers, boomerangs, tick bombs, water balloons
+    this.specials = new Specials(this); // snow globe, warp tunnel
     for (let i = 0; i < race.states.length; i++) this._initState(race.states[i]);
   }
 
@@ -316,7 +327,10 @@ export class Weapons {
       case 'jumbo': this._jumbo(st, L); break;
       case 'glider': this._glider(st, L); break;
       case 'jammer': this._jam(st, L); break;
-      case 'spintwins': case 'firecracker': case 'boomerang': case 'tickbomb': this.thrown.use(st, id, L); break;
+      case 'spintwins': case 'firecracker': case 'boomerang': case 'tickbomb': case 'balloon': this.thrown.use(st, id, L); break;
+      case 'volley': this._volley(st, L); break;
+      case 'hunter': this._hunter(st, L); break;
+      case 'snowglobe': case 'warp': this.specials.use(st, id, L); break;
       default: return false;
     }
     return true;
@@ -362,6 +376,105 @@ export class Weapons {
     this._launchFx(car, n);
   }
 
+  /** Rocket Volley: a wide fan of little rockets, each after a different car ahead (the rest follow the road) */
+  _volley(st, level = 1) {
+    const race = this.race, car = st.car, V = T.volley, h = car.heading;
+    const n = level >= 2 ? V.count2 : V.count;
+    const speed = Math.max(54, Math.max(0, car.speed || 0) + 28);
+    const targets = [];
+    for (let k = 0; k < n; k++) {
+      const o = this._aheadNotIn(st, V.reach, targets);
+      if (!o) break;
+      targets.push(o);
+    }
+    // middle rocket first, then outwards: the nearest car gets the middle one, each car at least one of its own
+    const order = [];
+    for (let k = 0; k < n; k++) order.push(k);
+    order.sort((i, j) => Math.abs(i - (n - 1) / 2) - Math.abs(j - (n - 1) / 2));
+    for (let j = 0; j < n; j++) {
+      const k = order[j], off = k - (n - 1) / 2, a = h + off * V.fan, dx = Math.sin(a), dz = Math.cos(a);
+      const r = this._spawnRocket(++race._nextId, car.pos.x + dx * 1.8 + Math.cos(h) * off * 0.45, car.pos.y + 0.8 + Math.abs(off) * 0.12,
+        car.pos.z + dz * 1.8 - Math.sin(h) * off * 0.45, a, speed + Math.abs(off) * 2);
+      r.owner = st;
+      r.target = targets.length ? targets[j % targets.length] : null;
+      r.multi = true;
+      r.t = car.trackT;
+      this._rocketLook(r, 'volley');
+    }
+    this._launchFx(car, 2);
+  }
+
+  /** the nearest car ahead within `maxFrac` of a lap that is not in `list` */
+  _aheadNotIn(st, maxFrac, list) {
+    const S = this.race.states;
+    let best = null, bd = maxFrac;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || list.indexOf(o) >= 0 || gone(o) || o.mirageTime > 0) continue;
+      const d = this.race.gapAhead(st, o);
+      if (d < bd) { bd = d; best = o; }
+    }
+    return best;
+  }
+
+  /** the car a Leader Hunter goes for: the leader, or (when `st` leads) the car in second */
+  _hunterTarget(st) {
+    const S = this.race.states;
+    let best = null;
+    for (let i = 0; i < S.length; i++) {
+      const o = S[i];
+      if (o === st || gone(o)) continue;
+      if (!best || o.position < best.position) best = o;
+    }
+    return best;
+  }
+
+  /** Leader Hunter: one big rocket that climbs over the pack and flies to the leader, wherever they are */
+  _hunter(st, level = 1) {
+    const race = this.race, car = st.car, H = T.hunter, h = car.heading;
+    const r = this._spawnRocket(++race._nextId, car.pos.x + Math.sin(h) * 1.6, car.pos.y + 1.4, car.pos.z + Math.cos(h) * 1.6, h, H.speed);
+    r.owner = st;
+    r.hunter = true;
+    r.level = level;
+    r.life = H.life;
+    r.t = car.trackT;
+    r.target = this._hunterTarget(st);
+    this._rocketLook(r, 'hunter');
+    if (r.target) {
+      r.lock = this._ringGet(0xff2a3a, 0.85); // a red lock ring under the target until it lands
+      race._emit('hunted', r.target.car, car);
+    }
+    this._launchFx(car, 3);
+    this.shockRing(car.pos.x, car.pos.y + 0.1, car.pos.z, 4, 0xff5a3a, 0.35);
+  }
+
+  /** the volley's little rockets and the hunter's big red one */
+  _rocketLook(r, kind) {
+    if (!r || !kind) return;
+    r.item = kind;
+    if (kind === 'hunter') {
+      r.hunter = true;
+      r.mesh.scale.setScalar(T.hunter.scale);
+      const halo = new THREE.Sprite(this.hunterGlow);
+      halo.scale.set(3.4, 3.4, 1);
+      halo.position.z = 0.4;
+      r.mesh.add(halo);
+      r.halo = halo;
+    } else r.mesh.scale.setScalar(T.volley.scale);
+  }
+
+  /** the hunter lands: a huge blast, a fire ring and a column of smoke */
+  _hunterBlast(x, y, z) {
+    this._explode(x, y, z, true);
+    const fx = this.race.fx, sm = this.race.smoke;
+    fx.burst(x, y + 1, z, 40, 24, 0.8, 1.4, 0.2, 1, 0.35, 0.12, 1, 10, 1.4, 0.7, mr);
+    fx.burst(x, y + 0.5, z, 24, 8, 0.5, 3.2, 0.8, 1, 0.95, 0.7, 1, 0, 4, 0.5, mr);
+    sm.burst(x, y + 2, z, 14, 3, 2.2, 2.2, 6, 0.2, 0.18, 0.18, 0.6, -3, 1, 1, mr);
+    this.shockRing(x, y + 0.15, z, 13, 0xff3a2a, 0.55);
+    this.shockRing(x, y + 0.2, z, 9, 0xffd76a, 0.4);
+    this.race._emit('explode', new THREE.Vector3(x, y, z), 'hunter');
+  }
+
   /** launch flash and a puff of smoke off the roof */
   _launchFx(car, n = 1) {
     const fx = this.race.fx, sm = this.race.smoke, h = car.heading, dx = Math.sin(h), dz = Math.cos(h);
@@ -405,8 +518,9 @@ export class Weapons {
       ang, speed,
       life: T.rocket.life,
       t: undefined,
-      age: 0, acc: 0,
-      net: null, // replica: last host sample [id, x, y, z, ang, speed]
+      age: 0, acc: 0, py: y,
+      item: '', hunter: false, level: 1, lock: null, halo: null, multi: false,
+      net: null, // replica: last host sample [id, x, y, z, ang, speed, look]
       nt: 0,     //          and its host time stamp
     };
     g.position.copy(r.pos);
@@ -866,6 +980,7 @@ export class Weapons {
     this._updateStatus(dt, time);
     this.paw.update(dt, time);
     this.thrown.update(dt, time);
+    this.specials.update(dt, time);
   }
 
   // ------------------------------------------------------- replica (multiplayer client)
@@ -895,7 +1010,7 @@ export class Weapons {
       let o = null;
       for (let i = 0; i < list.length; i++) if (list[i].id === a[0]) { o = list[i]; break; }
       if (!o) {
-        if (kind === 0) o = this._spawnRocket(a[0], a[1], a[2], a[3], a[4], a[5]);
+        if (kind === 0) { o = this._spawnRocket(a[0], a[1], a[2], a[3], a[4], a[5]); this._rocketLook(o, a[6] === 1 ? 'hunter' : a[6] === 2 ? 'volley' : ''); }
         else if (kind === 1) o = this._spawnMarble(a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
         else o = this._spawnPuddle(a[0], a[1], a[2], a[3]);
       }
@@ -907,7 +1022,7 @@ export class Weapons {
       const o = list[i];
       if (o._seen) continue;
       if (kind === 2) { if (!o.dying) o.dying = 0.0001; continue; } // shrinks away in _updatePuddles
-      if (kind === 0) this._explode(o.pos.x, o.pos.y, o.pos.z, true);
+      if (kind === 0) { if (o.hunter) this._hunterBlast(o.pos.x, o.pos.y, o.pos.z); else this._explode(o.pos.x, o.pos.y, o.pos.z, o.item !== 'volley'); }
       else fx.burst(o.pos.x, o.pos.y, o.pos.z, 30, 12, 0.5, 0.6, 0.1, 0.6, 0.85, 1.0, 1, 12, 1, 0.6, rnd);
       this.race.root.remove(o.mesh);
       list.splice(i, 1);
@@ -1019,10 +1134,16 @@ export class Weapons {
       else pr = null;
 
       // aim: target when close, otherwise follow the road (a target gone invisible is lost: Mirage)
-      let ax = NaN, az = NaN;
-      if (r.target && r.target.mirageTime > 0) r.target = null;
+      let ax = NaN, az = NaN, diving = false;
+      if (r.hunter && (!r.target || gone(r.target))) r.target = this._hunterTarget(r.owner); // the leader crossed the line: the next one
+      if (r.target && r.target.mirageTime > 0 && !r.hunter) r.target = null;
       const tg = r.target;
-      if (tg) {
+      if (r.hunter && tg) {
+        // high over the road until close, then straight down onto them
+        const tp = tg.car.pos, ddx = tp.x - r.pos.x, ddz = tp.z - r.pos.z;
+        diving = ddx * ddx + ddz * ddz < T.hunter.dive * T.hunter.dive;
+        if (diving || race.battle) { ax = tp.x; az = tp.z; }
+      } else if (tg) {
         const tp = tg.car.pos;
         const ddx = tp.x - r.pos.x, ddz = tp.z - r.pos.z;
         if (race.battle || ddx * ddx + ddz * ddz < 34 * 34) { ax = tp.x; az = tp.z; }
@@ -1036,22 +1157,36 @@ export class Weapons {
       if (ax === ax) {
         const want = Math.atan2(ax - r.pos.x, az - r.pos.z);
         const d = wrapAngle(want - r.ang);
-        const mx = T.rocket.turn * dt;
+        const mx = (r.hunter ? (diving ? T.hunter.turn * 1.6 : T.hunter.turn) : T.rocket.turn) * dt;
         r.ang += d > mx ? mx : d < -mx ? -mx : d;
       }
       const dx = Math.sin(r.ang), dz = Math.cos(r.ang);
       r.pos.x += dx * r.speed * dt;
       r.pos.z += dz * r.speed * dt;
-      if (pr && Number.isFinite(pr.y)) r.pos.y += (pr.y + 0.75 - r.pos.y) * Math.min(1, dt * 10);
+      if (r.hunter) {
+        // climbs out of the pack, cruises high, dives on the target
+        const ground = pr && Number.isFinite(pr.y) ? pr.y : r.pos.y - T.hunter.alt;
+        const want = diving && tg ? tg.car.pos.y + 0.6 : ground + T.hunter.alt * Math.min(1, r.age / 0.6);
+        r.pos.y += (want - r.pos.y) * Math.min(1, dt * (diving ? 7 : 4.5));
+        if (r.lock && tg) {
+          const k = 2.3 + Math.sin(r.age * 14) * 0.35;
+          r.lock.mesh.position.set(tg.car.pos.x, tg.car.pos.y + 0.12, tg.car.pos.z);
+          r.lock.mesh.scale.setScalar(k);
+          r.lock.mat.opacity = 0.55 + 0.35 * Math.sin(r.age * 20);
+        }
+        if (r.halo) { const k = 3.2 + Math.sin(r.age * 30) * 0.5; r.halo.scale.set(k, k, 1); }
+      } else if (pr && Number.isFinite(pr.y)) r.pos.y += (pr.y + 0.75 - r.pos.y) * Math.min(1, dt * 10);
       r.mesh.position.copy(r.pos);
       r.mesh.rotation.y = r.ang;
+      r.mesh.rotation.x = r.hunter ? Math.max(-0.9, Math.min(0.9, -(r.pos.y - r.py) / Math.max(1e-3, r.speed * dt))) * 0.8 : 0;
+      r.py = r.pos.y;
       r.mesh.rotation.z += dt * 9;
 
       this._rocketTrail(r, dx, dz, dt);
 
-      // walls / obstacles
-      if (pr && Math.abs(pr.lateral) > pr.halfWidth + 0.4) dead = true;
-      const obs = track.obstacles;
+      // walls / obstacles (the hunter flies over them)
+      if (!r.hunter && pr && Math.abs(pr.lateral) > pr.halfWidth + 0.4) dead = true;
+      const obs = r.hunter ? null : track.obstacles;
       if (obs && !dead) {
         for (let k = 0; k < obs.length; k++) {
           const o = obs[k], ox = o.x - r.pos.x, oz = o.z - r.pos.z, rr = o.radius + 0.3;
@@ -1064,20 +1199,36 @@ export class Weapons {
         for (let k = 0; k < S.length; k++) {
           const st = S[k];
           if (st === r.owner) continue;
+          if (r.hunter && st !== r.target) continue; // it only has eyes for its target
           // a rocket of a fan flies past a car one of its sisters has just hit, on to its own target
           if (r.multi && st !== r.target && st.hitImmune > 0 && !(st.shieldTime > 0)) continue;
           const cp = st.car.pos, cx = cp.x - r.pos.x, cz = cp.z - r.pos.z;
-          const rr = (st.car.radius || 1) + 0.75;
-          if (cx * cx + cz * cz < rr * rr && Math.abs(cp.y + 0.5 - r.pos.y) < 2.6) {
-            race._hit(st, 'rocket', T.rocket.spin, T.rocket.launch, dx * T.rocket.impulse, dz * T.rocket.impulse);
+          const rr = (st.car.radius || 1) + (r.hunter ? 1.4 : 0.75);
+          if (cx * cx + cz * cz < rr * rr && Math.abs(cp.y + 0.5 - r.pos.y) < (r.hunter ? 3.4 : 2.6)) {
+            if (r.hunter) {
+              const H = T.hunter;
+              race._hit(st, 'hunter', H.spin, H.launch, dx * H.impulse, dz * H.impulse, 0, r.owner);
+              const B = r.level >= 2 ? H.blast2 : H.blast;
+              for (let q = 0; B > 0 && q < S.length; q++) { // level 2: the cars around the leader go up too
+                const o = S[q];
+                if (o === st || o === r.owner || gone(o)) continue;
+                const ox = o.car.pos.x - st.car.pos.x, oz = o.car.pos.z - st.car.pos.z, od = Math.hypot(ox, oz);
+                if (od < B) race._hit(o, 'hunter', 0.8, 5, (ox / (od || 1)) * 5, (oz / (od || 1)) * 5, 0, r.owner);
+              }
+            } else if (r.item === 'volley') {
+              const V = T.volley;
+              race._hit(st, 'volley', V.spin, V.launch, dx * V.impulse, dz * V.impulse, 0, r.owner);
+            } else race._hit(st, 'rocket', T.rocket.spin, T.rocket.launch, dx * T.rocket.impulse, dz * T.rocket.impulse);
             dead = hitCar = true;
             break;
           }
         }
       }
       if (dead) {
-        this._explode(r.pos.x, r.pos.y, r.pos.z, true);
-        if (!hitCar) race._emit('explode', r.pos, 'rocket');
+        if (r.hunter) this._hunterBlast(r.pos.x, r.pos.y, r.pos.z);
+        else this._explode(r.pos.x, r.pos.y, r.pos.z, r.item !== 'volley');
+        if (!hitCar && !r.hunter) race._emit('explode', r.pos, 'rocket');
+        if (r.lock) { this._ringPut(r.lock); r.lock = null; }
         race.root.remove(r.mesh);
         this.rockets.splice(i, 1);
       }
@@ -1312,7 +1463,10 @@ export class Weapons {
         kk.spawn({
           kind: 'block', x: bx, y: q && Number.isFinite(q.y) ? q.y : y, z: bz, radius: B.radius,
           life: B.life + i * 0.07, mass: B.mass, share: B.share, heading: h + (rnd() - 0.5) * 0.6, vy: 3 + rnd() * 2,
+          // tumbling down out of the sky, one after the other
+          lift: 2.2 + i * 0.35 + r * 0.8, spin: { x: (rnd() - 0.5) * 12, y: (rnd() - 0.5) * 6, z: (rnd() - 0.5) * 12 },
         });
+        race.fx.burst(bx, y + 2.6, bz, 7, 5, 0.35, 0.45, 0.1, ...CONFETTI_RGB[i % CONFETTI_RGB.length], 1, 0, 2.5, 0.5, rnd);
       }
       race.smoke.burst(cx, y + 0.4, cz, 8, 4, 0.5, 0.6, 1.8, 0.9, 0.88, 0.8, 0.35, 0, 1.5, 0.4, rnd);
     }
@@ -1575,8 +1729,14 @@ export class Weapons {
         if (tg) return !(tg.jamTime > 0) && !(tg.shieldTime > 0 && held < 4);
         return held > 12;
       }
-      case 'spintwins': case 'firecracker': case 'boomerang': case 'tickbomb':
+      case 'spintwins': case 'firecracker': case 'boomerang': case 'tickbomb': case 'balloon':
         return this.thrown.aiWants(st, id, opt);
+      case 'volley': // a fan is worth it with at least one car in reach, better with two
+        return (!!this._aheadNotIn(st, 80 / (race.track.length || 500), []) && (due || wants)) || held > 9;
+      case 'hunter': // always worth it from behind; a leader saves it until it is passed
+        return st.position > 1 ? due || wants || held > 3 : held > 20;
+      case 'snowglobe': case 'warp':
+        return this.specials.aiWants(st, id, opt);
       default:
         return due;
     }
@@ -1614,6 +1774,8 @@ export class Weapons {
     add(new THREE.Mesh(this.ringGeo, this.jamMat));
     this.paw.warm(g);
     this.thrown.warm(g);
+    this.specials.warm(g);
+    add(new THREE.Sprite(this.hunterGlow));
     const kk = this.race.kickables;
     if (kk && typeof kk.warm === 'function') kk.warm(g);
     g.scale.setScalar(0.01);
@@ -1622,7 +1784,8 @@ export class Weapons {
 
   dispose() {
     const root = this.race.root;
-    for (const r of this.rockets) root.remove(r.mesh);
+    for (const r of this.rockets) { root.remove(r.mesh); if (r.lock) { this._ringPut(r.lock); r.lock = null; } }
+    this.specials.dispose();
     for (const m of this.marbles) root.remove(m.mesh);
     for (const p of this.puddles) root.remove(p.mesh);
     for (const st of this.race.states) {

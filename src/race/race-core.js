@@ -1,7 +1,7 @@
 // Toyz Race — race logic core. Dependency-injected (Car, AIDriver, CARS, resolveCarCollisions)
 // so it can be tested without the cars module. `index.js` wires the real ones in.
 import * as THREE from 'three';
-import { ITEMS, ITEM_BY_ID, ITEM_TUNING, MAX_SLOW_TIME, SLOW_GRACE, pickItemFor } from './items.js';
+import { ITEMS, ITEM_BY_ID, ITEM_TUNING, MAX_SLOW_TIME, SLOW_GRACE, LOCAL_ONLY_ITEMS, pickItemFor } from './items.js';
 import { Particles } from './particles.js';
 import { PickupField } from './pickups.js';
 import { Weapons } from './weapons.js';
@@ -199,7 +199,7 @@ export class RaceCore {
     this.meterRate = this.twist === 'overcharge' ? 2 : 1;
     if (this.twist === 'rockets') this._pool = ATTACK_ITEMS.filter((id) => ITEM_BY_ID[id]);
     this._poolAir = AIR_ITEMS;
-    this._poolOpt = { pool: null };
+    this._poolOpt = { pool: null, exclude: null };
     this.stunts = new Stunts(this, this.meterOn);
     this._lastUser = new Map();   // item / power id -> { st, at }: who used it last (credit for hits landed)
     this._smp = null;             // scratch for track.sample(t, out)
@@ -1650,7 +1650,9 @@ export class RaceCore {
     const pool = spot && spot.air ? this._poolAir : this._pool;
     const total = Math.max(this._alive, st.position), rnd = this.random;
     this._poolOpt.pool = pool;
-    let item = pickItemFor(st.position, total, rnd, pool ? this._poolOpt : undefined);
+    // a network race: nothing that moves a car across the map (each machine simulates its own car)
+    this._poolOpt.exclude = this._net ? LOCAL_ONLY_ITEMS : null;
+    let item = pickItemFor(st.position, total, rnd, pool || this._net ? this._poolOpt : undefined);
     for (let k = 0; pool && k < 12 && pool.indexOf(item.id) < 0; k++) item = pickItemFor(st.position, total, rnd, this._poolOpt);
     if (pool && pool.indexOf(item.id) < 0) item = ITEM_BY_ID[pool[(rnd() * pool.length) | 0]] || item;
     st.item = item;
@@ -1891,6 +1893,10 @@ export class RaceCore {
     const c = itemId === 'glue' ? 0 : 1;
     if (itemId === 'zaptow') { // a tug, not a bang
       this.fx.burst(p.x, p.y + 0.6, p.z, 10, 5, 0.35, 0.4, 0.08, 0.5, 0.75, 1.0, 1, 0, 2, 0.5, this.random);
+      return;
+    }
+    if (itemId === 'balloon' || itemId === 'snowglobe') { // soaked / frosted: no fire
+      this.fx.burst(p.x, p.y + 0.6, p.z, 20, 8, 0.5, 0.45, 0.08, 0.7, 0.92, 1.0, 1, 8, 1, 0.7, this.random);
       return;
     }
     this.fx.burst(p.x, p.y + 0.6, p.z, 20, 9, 0.5, 0.5, 0.08, c ? 1.0 : 0.05, c ? 0.9 : 0.05, c ? 0.4 : 0.07, 1, 10, 1, 0.7, this.random); // oil: black

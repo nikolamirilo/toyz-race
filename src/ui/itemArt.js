@@ -151,6 +151,56 @@ const ART = {
     <path d="M30 40 V33 M30 40 L35 43" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>
     <circle cx="44" cy="52" r="3" fill="#ff2a2a" ${O2}/>
     <ellipse cx="20" cy="27" rx="5" ry="3" fill="#fff" opacity=".35" transform="rotate(-35 20 27)"/>`,
+
+  volley: (u) => `<defs>${lin(u + 'b', [[0, '#ffffff'], [1, '#c3cbe0']], 0, 0, 1, 0)}${lin(u + 'f', [[0, '#fff6b0'], [0.5, '#ffa12e'], [1, '#ff3d2e', 0]])}</defs>
+    <g transform="translate(-12 -18) scale(1.38)">${[-36, -18, 0, 18, 36].map((a, i) => `<g transform="rotate(${a} 32 58)">
+      <path d="M29.5 50 Q32 62 34.5 50 Z" fill="url(#${u}f)"/>
+      <rect x="29" y="${30 - (i === 2 ? 6 : 0)}" width="6" height="${20 + (i === 2 ? 6 : 0)}" rx="1.6" fill="url(#${u}b)" ${O2}/>
+      <path d="M29 ${30 - (i === 2 ? 6 : 0)} Q32 ${20 - (i === 2 ? 6 : 0)} 35 ${30 - (i === 2 ? 6 : 0)} Z" fill="${['#ff3b4e', '#ffc83a', '#37d0ff', '#ffc83a', '#ff3b4e'][i]}" ${O2}/>
+      <path d="M29 44 L25.5 50 L29 49 Z M35 44 L38.5 50 L35 49 Z" fill="${['#ff3b4e', '#ffc83a', '#37d0ff', '#ffc83a', '#ff3b4e'][i]}" ${O2}/>
+    </g>`).join('')}</g>
+    <circle cx="10" cy="14" r="2" fill="#ffd84a"/><circle cx="54" cy="12" r="1.8" fill="#ff9a2a"/><circle cx="32" cy="4" r="1.6" fill="#fff6b0"/>`,
+
+  hunter: (u) => `<defs>${lin(u + 'b', [[0, '#ff6a6a'], [1, '#b3121f']], 0, 0, 1, 0)}${lin(u + 'f', [[0, '#fff6b0'], [0.45, '#ffa12e'], [1, '#ff3d2e', 0]])}</defs>
+    <circle cx="46" cy="18" r="13" fill="none" stroke="#ff2a3a" stroke-width="2.6"/>
+    <circle cx="46" cy="18" r="6" fill="none" stroke="#ff2a3a" stroke-width="2"/>
+    <path d="M46 2v8M46 26v8M30 18h8M54 18h8" stroke="#ff2a3a" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="46" cy="18" r="2" fill="#ff2a3a"/>
+    <g transform="rotate(45 26 40)">
+      <path d="M20 54 Q26 72 32 54 Z" fill="url(#${u}f)"/>
+      <path d="M19.5 44 L11 57 L20 54 Z M32.5 44 L41 57 L32 54 Z" fill="#2b2f45" ${O}/>
+      <rect x="19" y="24" width="14" height="31" rx="3.5" fill="url(#${u}b)" ${O}/>
+      <path d="M19 36h14v5H19z" fill="#ffd84a"/>
+      <path d="M19 26 Q26 6 33 26 Z" fill="#2b2f45" ${O}/>
+      <rect x="21.5" y="27" width="2.4" height="25" rx="1.2" fill="#fff" opacity=".55"/>
+    </g>`,
+
+  balloon: (u) => `<defs>${rad(u + 'w', [[0, '#d8f4ff'], [0.45, '#4ab4ff'], [1, '#1a5fd0']], 0.38, 0.32, 0.75)}</defs>
+    <path d="M32 50 Q30 56 34 60" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
+    <path d="M32 6 C46 6 54 17 53 29 C52 41 42 50 32 50 C22 50 12 41 11 29 C10 17 18 6 32 6 Z" fill="url(#${u}w)" ${O}/>
+    <path d="M28.5 49.5 L32 55 L35.5 49.5 Z" fill="#1f7fe0" ${O2}/>
+    <ellipse cx="23" cy="20" rx="5" ry="7.5" fill="#fff" opacity=".6" transform="rotate(-25 23 20)"/>
+    <circle cx="20" cy="31" r="1.8" fill="#fff" opacity=".5"/>
+    <path d="M8 47 Q4.5 53 8 56 Q11.5 53 8 47 Z M56 41 Q52.5 47 56 50 Q59.5 47 56 41 Z M47 55 Q44.5 59.5 47 62 Q49.5 59.5 47 55 Z" fill="#8fdcff" stroke="#1a5fd0" stroke-width="1.4" stroke-linejoin="round"/>`,
+
+  snowglobe: (u) => `<defs>${rad(u + 'g', [[0, '#ffffff', 0.95], [0.6, '#bfe8ff', 0.55], [1, '#6cc4ff', 0.5]], 0.38, 0.32, 0.8)}${lin(u + 'w', [[0, '#d99a52'], [1, '#8a5626']])}</defs>
+    <path d="M13 50 H51 L55 60 H9 Z" fill="url(#${u}w)" ${O}/>
+    <path d="M17 54 H47" stroke="#ffd84a" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="32" cy="29" r="22" fill="url(#${u}g)" ${O}/>
+    <path d="M14 40 Q32 34 50 40 Q46 48 32 49 Q18 48 14 40 Z" fill="#fff" ${O2}/>
+    <path d="M32 17 V37 M23.3 22 L40.7 32 M23.3 32 L40.7 22" stroke="#2f8fd8" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M32 17 l-2.6 2.6 M32 17 l2.6 2.6 M32 37 l-2.6 -2.6 M32 37 l2.6 -2.6" stroke="#2f8fd8" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="20" cy="18" r="1.6" fill="#fff"/><circle cx="44" cy="15" r="1.3" fill="#fff"/><circle cx="46" cy="30" r="1.5" fill="#fff"/><circle cx="18" cy="31" r="1.2" fill="#fff"/>
+    <ellipse cx="22" cy="16" rx="4" ry="6" fill="#fff" opacity=".55" transform="rotate(-35 22 16)"/>`,
+
+  warp: (u) => `<defs>${rad(u + 'c', [[0, '#ffffff'], [0.3, '#aef3ff'], [0.75, '#8a3cff'], [1, '#2a0a6a']], 0.5, 0.5, 0.55)}</defs>
+    <circle cx="32" cy="32" r="27" fill="#2a0a6a" ${O}/>
+    <circle cx="32" cy="32" r="22" fill="url(#${u}c)"/>
+    ${[0, 72, 144, 216, 288].map((a, i) => `<path d="M32 32 Q44 26 50 36" transform="rotate(${a} 32 32)" fill="none" stroke="${i & 1 ? '#ff7bff' : '#7ff5ff'}" stroke-width="2.6" stroke-linecap="round"/>`).join('')}
+    <circle cx="32" cy="32" r="27" fill="none" stroke="#b46bff" stroke-width="3.2"/>
+    <circle cx="32" cy="32" r="23.5" fill="none" stroke="#5ef0ff" stroke-width="1.6" stroke-dasharray="5 4"/>
+    <circle cx="32" cy="32" r="4" fill="#fff"/>
+    <circle cx="8" cy="10" r="1.8" fill="#7ff5ff"/><circle cx="56" cy="54" r="2" fill="#ff7bff"/><circle cx="57" cy="9" r="1.4" fill="#fff"/>`,
 };
 
 let serial = 0;
