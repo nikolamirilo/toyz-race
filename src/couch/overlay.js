@@ -38,7 +38,18 @@ const CSS = `
 .cc-qr svg { display: block; }
 .cc-hint { font: 700 calc(var(--u) * 1.35)/1.35 system-ui, sans-serif; color: #c9d1ee; max-width: 90%; }
 .cc-big { font-size: calc(var(--u) * 2.6); text-transform: uppercase; letter-spacing: .05em; text-shadow: 0 .1em 0 #000; }
-.cc-car { height: 40%; max-height: calc(var(--u) * 16); aspect-ratio: 240 / 136; object-fit: contain; filter: drop-shadow(0 .4em .5em rgba(0,0,0,.5)); }
+.cc-car { flex: 1 1 0; min-height: 0; max-height: 46%; width: 100%; max-width: 78%; object-fit: contain; filter: drop-shadow(0 .4em .5em rgba(0,0,0,.5)); }
+.cc-cell.picking { gap: calc(var(--u) * .7); }
+.cc-cell.picking .cc-big { font-size: calc(var(--u) * 2.1); }
+.cc-cell.picking .cc-badge { font-size: calc(var(--u) * 1.1); }
+.cc-cell.ready .cc-car { flex: none; height: 50%; max-height: none; }
+.cc-cell .cc-tag + .cc-car { margin-top: calc(var(--u) * 3.2); } /* (clear of the name tag) */
+.cc-pick { display: grid; grid-template-columns: repeat(8, 1fr); gap: calc(var(--u) * .35); width: min(92%, calc(var(--u) * 60)); flex: none; }
+.cc-pick > div { position: relative; aspect-ratio: 240 / 136; border-radius: calc(var(--u) * .5); background: rgba(255,255,255,.06);
+  border: calc(var(--u) * .18) solid transparent; overflow: hidden; }
+.cc-pick > div::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 18%; background: var(--car); opacity: .7; }
+.cc-pick > div.on { border-color: var(--seat); background: rgba(255,255,255,.2); box-shadow: 0 0 0 calc(var(--u) * .15) #000; }
+.cc-pick img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: contain; display: block; }
 .cc-badge { padding: .35em 1em; border-radius: 1em; background: #41d67a; color: #08210f; font-size: calc(var(--u) * 1.3); letter-spacing: .1em; text-transform: uppercase; }
 .cc-badge.wait { background: #26305e; color: #c9d1ee; }
 .cc-side { display: flex; flex-direction: column; gap: calc(var(--u) * 1.2); align-items: center; }
@@ -185,7 +196,7 @@ export function createCouchOverlay(parent, o) {
       cell.style.setProperty('--seat', x.color);
       // no spare cell: the room bar sits at the bottom of the screen, the bottom row's content moves up out of its way
       const under = !L.spare && r.y + r.h >= H() - 2;
-      if (under) cell.style.paddingBottom = 'calc(var(--u) * 7)';
+      if (under) cell.style.paddingBottom = 'calc(var(--u) * 5.6)';
       const tag = el('div', 'cc-tag', `Player ${x.index + 1}${x.name ? ' · ' + esc(x.name) : ''}`);
       cell.append(tag);
       if (!x.peer) {
@@ -198,10 +209,27 @@ export function createCouchOverlay(parent, o) {
         const c = s.carOf(x);
         cell.style.setProperty('--car', c.color);
         if (x.ready) cell.classList.add('ready');
-        const url = c.thumb ? c.thumb() : null;
+        // the car as a sharp portrait (rendered at the size it is shown, not the menu tile's 240 x 136)
+        const big = Math.min(4, Math.max(1, Math.ceil((Math.min(r.w * 0.62, r.h * 0.5 * (240 / 136)) * (window.devicePixelRatio || 1)) / 240)));
+        const url = c.thumb ? c.thumb(undefined, undefined, big) : null;
         if (url) { const img = el('img', 'cc-car'); /** @type {HTMLImageElement} */ (img).src = url; img.setAttribute('alt', ''); cell.append(img); }
         cell.append(el('div', 'cc-big', esc(c.name)));
-        cell.append(el('div', x.ready ? 'cc-badge' : 'cc-badge wait', x.ready ? 'Ready' : 'Picking a car · ◀ ▶ on the phone'));
+        if (!x.ready) {
+          cell.classList.add('picking');
+          // every car at a glance, the one on the phone picked out (like the game's own car select, compact)
+          const grid = el('div', 'cc-pick');
+          for (const k of o.cars) {
+            const t = el('div', k.id === c.id ? 'on' : '');
+            t.style.setProperty('--car', k.color);
+            const u = k.thumb ? k.thumb() : null;
+            if (u) { const im = el('img'); /** @type {HTMLImageElement} */ (im).src = u; im.setAttribute('alt', ''); t.append(im); }
+            t.title = k.name;
+            grid.append(t);
+          }
+          cell.append(grid);
+        }
+        // (above the room bar there is no room for the hint: the car grid says it already)
+        if (x.ready || !under) cell.append(el('div', x.ready ? 'cc-badge' : 'cc-badge wait', x.ready ? 'Ready' : 'Picking a car · ◀ ▶ on the phone'));
       }
       frag.push(cell);
     }

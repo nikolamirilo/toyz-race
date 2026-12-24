@@ -5,7 +5,7 @@
 import * as THREE from 'three-webgl';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const W = 240, H = 136;
+const BASE_W = 240, BASE_H = 136;
 
 export function createCarThumbs(createCarMesh) {
   const cache = new Map();
@@ -13,10 +13,10 @@ export function createCarThumbs(createCarMesh) {
 
   function setup() {
     const canvas = document.createElement('canvas');
-    canvas.width = W; canvas.height = H;
+    canvas.width = BASE_W; canvas.height = BASE_H;
     r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true, powerPreference: 'low-power' });
     r.setPixelRatio(1);
-    r.setSize(W, H, false);
+    r.setSize(BASE_W, BASE_H, false);
     r.setClearColor(0x000000, 0);
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.1;
@@ -30,7 +30,7 @@ export function createCarThumbs(createCarMesh) {
     const sun = new THREE.DirectionalLight(0xfff1dd, 2.6);
     sun.position.set(4, 8, 6);
     scene.add(sun);
-    cam = new THREE.PerspectiveCamera(26, W / H, 0.1, 50);
+    cam = new THREE.PerspectiveCamera(26, BASE_W / BASE_H, 0.1, 50);
     cam.position.set(3.4, 2.3, 4.2);
     cam.lookAt(0, 0.5, 0.05);
   }
@@ -43,8 +43,11 @@ export function createCarThumbs(createCarMesh) {
     r = scene = cam = null;
   }
 
-  function draw(carId, color, accent) {
+  function draw(carId, color, accent, scale) {
     if (!r) setup();
+    // a bigger portrait (the TV's split-screen lobby) renders at that size, not stretched up from the tile size
+    const W = BASE_W * scale, H = BASE_H * scale;
+    r.setSize(W, H, false);
     // portraits are drawn once, so they always get the best paint; their soft shadow is drawn in 2D below
     const car = createCarMesh(carId, color, accent, { detail: 'high', blob: false });
     car.rotation.y = 0.35;
@@ -71,14 +74,18 @@ export function createCarThumbs(createCarMesh) {
     return out.toDataURL('image/png');
   }
 
-  /** data URL of `carId` in that paint, or null when there is no WebGL (then the caller draws its own icon) */
-  function get(carId, color, accent) {
+  /**
+   * data URL of `carId` in that paint, or null when there is no WebGL (then the caller draws its own icon).
+   * `scale`: 1 for the 240x136 tile size, more for a bigger portrait (whole numbers, kept apart in the cache).
+   */
+  function get(carId, color, accent, scale = 1) {
     if (failed || typeof document === 'undefined') return null;
-    const key = carId + '|' + color + '|' + accent;
+    scale = Math.max(1, Math.min(4, Math.round(scale) || 1));
+    const key = carId + '|' + color + '|' + accent + '|' + scale;
     let url = cache.get(key);
     if (url) return url;
     try {
-      url = draw(carId, color, accent);
+      url = draw(carId, color, accent, scale);
     } catch (e) {
       failed = true;
       release();

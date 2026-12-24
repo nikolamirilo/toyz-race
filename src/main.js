@@ -56,7 +56,7 @@ for (const c of CARS) c.power = powerFor(c.id);
 // They use a short-lived WebGL renderer of their own (a synchronous read-back), so that module and three.js's
 // WebGLRenderer live in a chunk of their own, fetched right after boot. Until it arrives a tile shows its SVG car.
 let carThumbs = null;
-for (const c of CARS) c.thumb = (color, accent) => (carThumbs ? carThumbs.get(c.id, color, accent) : null);
+for (const c of CARS) c.thumb = (color, accent, scale) => (carThumbs ? carThumbs.get(c.id, color, accent, scale) : null);
 function loadCarThumbs() {
   import('./core/carthumbs.js').then((m) => { carThumbs = m.createCarThumbs(createCarMesh); }, () => {});
 }
