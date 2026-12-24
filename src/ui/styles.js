@@ -174,6 +174,10 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tile-wide.span{grid-column:span 2}
 .tr-hub-small{display:grid; grid-template-columns:1fr 1fr; gap:inherit; min-height:0}
 .tr-hub-low.solo .tr-hub-small{grid-column:1 / -1}
+/* 4:3 and other narrow screens: the Garage tile gives up some width so "Leaderboards" fits beside it */
+@container stage (max-aspect-ratio:3/2){
+  .tr-hub-low{grid-template-columns:1.4fr 1fr 1fr}
+}
 .tr-tile-pic{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 45%; pointer-events:none; transition:transform .45s cubic-bezier(.2,.9,.3,1)}
 .tr-tile-shade{position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg,rgba(14,18,32,.35) 0%,rgba(14,18,32,0) 26%,rgba(14,18,32,0) 42%,rgba(14,18,32,.82) 72%,rgba(14,18,32,.97) 100%)}
 .tr-has-pic > .tr-tile-ic, .tr-has-pic > .tr-tile-t{position:relative; z-index:1}
@@ -190,7 +194,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-tile-small .tr-tile-ic{width:1.9em; height:1.9em}
 
 /* ------------------------------------------------------------------ car select */
-.tr-cargrid{display:grid; grid-template-columns:repeat(4,1fr); gap:.55em}
+.tr-cargrid{display:grid; grid-template-columns:repeat(4,1fr); gap:.45em}
 .tr-cartile{position:relative; display:flex; flex-direction:column; align-items:center; gap:.1em; padding:.45em .3em .4em; border-radius:.8em; background:rgba(22,27,46,.95); border:.07em solid rgba(255,255,255,.14); box-shadow:0 .3em .8em rgba(0,0,0,.25); cursor:pointer; pointer-events:auto; transition:transform .14s ease,border-color .14s ease,background-color .14s ease}
 .tr-carsvg{width:4.6em; height:2.45em; display:block; overflow:visible}
 .tr-carimg{width:5.6em; height:3.17em; display:block; object-fit:contain; margin:-.4em 0 -.3em; pointer-events:none}
@@ -199,7 +203,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-cartile.sel{background:rgba(36,42,70,.98); border-color:rgba(255,107,26,.75); color:#fff; transform:translateY(-.15em); box-shadow:0 .6em 1.2em rgba(0,0,0,.35)}
 .tr-focus > .tr-cartile.sel{border-color:var(--orange); box-shadow:0 0 0 .1em var(--orange), 0 .6em 1.2em rgba(0,0,0,.35)}
 @keyframes tr-ring{50%{opacity:.45}}
-.tr-cardetail{display:flex; flex-direction:column; gap:.55em}
+.tr-cardetail{display:flex; flex-direction:column; gap:.45em}
 .tr-cd-top{display:flex; align-items:center; justify-content:space-between; gap:.8em}
 .tr-cd-name{font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:1.9em; line-height:1; letter-spacing:.01em}
 .tr-cd-tag{font-size:.95em; color:var(--muted); font-weight:600; font-style:italic; min-height:1.25em}
@@ -269,7 +273,7 @@ html.tr-rotated .tr-root{--sal:env(safe-area-inset-top,0px); --sat:env(safe-area
 .tr-item-ic{flex:none; display:grid; place-items:center; width:2.3em; height:2.3em; border-radius:.6em; background:rgba(255,255,255,.1); border:.14em solid var(--ink); font-size:1.15em}
 .tr-item b{display:block; font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.9em; letter-spacing:.03em}
 .tr-item small{display:block; font-size:.82em; color:var(--muted); line-height:1.25}
-.tr-foot-row{display:flex; justify-content:center; margin-top:.3em}
+.tr-foot-row{display:flex; justify-content:center; flex-wrap:wrap; gap:.8em; margin-top:.3em}
 .tr-foot-row .tr-btn{min-width:14em; justify-content:center}
 .tr-foot-row .tr-btn.tr-focus{transform:scale(1.04)}
 .tr-foot-row .tr-btn.tr-focus::before{display:none}
@@ -722,7 +726,7 @@ html.tr-touch .tr-ph-st{width:44px; height:44px}
 .tr-mp-msg{min-height:1.3em; padding-left:.3em; font-size:.92em; font-weight:700; color:var(--muted); text-shadow:0 .08em .2em rgba(0,0,0,.8)}
 .tr-mp-msg.err{color:#ffb0c6; animation:tr-shake .3s}
 @keyframes tr-shake{25%{transform:translateX(-.3em)}75%{transform:translateX(.3em)}}
-.tr-mp-foot{display:flex}
+.tr-mp-foot{display:flex; flex-wrap:wrap; gap:.7em}
 .tr-mp-foot .tr-btn{min-width:9em; justify-content:center}
 .tr-mp-busy{display:none; align-items:center; gap:1.1em; margin-right:1.2em; padding:1.1em 1.2em}
 .tr-mp.busy .tr-mp-busy{display:flex}
@@ -1046,10 +1050,16 @@ html.tr-touch .tr-ph-st{width:44px; height:44px}
 .tr-col-car.tr-focus{border-color:var(--orange); box-shadow:0 0 0 .14em rgba(255,107,26,.28)}
 .tr-col-name{flex:1; min-width:0; display:flex; flex-direction:column; gap:.4em; line-height:1.15}
 .tr-col-name b{font-weight:800; font-size:1em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-.tr-col-name small{margin-left:.35em; font-size:.74em; font-weight:700; color:#8f98b3}
-.tr-col-sws{display:flex; align-items:center; gap:.3em}
+.tr-col-name small{margin-left:.35em; font-size:.74em; font-weight:700; color:#8f98b3; white-space:nowrap}
+.tr-col-sws{display:flex; align-items:center; gap:.3em; min-width:0}
 .tr-col-sw{flex:none; width:1.35em; height:1.35em; border-radius:50%; background:transparent; border:.12em dashed rgba(255,255,255,.22)}
 .tr-col-sw.on{background:linear-gradient(135deg,var(--c1) 0 55%,var(--c2) 55% 100%); border:.1em solid rgba(255,255,255,.85); box-shadow:0 .1em .25em rgba(0,0,0,.5)}
+/* 4:3: smaller car pictures and swatches so each book page keeps its name and count on one line */
+@container stage (max-aspect-ratio:3/2){
+  .tr-col-car{gap:.6em; padding:.5em .7em}
+  .tr-col-car .tr-carsvg{width:3.4em}
+  .tr-col-sw{width:1.15em; height:1.15em}
+}
 /* rivals */
 .tr-riv{grid-template-columns:1.7fr 1fr}
 .tr-riv-card{gap:.35em !important; padding:.7em .8em}
@@ -1307,13 +1317,31 @@ html.tr-touch .tr-react-row button{min-height:40px}
 .tr-options .tr-input{width:10em}
 .tr-options .tr-row.tr-unlockall .tr-row-l{color:#ff9dbb}
 .tr-note.warn{color:var(--yellow)}
-/* controls: the pickup list grew to 14 */
-.tr-controls .tr-mid{width:74em}
+/* controls: the pickup list grew to 14. The panel takes the stage's width; when the lists are taller than the
+   stage the cards scroll inside (auto margins centre the column only while it fits, so the title and the
+   buttons are never pushed off the top or bottom) */
+.tr-controls .tr-mid{width:94em; justify-content:flex-start}
+.tr-controls .tr-head{margin-top:auto}
+.tr-controls .tr-foot-row{margin-bottom:auto}
+.tr-controls .tr-cols{flex:0 1 auto; min-height:0; grid-template-columns:minmax(0,.78fr) minmax(0,1.3fr); grid-template-rows:minmax(0,1fr)}
+.tr-controls .tr-cols .tr-card{min-height:0; overflow:auto; overscroll-behavior:contain; touch-action:pan-x pan-y; -webkit-overflow-scrolling:touch; scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.25) transparent}
+.tr-controls .tr-items.many{grid-template-columns:repeat(auto-fill,minmax(15.5em,1fr))}
+.tr-controls .tr-note{flex:none}
+/* the key column gives way first (the key caps wrap) so the descriptions keep a readable width */
+.tr-controls .tr-keys{grid-template-columns:minmax(0,auto) minmax(11em,1fr)}
 .tr-cols h3 span{float:right; font-size:.72em; letter-spacing:.06em; color:var(--muted); text-transform:none; font-family:var(--body); font-weight:700; font-style:italic; padding-top:.25em}
 .tr-items.many{display:grid; grid-template-columns:1fr 1fr; gap:.45em .9em}
 .tr-items.many .tr-item-ic{width:2em; height:2em; font-size:1.05em}
 .tr-items.many .tr-item small{font-size:.78em; line-height:1.2}
 .tr-controls .tr-keys{font-size:.92em; gap:.45em .9em}
+/* car select, desktop and tablet: a landscape stage is always ~52.6em tall (the root font follows its short side),
+   so the column has to fit that whatever the screen. It runs down to just above the key hints, and with the
+   championship's Difficulty / Opponents row the stats go two by two (as on phones) so Start stays clear of the hints */
+@container stage (min-height:521px){
+  .tr-carsel .tr-side{gap:.55em; bottom:calc(2.9em + var(--sab))}
+  html.tr-touch .tr-carsel .tr-side{bottom:calc(1.2em + var(--sab))}
+  .tr-carsel .tr-side:has(.tr-pair:not(.tr-empty)) .tr-stats{grid-template-columns:auto 1fr auto auto 1fr auto}
+}
 /* results: rewards column, stunt score, eliminated rows */
 .tr-res-side{flex:0 0 22em; min-width:0; max-height:100%; display:flex; flex-direction:column; gap:.8em}
 .tr-res-side .tr-res-champ{flex:0 1 auto}
@@ -1560,6 +1588,8 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-hubnote-ic{width:1.8em; height:1.8em}
   .tr-cr-grid{left:calc(1.6em + var(--sal)); right:calc(1.6em + var(--sar)); top:calc(3.6em + var(--sat)); bottom:calc(3.6em + var(--sab)); gap:.5em; font-size:.82em; grid-template-rows:max-content max-content; align-content:start; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain}
   html.tr-touch .tr-cr-grid{bottom:calc(.6em + var(--sab))}
+  /* the header's back arrow is a 44px touch target: start the cards below it */
+  html.tr-touch .tr-cr-grid{top:calc(44px + 1.2em + var(--sat))}
   html.tr-touch .tr-cr-foot .tr-btn{display:none}
   html.tr-touch .tr-cr-foot{pointer-events:none; bottom:calc(.2em + var(--sab))}
   .tr-cr-card{min-height:11.5em}
@@ -1672,6 +1702,13 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-options .tr-sel b{min-width:4.4em; font-size:.95em}
   .tr-options .tr-input{width:9em}
   .tr-options .tr-foot-row, .tr-controls .tr-foot-row{display:none}
+
+  /* garage: the part rows scroll between the stats card and the buttons (eight rows of 44px do not fit) */
+  .tr-garage .tr-side{gap:.4em}
+  .tr-garage .tr-gg-rows{position:relative; flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; -webkit-overflow-scrolling:touch; scrollbar-width:none; padding:.15em; margin:-.15em}
+  .tr-garage .tr-gg-rows::-webkit-scrollbar{display:none}
+  .tr-garage .tr-side > :not(.tr-gg-rows){flex:none}
+  .tr-garage .tr-mp-msg:empty{display:none}
 
   /* controls */
   .tr-controls .tr-mid{justify-content:flex-start}
@@ -1798,7 +1835,7 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-cd-pwt{display:block}
   .tr-cd-pwt b{display:block; font-size:.84em}
   .tr-cd-pwt em{font-size:.72em; line-height:1.1; -webkit-line-clamp:2}
-  .tr-paints{flex-wrap:wrap; gap:.2em .5em; padding:.2em .4em; margin:0; align-self:stretch}
+  .tr-paints{flex-wrap:wrap; gap:.45em .5em; padding:.2em .4em; margin:0; align-self:stretch}
   .tr-paints label{display:none}
   .tr-paint{width:2.5em; height:2.5em}
   .tr-pswatches{gap:.5em}
@@ -1825,6 +1862,7 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-bd-card{grid-column:1; grid-row:2 / -1; min-height:0; padding:.35em .5em}
   .tr-bd-pick{grid-column:2; grid-row:2}
   .tr-bd-pick .tr-row{flex:1 1 0}
+  .tr-bd-pick .tr-row:first-child{flex-grow:1.7}
   .tr-bd-status{grid-column:2; grid-row:3; flex-direction:column; justify-content:flex-start; gap:.4em; padding-top:.2em}
   .tr-bd-go{grid-column:2; grid-row:4}
   .tr-bd-foot{grid-column:2; grid-row:5}

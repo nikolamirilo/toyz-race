@@ -165,6 +165,17 @@ export function Garage({ m, kit }) {
   shelf.click = () => { m.sound('ui-select'); m.openTrophies('garage'); };
   const items = [carRow, ...rows, ...(wash ? [wash] : []), shelf, back];
   useItems(m, items);
+  // on a phone the part rows scroll: keep the highlighted one in view (scrollTop only, the stage itself never moves)
+  const rowsEl = useRef(/** @type {HTMLDivElement | null} */ (null));
+  useEffect(() => {
+    const box = rowsEl.current;
+    const hit = box && box.querySelector('.tr-focus');
+    const el = hit && /** @type {HTMLElement} */ (hit.closest('.tr-gg-row') || hit);
+    if (!box || !el || box.scrollHeight <= box.clientHeight) return;
+    const top = el.offsetTop, pad = 4; // the box is positioned while it scrolls (styles.js), so this is from its top
+    if (top - pad < box.scrollTop) box.scrollTop = Math.max(0, top - pad);
+    else if (top + el.offsetHeight + pad > box.scrollTop + box.clientHeight) box.scrollTop = top + el.offsetHeight + pad - box.clientHeight;
+  }, [m.nav.index]);
   const focused = items[m.nav.index];
   const fRow = focused && focused.id !== 'car' && focused.id !== 'back' ? focused.id : null;
   // the tag on the right of a row is a button of its own: Buy (then Confirm), or Fit
@@ -213,7 +224,7 @@ export function Garage({ m, kit }) {
             })}
           </div>
         </div>
-        <div className="tr-rows tr-gg-rows">
+        <div className="tr-rows tr-gg-rows" ref={rowsEl}>
           {rows.map((it, i) => (
             it.hidden ? null : <div key={it.id} className="tr-gg-row"><Item it={it} i={i + 1} nav={m.nav} />{tag(it.id, i + 1)}</div>
           ))}
