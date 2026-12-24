@@ -1,6 +1,7 @@
 /* Toyz Race — the phone controller for split screen (docs/SPLIT-SCREEN.md, "The phone controller").
    The colours come from the car the player picked (protocol.js carTheme): set as custom properties on #pad.
-   Sizes follow the screen's short side (svh in landscape), never below about 15 mm (57 CSS px) for a button. */
+   Sizes follow the screen's short side (--sh, set by main.js: the controller is always landscape, rotated by CSS when the
+   phone shows the page upright), never below about 15 mm (57 CSS px) for a button. */
 
 :root { color-scheme: dark; }
 html, body {
@@ -9,11 +10,12 @@ html, body {
   font: 800 16px/1.2 "Arial Black", "Segoe UI Black", system-ui, sans-serif;
 }
 #pad {
+  --sh: 1svh; --lw: 1vw; /* (main.js replaces both with the landscape short side / long side) */
   --top: #3c8dff; --bottom: #0f2350; --ink: #fff; --panel: rgba(255,255,255,.14); --panelOn: rgba(255,255,255,.32);
   --line: #fff; --accent: #fff; --accentInk: #14182c; --seat: #fff;
-  --btn: clamp(60px, 27svh, 150px);
-  --gap: clamp(8px, 2.6svh, 18px);
-  position: fixed; inset: 0; color: var(--ink); overflow: hidden;
+  --btn: clamp(60px, calc(27 * var(--sh)), 150px);
+  --gap: clamp(8px, calc(2.6 * var(--sh)), 18px);
+  position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; color: var(--ink); overflow: hidden;
   background: radial-gradient(ellipse at 30% 0%, var(--top) 0%, var(--bottom) 85%);
   transition: background .35s ease, color .35s ease;
   padding: max(env(safe-area-inset-top), 6px) max(env(safe-area-inset-right), 10px) max(env(safe-area-inset-bottom), 8px) max(env(safe-area-inset-left), 10px);
@@ -21,20 +23,20 @@ html, body {
 }
 #pad * { box-sizing: border-box; }
 /* the faint outline of the car type behind everything */
-.pd-ghost { position: absolute; left: 50%; top: 56%; width: min(120vw, 190svh); transform: translate(-50%, -50%); opacity: .1; pointer-events: none;
+.pd-ghost { position: absolute; left: 50%; top: 56%; width: min(calc(120 * var(--lw)), calc(190 * var(--sh))); transform: translate(-50%, -50%); opacity: .1; pointer-events: none;
   color: var(--ink); }
 .pd-ghost svg { width: 100%; height: auto; display: block; }
 
 .pd-screen { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--gap);
   text-align: center; min-height: 0; }
-.pd-title { font-size: clamp(20px, 6svh, 34px); text-transform: uppercase; letter-spacing: .06em; }
-.pd-sub { font: 700 clamp(13px, 3.6svh, 18px)/1.35 system-ui, sans-serif; opacity: .85; max-width: 34em; }
+.pd-title { font-size: clamp(20px, calc(6 * var(--sh)), 34px); text-transform: uppercase; letter-spacing: .06em; }
+.pd-sub { font: 700 clamp(13px, calc(3.6 * var(--sh)), 18px)/1.35 system-ui, sans-serif; opacity: .85; max-width: 34em; }
 .pd-seat { display: inline-flex; align-items: center; gap: .5em; padding: .35em .9em; border-radius: 2em; background: var(--panel);
-  font-size: clamp(12px, 3.4svh, 16px); text-transform: uppercase; letter-spacing: .1em; }
+  font-size: clamp(12px, calc(3.4 * var(--sh)), 16px); text-transform: uppercase; letter-spacing: .1em; }
 .pd-seat i { width: .8em; height: .8em; border-radius: 50%; background: var(--seat); box-shadow: 0 0 0 .15em rgba(0,0,0,.35); }
 
 .pd-btn { appearance: none; border: .14em solid var(--line); background: var(--panel); color: var(--ink); font: inherit;
-  border-radius: 1.1em; padding: .7em 1.4em; font-size: clamp(15px, 4.4svh, 22px); text-transform: uppercase; letter-spacing: .06em;
+  border-radius: 1.1em; padding: .7em 1.4em; font-size: clamp(15px, calc(4.4 * var(--sh)), 22px); text-transform: uppercase; letter-spacing: .06em;
   min-height: 57px; min-width: 57px; touch-action: none; cursor: pointer;
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 .2em .5em rgba(0,0,0,.25); }
 .pd-btn.on, .pd-btn:active { background: var(--panelOn); }
@@ -42,27 +44,27 @@ html, body {
 .pd-btn[disabled] { opacity: .4; }
 .pd-row { display: flex; gap: var(--gap); align-items: center; justify-content: center; flex-wrap: wrap; }
 
-.pd-name { font: 800 clamp(18px, 6svh, 30px) "Arial Black", system-ui, sans-serif; color: var(--ink); background: var(--panel);
-  border: .12em solid var(--line); border-radius: .7em; padding: .45em .7em; width: min(16em, 80vw); text-align: center; outline: none;
+.pd-name { font: 800 clamp(18px, calc(6 * var(--sh)), 30px) "Arial Black", system-ui, sans-serif; color: var(--ink); background: var(--panel);
+  border: .12em solid var(--line); border-radius: .7em; padding: .45em .7em; width: min(16em, calc(80 * var(--lw))); text-align: center; outline: none;
   user-select: text; -webkit-user-select: text; touch-action: manipulation; }
 .pd-name::placeholder { color: var(--ink); opacity: .45; }
 
 /* car pick: ◀  car  ▶ */
 .pd-pick { display: flex; align-items: center; gap: var(--gap); width: 100%; justify-content: center; }
-.pd-pick .pd-btn { font-size: clamp(22px, 8svh, 40px); width: var(--btn); height: var(--btn); padding: 0; border-radius: 50%; flex: none; }
+.pd-pick .pd-btn { font-size: clamp(22px, calc(8 * var(--sh)), 40px); width: var(--btn); height: var(--btn); padding: 0; border-radius: 50%; flex: none; }
 .pd-car { min-width: 0; flex: 0 1 22em; }
-.pd-car b { display: block; font-size: clamp(20px, 7svh, 40px); text-transform: uppercase; }
-.pd-car small { display: block; font: 700 clamp(12px, 3.4svh, 17px)/1.3 system-ui, sans-serif; opacity: .8; margin-top: .3em; }
-.pd-stats { display: grid; grid-template-columns: auto 1fr; gap: .25em .6em; margin: .7em auto 0; max-width: 16em; font-size: clamp(10px, 2.8svh, 13px);
+.pd-car b { display: block; font-size: clamp(20px, calc(7 * var(--sh)), 40px); text-transform: uppercase; }
+.pd-car small { display: block; font: 700 clamp(12px, calc(3.4 * var(--sh)), 17px)/1.3 system-ui, sans-serif; opacity: .8; margin-top: .3em; }
+.pd-stats { display: grid; grid-template-columns: auto 1fr; gap: .25em .6em; margin: .7em auto 0; max-width: 16em; font-size: clamp(10px, calc(2.8 * var(--sh)), 13px);
   text-transform: uppercase; letter-spacing: .08em; text-align: left; align-items: center; }
 .pd-stats u { display: block; height: .55em; border-radius: 1em; background: var(--panel); overflow: hidden; text-decoration: none; }
 .pd-stats u i { display: block; height: 100%; background: var(--accent); border-radius: 1em; }
-.pd-ready { font-size: clamp(12px, 3.4svh, 16px); text-transform: uppercase; letter-spacing: .12em; padding: .3em .8em; border-radius: 1em;
+.pd-ready { font-size: clamp(12px, calc(3.4 * var(--sh)), 16px); text-transform: uppercase; letter-spacing: .12em; padding: .3em .8em; border-radius: 1em;
   background: var(--accent); color: var(--accentInk); }
 
 /* ---------------------------------------------------------------- racing */
 .pd-race { flex: 1; display: grid; grid-template-rows: auto 1fr; gap: var(--gap); min-height: 0; position: relative; }
-.pd-bar { display: flex; align-items: center; gap: .6em; min-height: 44px; font-size: clamp(12px, 3.6svh, 17px); }
+.pd-bar { display: flex; align-items: center; gap: .6em; min-height: 44px; font-size: clamp(12px, calc(3.6 * var(--sh)), 17px); }
 .pd-bar .pd-hud { flex: 1; display: flex; gap: .9em; align-items: center; justify-content: center; text-transform: uppercase; letter-spacing: .06em; }
 .pd-hud b { font-size: 1.4em; }
 .pd-seg { display: inline-flex; border: .12em solid var(--line); border-radius: 2em; overflow: hidden; }
@@ -80,23 +82,36 @@ html, body {
 /* the arrows: two big pads filling the left half, so a thumb finds them without looking */
 .pd-arrow { flex: 1 1 0; min-width: 0; height: 100%; max-height: calc(var(--btn) * 2.4); border-radius: 1.2em; padding: 0;
   display: flex; align-items: center; justify-content: center; }
-.pd-arrow svg { width: clamp(36px, 16svh, 90px); height: clamp(36px, 16svh, 90px); flex: none; }
-.pd-wheelzone { position: relative; flex: 1; align-self: stretch; display: flex; align-items: center; justify-content: center; touch-action: none; border-radius: 1.2em; }
-.pd-wheel { position: relative; height: min(100%, 66svh); aspect-ratio: 1; flex: none; pointer-events: none; filter: drop-shadow(0 .5em .7em rgba(0,0,0,.45)); }
+.pd-arrow svg { width: clamp(36px, calc(16 * var(--sh)), 90px); height: clamp(36px, calc(16 * var(--sh)), 90px); flex: none; }
+.pd-wheelzone { position: relative; flex: 1; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .5em; touch-action: none; border-radius: 1.4em; background: rgba(0,0,0,.08); box-shadow: inset 0 0 0 2px rgba(255,255,255,.08); transition: background .15s; }
+.pd-wheelzone.held { background: rgba(0,0,0,.14); }
+.pd-wheel { position: relative; height: min(calc(100% - 3.2em), calc(62 * var(--sh))); aspect-ratio: 1; flex: none; pointer-events: none;
+  filter: drop-shadow(0 .45em .5em rgba(0,0,0,.4)); transition: transform .12s; }
+.pd-wheelzone.held .pd-wheel { transform: scale(1.03); }
 .pd-wheel .rim { position: absolute; inset: 0; will-change: transform; }
 .pd-wheel .rim svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.pd-wheel .rim.back { transition: transform .2s cubic-bezier(.3, 1.4, .5, 1); }
-.pd-wheel.honk .rim { transform: scale(.96); }
-.pd-wheelhint { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-size: clamp(10px, 2.6svh, 13px); letter-spacing: .14em;
-  text-transform: uppercase; opacity: .55; pointer-events: none; transition: opacity .2s; }
+.pd-wheel .rim.back { transition: transform .22s cubic-bezier(.3, 1.5, .5, 1); }
+.pd-wheel.honk .rim { transform: scale(.95); }
+/* the slide rail: a knob that follows the thumb, filled from the middle */
+.pd-rail { display: flex; align-items: center; gap: .5em; width: min(86%, calc(62 * var(--sh))); flex: none; pointer-events: none; }
+.pd-rail .end { font-size: clamp(11px, calc(3 * var(--sh)), 16px); opacity: .55; }
+.pd-rail .track { position: relative; flex: 1; height: .5em; border-radius: 1em; background: rgba(0,0,0,.28); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); }
+.pd-rail .track u { position: absolute; left: 50%; top: -.25em; bottom: -.25em; width: 2px; margin-left: -1px; background: currentColor; opacity: .45; }
+.pd-rail .fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; border-radius: 1em; background: var(--accent); }
+.pd-rail .knob { position: absolute; top: 50%; left: 50%; width: 1.35em; height: 1.35em; margin: -.675em 0 0 -.675em; border-radius: 50%;
+  background: var(--accent); border: 3px solid #0b0e1a; box-shadow: 0 2px 4px rgba(0,0,0,.4); }
+.pd-wheelzone:not(.held) .pd-rail .knob, .pd-wheelzone:not(.held) .pd-rail .fill { transition: left .22s cubic-bezier(.3, 1.5, .5, 1), width .22s; }
+.pd-wheelhint { position: absolute; left: 0; right: 0; top: .5em; text-align: center; font-size: clamp(10px, calc(2.5 * var(--sh)), 13px); letter-spacing: .12em;
+  text-transform: uppercase; opacity: .6; pointer-events: none; transition: opacity .2s; }
 .pd-wheelzone.held .pd-wheelhint { opacity: 0; }
-.pd-tiltmark { position: absolute; left: 0; right: 0; bottom: -.2em; text-align: center; font-size: clamp(10px, 2.6svh, 13px); opacity: .75;
+.pd-tiltmark { position: absolute; left: 0; right: 0; bottom: -.2em; text-align: center; font-size: clamp(10px, calc(2.6 * var(--sh)), 13px); opacity: .75;
   text-transform: uppercase; letter-spacing: .1em; pointer-events: none; }
 
 .pd-acts { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1.25fr; gap: var(--gap); min-height: 0;
   justify-self: end; width: min(100%, calc(var(--btn) * 2.7)); }
 .pd-act { width: 100%; height: 100%; max-height: calc(var(--btn) * 1.05); border-radius: 1.2em; padding: .2em; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: .15em; font-size: clamp(11px, 3.4svh, 17px); align-self: end; }
+  align-items: center; justify-content: center; gap: .15em; font-size: clamp(11px, calc(3.4 * var(--sh)), 17px); align-self: end; }
 .pd-act.brake, .pd-act.drift { max-height: calc(var(--btn) * 1.3); }
 .pd-act svg { width: 2.2em; height: 2.2em; }
 /* Item and Ultimate show what the player has: the item's picture, the car's power */
@@ -117,7 +132,7 @@ html, body {
 
 .pd-veil { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1em;
   background: rgba(8,10,24,.82); color: #fff; text-align: center; padding: 1.5em; }
-.pd-rotate { display: none; }
-@media (orientation: portrait) {
-  .pd-racing .pd-rotate { display: flex; }
-}
+/* the page is upright (the phone shows it in portrait): #pad is turned a quarter so the controller stays landscape.
+   The safe areas then lie along its left and right sides (the notch and the home bar). */
+#pad.pd-turned { padding: max(env(safe-area-inset-left), 8px) max(env(safe-area-inset-top), env(safe-area-inset-bottom), 14px)
+  max(env(safe-area-inset-right), 8px) max(env(safe-area-inset-top), env(safe-area-inset-bottom), 14px); }

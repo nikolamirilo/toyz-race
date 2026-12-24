@@ -200,6 +200,55 @@ net.on('message', (/** @type {string} */ type, /** @type {any} */ data) => {
   }
 });
 
+// ---------------------------------------------------------------- always landscape
+// No browser on iPhone can lock the orientation, and with rotation on, the tilt itself turns the page upright (the
+// phone is turned like a wheel). So when the page is upright, #pad is turned a quarter with CSS and the controller stays
+// landscape, the way round the player last held it (it does not jump when the phone flips while steering).
+let turn = 0; // 0, 90 or -90: how #pad is turned
+let lastLand = 90; // the screen angle of the last landscape (90: turned anticlockwise, the usual way)
+const screenAngle = () => {
+  const o = /** @type {any} */ (screen).orientation;
+  let a = o && typeof o.angle === 'number' ? o.angle : typeof window.orientation === 'number' ? window.orientation : 0;
+  a = ((a % 360) + 360) % 360;
+  return a === 270 ? -90 : a;
+};
+function layoutTurn() {
+  const el = /** @type {HTMLElement} */ (document.getElementById('pad'));
+  const w = window.innerWidth, h = window.innerHeight;
+  const a = screenAngle();
+  if (w >= h) { turn = 0; if (a === 90 || a === -90) lastLand = a; }
+  else {
+    // upright: turn back by the difference to the last landscape (0 -> 90 or -90; upside down -> the other way)
+    let t = lastLand - a;
+    while (t > 180) t -= 360;
+    while (t <= -180) t += 360;
+    turn = t === -90 ? -90 : 90;
+  }
+  const long = Math.max(w, h), short = Math.min(w, h);
+  el.style.setProperty('--sh', short / 100 + 'px');
+  el.style.setProperty('--lw', long / 100 + 'px');
+  el.classList.toggle('pd-turned', turn !== 0);
+  if (turn === 0) {
+    el.style.width = w + 'px'; el.style.height = h + 'px'; el.style.left = '0px'; el.style.top = '0px'; el.style.transform = 'none';
+  } else {
+    el.style.width = h + 'px'; el.style.height = w + 'px';
+    el.style.transformOrigin = '0 0';
+    el.style.left = turn === 90 ? w + 'px' : '0px';
+    el.style.top = turn === 90 ? '0px' : h + 'px';
+    el.style.transform = `rotate(${turn}deg)`;
+  }
+}
+/** a pointer's position in the controller's own (landscape) frame */
+function local(e) {
+  if (turn === 90) return { x: e.clientY, y: window.innerWidth - e.clientX };
+  if (turn === -90) return { x: window.innerHeight - e.clientY, y: e.clientX };
+  return { x: e.clientX, y: e.clientY };
+}
+window.addEventListener('resize', layoutTurn);
+window.addEventListener('orientationchange', () => setTimeout(layoutTurn, 60));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', layoutTurn);
+layoutTurn();
+
 // ---------------------------------------------------------------- drawing
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -444,37 +493,50 @@ function raceScreen() {
   const acts = h('div', { class: 'pd-acts' }, itemB, ult, drift, brake);
   const deck = h('div', { class: 'pd-deck' }, steer, acts);
 
-  const rotate = h('div', { class: 'pd-veil pd-rotate' }, h('div', { class: 'pd-title', text: 'Turn your phone sideways' }), h('div', { class: 'pd-sub', text: 'The controller is made for landscape.' }));
-  const el = h('div', { class: 'pd-race' }, bar, deck, rotate);
+  const el = h('div', { class: 'pd-race' }, bar, deck);
   paintHud();
   return el;
 }
 
 /** a toy steering wheel in the car's colours (viewBox 200): chunky rim with grips, three spokes, a hub for the horn */
 function wheelSvg() {
+  const P = (a, r) => [100 + Math.sin(a) * r, 100 - Math.cos(a) * r];
+  // moulded thumb grips at ten-to-two, and two small ones low down: bumps in the car's colour standing off the rim
   let grips = '';
-  for (let k = 0; k < 28; k++) {
-    const a = (k / 28) * Math.PI * 2;
-    if (Math.abs(Math.sin(a)) > 0.97 && Math.cos(a) < 0) continue; // (not over the top mark)
-    const x = 100 + Math.sin(a) * 84, y = 100 - Math.cos(a) * 84;
-    grips += `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="3.2" ry="9" transform="rotate(${((a * 180) / Math.PI).toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})"/>`;
+  for (const [c, n] of [[-1.05, 5], [1.05, 5], [-2.55, 3], [2.55, 3]]) {
+    for (let k = 0; k < n; k++) {
+      const a = c + (k - (n - 1) / 2) * 0.13;
+      const [x, y] = P(a, 82);
+      grips += `<rect x="${(x - 4.6).toFixed(1)}" y="${(y - 14).toFixed(1)}" width="9.2" height="28" rx="4.6" transform="rotate(${((a * 180) / Math.PI).toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})"/>`;
+    }
   }
-  return '<defs><radialGradient id="pdHub" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#4a5170"/><stop offset="1" stop-color="#151a2c"/></radialGradient></defs>' +
-    // the spokes: left, right, down, under the rim
-    '<g fill="#232a44" stroke="#0b0e1a" stroke-width="3" stroke-linejoin="round">' +
-    '<path d="M18 92h52l8 10-8 10H18z"/><path d="M182 92h-52l-8 10 8 10h52z"/><path d="M88 128h24l6 56H82z"/></g>' +
-    '<path d="M22 97h46M178 97h-46" stroke="#fff" stroke-opacity=".18" stroke-width="3" stroke-linecap="round"/>' +
-    // the rim: dark edge, the car's colour, grips, a shine, the accent mark at the top
-    '<circle cx="100" cy="100" r="84" fill="none" stroke="#0b0e1a" stroke-width="34"/>' +
-    '<circle cx="100" cy="100" r="84" fill="none" style="stroke:var(--car)" stroke-width="27"/>' +
-    `<g fill="#000" fill-opacity=".2" stroke="none">${grips}</g>` +
-    '<path d="M34 66A76 76 0 0 1 100 24" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="6" stroke-linecap="round"/>' +
-    '<rect x="91" y="4" width="18" height="30" rx="5" style="fill:var(--accent)" stroke="#0b0e1a" stroke-width="3"/>' +
-    // the hub
-    '<circle cx="100" cy="102" r="40" fill="url(#pdHub)" stroke="#0b0e1a" stroke-width="4"/>' +
-    '<circle cx="100" cy="102" r="29" style="fill:var(--accent)" stroke="#0b0e1a" stroke-width="3"/>' +
-    '<path d="M86 96a16 12 0 0 1 22-6" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="4" stroke-linecap="round"/>' +
-    '<g style="stroke:var(--accentInk)" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M89 98v8h6l9 7V91l-9 7"/><path d="M110 96a8 8 0 0 1 0 12"/></g>';
+  let bolts = '';
+  for (let k = 0; k < 6; k++) { const [x, y] = P((k / 6) * Math.PI * 2 + 0.52, 41); bolts += `<circle cx="${x.toFixed(1)}" cy="${(y + 2).toFixed(1)}" r="3.4"/>`; }
+  const ink = '#0b0e1a';
+  return '<defs>' +
+    '<linearGradient id="pdRimShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></linearGradient>' +
+    '<linearGradient id="pdSpoke" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffaf0"/><stop offset="1" stop-color="#d9cfb8"/></linearGradient>' +
+    '<radialGradient id="pdHubShine" cx="38%" cy="30%" r="75%"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></radialGradient>' +
+    '</defs>' +
+    // the spokes: one moulded piece in cream plastic, a T under the rim
+    `<g stroke="${ink}" stroke-width="4" stroke-linejoin="round">` +
+    '<path d="M24 86Q60 80 76 84L76 118Q60 122 24 116Z" fill="url(#pdSpoke)"/><path d="M176 86Q140 80 124 84L124 118Q140 122 176 116Z" fill="url(#pdSpoke)"/>' +
+    '<path d="M84 130h32l8 50Q100 186 76 180Z" fill="url(#pdSpoke)"/></g>' +
+    // the rim: chunky navy plastic with a soft shine, outlined so it stands out on any background
+    `<circle cx="100" cy="100" r="82" fill="none" stroke="${ink}" stroke-width="38"/>` +
+    '<circle cx="100" cy="100" r="82" fill="none" stroke="#232b52" stroke-width="30"/>' +
+    '<circle cx="100" cy="100" r="82" fill="none" stroke="url(#pdRimShade)" stroke-width="30"/>' +
+    `<g style="fill:var(--car)" stroke="${ink}" stroke-width="2.6">${grips}</g>` +
+    '<path d="M38 58A76 76 0 0 1 82 26" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="5" stroke-linecap="round"/>' +
+    '<path d="M118 26A76 76 0 0 1 128 29" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width="5" stroke-linecap="round"/>' +
+    // the straight-ahead mark at the top
+    `<rect x="92" y="5" width="16" height="26" rx="6" fill="#fff" stroke="${ink}" stroke-width="3"/>` +
+    // the hub: a big glossy horn button in the car's colour
+    `<circle cx="100" cy="102" r="47" fill="#1b2140" stroke="${ink}" stroke-width="4"/>` +
+    `<g fill="#fff" fill-opacity=".85">${bolts}</g>` +
+    `<circle cx="100" cy="102" r="33" style="fill:var(--car)" stroke="${ink}" stroke-width="4"/>` +
+    '<circle cx="100" cy="102" r="31" fill="url(#pdHubShine)"/>' +
+    `<g fill="#fff" stroke="${ink}" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"><path d="M85 96v12h7l12 9V87l-12 9z"/><path d="M110 95a10 10 0 0 1 0 14M115 90a17 17 0 0 1 0 24" fill="none" stroke="#fff" stroke-width="4"/></g>`;
 }
 
 /**
@@ -487,9 +549,18 @@ function wheelEl() {
   const wrap = h('div', { class: 'pd-wheel' });
   const rim = h('div', { class: 'rim' });
   rim.append(svg(wheelSvg(), '0 0 200 200'));
-  const hint = h('div', { class: 'pd-wheelhint', text: '◀ slide ▶' });
+  // the slide rail under the wheel: where the thumb is now, from the middle (where it touched down) to full lock
+  const knob = h('i', { class: 'knob' });
+  const fill = h('b', { class: 'fill' });
+  const rail = h('div', { class: 'pd-rail' }, h('span', { class: 'end l', text: '◀' }), h('div', { class: 'track' }, fill, h('u'), knob), h('span', { class: 'end r', text: '▶' }));
+  const hint = h('div', { class: 'pd-wheelhint', text: 'Hold anywhere here and slide' });
+  const paintRail = (v) => {
+    knob.style.left = (50 + v * 50) + '%';
+    fill.style.left = (v < 0 ? 50 + v * 50 : 50) + '%';
+    fill.style.width = Math.abs(v) * 50 + '%';
+  };
   wrap.append(rim);
-  zone.append(wrap, hint);
+  zone.append(wrap, rail, hint);
   let id = null, x0 = 0, y0 = 0, t0 = 0, onHub = false, moved = false;
   const DEAD = 0.04;
   const shape = (v) => { const a = Math.abs(v); if (a < DEAD) return 0; return Math.sign(v) * Math.pow((a - DEAD) / (1 - DEAD), 1.3); };
@@ -498,22 +569,30 @@ function wheelEl() {
     e.preventDefault();
     id = e.pointerId;
     try { zone.setPointerCapture(id); } catch { /* old browsers */ }
-    x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); moved = false;
-    const r = wrap.getBoundingClientRect();
-    onHub = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height * 0.51)) < r.width * 0.22;
+    const p = local(e);
+    x0 = p.x; y0 = p.y; t0 = performance.now(); moved = false;
+    const r = wrap.getBoundingClientRect(); // (square: the same size turned or not)
+    onHub = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)) < r.width * 0.22;
     ctl.wheelHeld = true; ctl.wheel = 0;
     rim.classList.remove('back');
     zone.classList.add('held');
+    paintRail(0);
     if (onHub) wrap.classList.add('honk');
   });
   zone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== id) return;
     const r = wrap.getBoundingClientRect();
-    if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) { moved = true; wrap.classList.remove('honk'); }
-    // full lock after a slide of about a third of the wheel
-    const v = Math.max(-1, Math.min(1, (e.clientX - x0) / (r.width * 0.34)));
+    const p = local(e);
+    if (Math.hypot(p.x - x0, p.y - y0) > 10) { moved = true; wrap.classList.remove('honk'); }
+    // full lock after a slide of about a quarter of the wheel (a comfortable thumb move); past it the start point
+    // follows the thumb, so sliding back always answers at once instead of first travelling through dead distance
+    const span = r.width * 0.27;
+    if (p.x - x0 > span) x0 = p.x - span;
+    if (p.x - x0 < -span) x0 = p.x + span;
+    const v = Math.max(-1, Math.min(1, (p.x - x0) / span));
     ctl.wheel = shape(v) * WHEEL_LOCK;
     rim.style.transform = `rotate(${ctl.wheel}deg)`;
+    paintRail(shape(v));
     sendInput();
   });
   const up = (e) => {
@@ -525,6 +604,7 @@ function wheelEl() {
     ctl.wheelHeld = false; ctl.wheel = 0; // springs back to the middle
     rim.classList.add('back');
     rim.style.transform = 'rotate(0deg)';
+    paintRail(0);
     sendInput();
   };
   zone.addEventListener('pointerup', up);
