@@ -144,7 +144,10 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff,woff2,ttf,json,wasm,glb,gltf,bin,mp3,ogg,wav,m4a,jpg,jpeg,webp,avif,ktx2,hdr}'],
         // screenshots: only used by the install dialog. version.json: must always come from the server. sw.js: the
         // loader for old registrations (above), not part of the game.
-        globIgnores: ['screenshots/**', 'version.json', 'sw.js'],
+        // pad.html: the split-screen phone controller. Always from the server: it only works online anyway, and a
+        // cached copy kept phones on the old controller after every deploy (the cache only moves on when the game
+        // itself relaunches, which a phone used as a controller may never do).
+        globIgnores: ['screenshots/**', 'version.json', 'sw.js', 'pad.html'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024, // the three.js game chunk is ~1 MB
         navigateFallback: 'index.html',
         // Never answer the multiplayer relay (ws upgrade on /mp, GET /mp/info) or the online API from the cache.
