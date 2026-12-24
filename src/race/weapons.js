@@ -11,6 +11,7 @@ import { ITEM_TUNING as T } from './items.js';
 import { canvasTexture } from './particles.js';
 import { BigPaw } from './bigpaw.js';
 import { ShieldFx } from './shieldfx.js';
+import { ZapFx } from './zapfx.js';
 import { Throwables } from './throwables.js';
 import { Specials } from './specials.js';
 
@@ -192,6 +193,8 @@ export class Weapons {
 
     // --- shield: the Emerald Guard (shieldfx.js)
     this.shieldFx = new ShieldFx(this);
+    // --- the Zap Ring's shock wave (zapfx.js)
+    this.zapFx = new ZapFx(this);
 
     // --- tow beam (unit length along +Z, from the origin)
     const beam = new THREE.CylinderGeometry(0.09, 0.09, 1, 6, 1, true);
@@ -606,12 +609,14 @@ export class Weapons {
 
   _pulse(st, level = 1) {
     const race = this.race;
-    const r = this._ringGet(0x9fd8ff, 0.95);
+    // a soft halo just behind the front; the lightning itself is zapfx.js
+    const r = this._ringGet(0x5aa8ff, 0.6);
     r.mesh.scale.setScalar(0.1);
     this.pulses.push({
       owner: st, mesh: r.mesh, mat: r.mat, ring: r, age: 0, hit: new Uint8Array(race.states.length),
-      radius: level >= 2 ? T.pulse.radius2 : T.pulse.radius,
+      radius: level >= 2 ? T.pulse.radius2 : T.pulse.radius, fx: this.zapFx.start(st.car.pos),
     });
+    // (this burst draws on the race's own random, as it always has: the race stays the same from the same seed)
     const p = st.car.pos;
     race.fx.burst(p.x, p.y + 0.5, p.z, 40, 22, 0.4, 0.55, 0.1, 0.6, 0.85, 1.0, 1, 0, 3, 0.15, race.random);
   }
@@ -1359,6 +1364,7 @@ export class Weapons {
   _updatePulses(dt) {
     const race = this.race, S = race.states;
     const P = T.pulse;
+    if (this.pulses.length) this.zapFx.tick(dt);
     for (let i = this.pulses.length - 1; i >= 0; i--) {
       const p = this.pulses[i];
       p.age += dt;
@@ -1366,8 +1372,9 @@ export class Weapons {
       const rad = p.radius * (1 - (1 - k) * (1 - k));
       const op = p.owner.car.pos;
       p.mesh.position.set(op.x, op.y + 0.45, op.z);
-      p.mesh.scale.set(rad, 1, rad);
-      p.mat.opacity = 0.95 * (1 - k * k);
+      p.mesh.scale.set(rad * 1.04, 1, rad * 1.04);
+      p.mat.opacity = 0.6 * (1 - k * k);
+      this.zapFx.update(p.fx, op, rad, k, dt);
       for (let j = 0; j < S.length && !this.replica; j++) {
         const st = S[j];
         if (st === p.owner || p.hit[j]) continue;
@@ -1382,6 +1389,7 @@ export class Weapons {
       }
       if (k >= 1) {
         this._ringPut(p.ring);
+        this.zapFx.end(p.fx);
         this.pulses.splice(i, 1);
       }
     }
@@ -1810,6 +1818,7 @@ export class Weapons {
     this.paw.dispose();
     this.thrown.dispose();
     this.shieldFx.dispose();
+    this.zapFx.dispose();
     for (const r of this._ringAll) { root.remove(r.mesh); r.mat.dispose(); }
     this._ringAll.length = this._ringFree.length = 0;
     this.rockets.length = this.marbles.length = this.puddles.length = this.pulses.length = this.rings.length = 0;

@@ -7,8 +7,7 @@ import { MULTIPLAYER, ONLINE, APP_VERSION } from '../../flags.js';
 import { MIRROR_SUFFIX } from '../../tracks/rules.js';
 import { CONDITION_CHOICES } from '../../core/weather.js';
 import { DIFFICULTIES, MODE_LABEL, MODE_ROWS, MAX_SEATS, QUICK_CARS, MAX_LINKS, MIN_LAPS, MAX_LAPS, MAX_OPPONENTS, MP_BATTLE_I, MP_CUP_I, range, isOffline } from './menuModel.js';
-import { powerIconSvg } from '../gameIcons.js';
-import { itemArtSvg } from '../itemArt.js';
+import { itemArtSvg, powerArtSvg } from '../itemArt.js';
 import { Item, Hints, Logo, CarSvg, Stars, BackBtn, Lock, Medal, MEDAL_RANK } from './items.jsx';
 import { pwaStore, applyUpdate, checkForUpdates } from '../../pwa/register.js';
 import { Boards, Profile, Garage, Matches, Friends, Career, DropIcon } from './Online.jsx';
@@ -323,7 +322,7 @@ function CarSelect({ m, kit }) {
             </div>
             {car.power && car.power.name ? (
               <div className="tr-cd-power">
-                <span className="tr-cd-pwic" dangerouslySetInnerHTML={{ __html: powerIconSvg(car.power.id) }} />
+                <span className="tr-cd-pwic" dangerouslySetInnerHTML={{ __html: powerArtSvg(car.power.id) }} />
                 <span className="tr-cd-pwt">
                   <small>Signature power<span className="tr-if-keys"> · <i className="tr-key">E</i></span></small>
                   <b>{car.power.name}</b>

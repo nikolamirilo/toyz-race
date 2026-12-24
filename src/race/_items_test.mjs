@@ -419,8 +419,8 @@ section('original items, level 1 vs level 2');
   ok(lat[2] - lat[0] > 5 && Math.abs(lat[0]) <= 7 && Math.abs(lat[2]) <= 7, 'the three puddles span the road (' + lat.map((v) => v.toFixed(1)).join(' ') + ')');
   done(a, 'goo', T.glue.life + 2); done(b, 'goo level 2', T.glue.life + 2);
   // pulse
-  a = run('pulse', 1, [[13, 0]], 1); b = run('pulse', 2, [[13, 0]], 1);
-  ok(a.ev('hit', null, 'pulse').length === 0 && b.ev('hit', null, 'pulse').length === 1, 'pulse: radius 10 → 15');
+  a = run('pulse', 1, [[16, 0]], 1); b = run('pulse', 2, [[16, 0]], 1);
+  ok(a.ev('hit', null, 'pulse').length === 0 && b.ev('hit', null, 'pulse').length === 1, 'pulse: radius 13 → 19');
   done(a, 'pulse', 3); done(b, 'pulse level 2', 3);
   // marble
   a = run('marble', 1, []); b = run('marble', 2, []);

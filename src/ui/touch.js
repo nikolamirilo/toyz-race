@@ -7,8 +7,8 @@
 //
 // Steering is two buttons, steer is -1 | 0 | 1: the car goes straight unless a steer button is held.
 
-import { itemArtSvg } from './itemArt.js';
-import { powerIconSvg, ITEM_COLOR } from './gameIcons.js';
+import { itemArtSvg, powerArtSvg } from './itemArt.js';
+import { ITEM_COLOR } from './gameIcons.js';
 
 const GROUP = { left: 'steer', right: 'steer', brake: 'pedal', drift: 'drift', fire: 'fire', special: 'special' };
 const SLIDES = { steer: true };
@@ -179,7 +179,7 @@ export function createTouchControls(node, { handlers, itemSlot, powerSlot }) {
       const ic = (special && (special.id || special.icon)) || '★';
       if (ic !== powerIcon) {
         powerIcon = ic;
-        if (special && special.id) powerIc.innerHTML = powerIconSvg(special.id);
+        if (special && special.id) powerIc.innerHTML = powerArtSvg(special.id);
         else powerIc.textContent = ic;
       }
     },
