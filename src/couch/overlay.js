@@ -394,8 +394,9 @@ export function createCouchOverlay(parent, o) {
      * every frame: each view's minimap turns with its own car (it redraws ~20 times a second by itself)
      * @param {any} points the track's minimap points
      * @param {{ x: number, z: number, heading: number, color: string }[]} cars one per seat, in seat order
+     * @param {{ x: number, z: number } | null} [sky] the Sky Ramp while it is up
      */
-    minimaps(points, cars) {
+    minimaps(points, cars, sky = null) {
       if (!views || !points) return;
       const now = performance.now();
       views.forEach((v, i) => {
@@ -404,6 +405,7 @@ export function createCouchOverlay(parent, o) {
         const mm = v.mm;
         mm.points = points;
         mm.heading = me.heading;
+        mm.sky = sky;
         while (mm.cars.length < cars.length) mm.cars.push({ x: 0, z: 0, color: '#fff', isPlayer: false });
         mm.cars.length = cars.length;
         for (let k = 0; k < cars.length; k++) {

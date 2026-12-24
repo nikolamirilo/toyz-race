@@ -109,6 +109,7 @@ export class GameCamera {
     const ratio = Math.min(1.4, Math.abs(car.speed) / top);
     const airborne = car.onGround === false && (car.airTime || 0) > 0.1;
     const spinning = car.spinTime > 0;
+    const sky = car.skyFlight === true; // thrown off the Sky Ramp (race/skyramp.js): pull back, keep up with it
 
     // ---- smoothed states --------------------------------------------------------------------------
     if (!this._init) {
@@ -151,8 +152,9 @@ export class GameCamera {
     // ---- where to sit -----------------------------------------------------------------------------
     const size = this._size;
     const k = motion ? 1 : 0;
-    const dist = m.dist * (1 + k * (0.1 * ratio * ratio + 0.26 * this._air + 0.07 * this._boost)) * (1 + (size - 1) * 0.85);
-    const height = (m.height + k * 1.0 * this._air) * (1 + (size - 1) * 0.7);
+    this._sky = (this._sky || 0) + ((sky ? 1 : 0) - (this._sky || 0)) * ease(sky ? 3 : 2, dt);
+    const dist = m.dist * (1 + k * (0.1 * ratio * ratio + 0.26 * this._air + 0.07 * this._boost)) * (1 + (size - 1) * 0.85) * (1 + 0.8 * this._sky);
+    const height = (m.height + k * 1.0 * this._air) * (1 + (size - 1) * 0.7) + 2.6 * this._sky;
     // ride height: glued to the car on the ground, lazier in the air so a jump reads as a jump
     this._y += (car.pos.y - this._y) * ease(airborne && motion ? 4.5 : 16, dt);
     if (!motion) this._y = car.pos.y;
@@ -173,7 +175,7 @@ export class GameCamera {
       this._lookSm.copy(this._look);
       this._init = true;
     } else {
-      this._sm.lerp(this._pos, ease(m.stiff * 1.6, dt));
+      this._sm.lerp(this._pos, ease(sky ? 22 : m.stiff * 1.6, dt));
       this._lookSm.lerp(this._look, ease(14, dt));
     }
 

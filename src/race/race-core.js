@@ -1,6 +1,7 @@
 // Toyz Race — race logic core. Dependency-injected (Car, AIDriver, CARS, resolveCarCollisions)
 // so it can be tested without the cars module. `index.js` wires the real ones in.
 import * as THREE from 'three';
+import { SkyRamp } from './skyramp.js';
 import { ITEMS, ITEM_BY_ID, ITEM_TUNING, MAX_SLOW_TIME, SLOW_GRACE, LOCAL_ONLY_ITEMS, pickItemFor } from './items.js';
 import { Particles } from './particles.js';
 import { PickupField } from './pickups.js';
@@ -352,6 +353,7 @@ export class RaceCore {
 
     // --- pickups + weapons + powers + the light props on the road
     this.weapons = new Weapons(this);
+    this.sky = new SkyRamp(this); // the Sky Ramp near the end of a race (local races)
     this.powers = new Powers(this);
     this.itemFx = new ItemFx(this);
     this.kickables = new Kickables(this);
@@ -818,6 +820,7 @@ export class RaceCore {
     for (let i = 0; i < cars.length; i++) if (!S[i].eliminated) cars[i].update(dt, track);
     for (let i = 0; i < S.length; i++) if (!S[i].pup && (S[i].towTarget || S[i].slowTime > 0)) this._statusPhysics(S[i], dt);
     if (this._hazards) this._hazardStep(dt);
+    this.sky.step(dt);
     const impact = live.length > 1 ? (net ? this._collideNet() : this.deps.resolveCarCollisions(live) || 0) : 0;
     if (net) for (let i = 0; i < S.length; i++) if (!S[i].pup) this._teleportCheck(S[i], dt);
 
@@ -1506,6 +1509,7 @@ export class RaceCore {
   _rescue(st) {
     const car = st.car, track = this.track, len = track.length || 500;
     if (st.pup || st.eliminated) return false;
+    if (st.sky) this.sky.cancel(st);
     let t = st.lastT, br = car.branch ?? -1;  // (put back on the road it was on: a branch, if it took one)
     const pr = track.project(car.pos, st.lastT, this._prj);
     if (pr && Number.isFinite(pr.t)) {
@@ -2017,6 +2021,7 @@ export class RaceCore {
     if (this.pickups) this.pickups.dispose();
     if (this.battle) this.battle.dispose();
     this.weapons.dispose();
+    this.sky.dispose();
     this.powers.dispose();
     this.itemFx.dispose();
     if (this._warm) {
