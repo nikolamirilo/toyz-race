@@ -645,13 +645,20 @@ export function createMenuModel({ tracks, arenas = [], cars, items, handlers, st
       }
       return false;
     }
-    if (m.current === 'profile' && m.refs.profileInput) {
-      // Typing with the name row / save button highlighted goes straight into the name field.
+    if (m.current === 'profile') {
       const it = m.nav.current();
-      if (it && (it.id === 'pname' || it.id === 'save') && !e.ctrlKey && !e.metaKey && !e.altKey && /^[\p{L}\p{N}]$/u.test(e.key)) {
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      // Typing with the name row / save button highlighted goes straight into the name field.
+      if (m.refs.profileInput && it && (it.id === 'pname' || it.id === 'save') && plain && /^[\p{L}\p{N}]$/u.test(e.key)) {
         m.nav.focus(0, true);
         m.refs.profileInput.focus();
         m.refs.profileInput.select(); // a name that is there is replaced, not appended to
+        return 'pass';
+      }
+      // ... and with the password row or its button highlighted, into the password field
+      if (m.refs.passInput && it && (it.id === 'ppass' || it.id === 'pgo') && plain && e.key.length === 1 && e.key !== ' ') {
+        m.nav.focus(m.nav.indexOf('ppass'), true);
+        m.refs.passInput.focus();
         return 'pass';
       }
     }
@@ -729,6 +736,8 @@ export function createMenuModel({ tracks, arenas = [], cars, items, handlers, st
     else if (name === 'profile' && m.online) m.openProfile('main');
     else if (name === 'garage' && m.online) m.openGarage();
     else if (name === 'matches' && m.online) m.openMatches('main');
+    // back from a race: once, after a few of them, the game offers a password for the name (onlineModel.js)
+    else if (name === 'main' && m.offerPassword && m.offerPassword()) { /* the name screen is open */ }
     else m.go(name);
   };
   m.hide = () => {

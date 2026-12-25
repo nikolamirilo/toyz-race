@@ -10,7 +10,7 @@ import { CAR_BY_ID } from '../../cars/defs.js';
 import { tunedDef, partEffect, SLOTS } from '../../cars/tuning.js';
 import { fmtLap, fmtTime } from '../util.js';
 import { Item, Hints, BackBtn } from './items.jsx';
-import { BOARD_CLASSES } from './onlineModel.js';
+import { BOARD_CLASSES, PASSWORD_MIN, PASSWORD_MAX } from './onlineModel.js';
 import { MenuIcon } from './icons.jsx';
 import { Tabs, tabsItem } from './Extras.jsx';
 import { COSMETIC_BY_ID, TWIST_BY_ID, RANK_TIERS, SEASON_TIER_XP, EVENT_BEST, STREAK_DAYS, unlocksBetween, seasonReward } from '../../online/career.js';
@@ -323,60 +323,95 @@ export function Matches({ m, kit }) {
 }
 
 // ================================================================ the player's name
-// One screen for choosing the name (first start, or before the leaderboards and multiplayer) and for changing it.
+// One screen for choosing the name (first start, or before the leaderboards and multiplayer), for changing it, and for
+// its password: adding or changing one, signing in to a name that is taken ("is this you?"), signing out.
 export function Profile({ m, kit }) {
   const { pf, online } = m;
   if (pf.link) return <LinkProfile m={m} kit={kit} />;
   const profile = online.profile;
+  const hasPw = online.hasPassword === true;
+  const login = !profile && !!pf.login; // the typed name is taken and has a password: ask for it
+  const offer = !!profile && pf.offer; // opened by the game to offer a password: only that on screen
   const skip = m.canSkipName();
   const name = kit.text('pname', 'Driver name', {
     get: () => m.pf.draft,
     set: m.setProfileDraft,
     onSubmit: m.submitProfile,
     capitalize: 'words',
-    enterHint: 'done',
+    enterHint: login ? 'next' : 'done',
     placeholder: 'Your name',
+    autoComplete: profile ? 'off' : 'username',
+    hidden: offer,
   });
-  const save = kit.button('save', pf.busy ? 'One moment…' : profile ? 'Change name' : 'Save name', null, m.submitProfile, 'tr-go');
-  const del = kit.button('delete', pf.confirm ? 'Yes, delete it' : 'Delete profile', null, m.deleteProfile, cx('tr-small', pf.confirm && 'tr-danger'), { hidden: !profile });
+  const save = kit.button('save', pf.busy ? 'One moment…' : profile ? 'Change name' : 'Save name', null, m.submitProfile, 'tr-go', { hidden: login || offer });
+  const pass = kit.text('ppass', hasPw ? 'New password' : 'Password', {
+    get: () => m.pf.pass,
+    set: m.setPassDraft,
+    onSubmit: login ? m.signIn : m.savePassword,
+    maxLength: PASSWORD_MAX,
+    enterHint: login ? 'go' : 'done',
+    placeholder: login ? 'Your password' : `At least ${PASSWORD_MIN} characters`,
+    secret: { shown: () => m.pf.show, toggle: m.togglePassShown },
+    autoComplete: login ? 'current-password' : 'new-password',
+    hidden: !profile && !login,
+  });
+  const pgo = kit.button('pgo', pf.busy ? 'One moment…' : login ? 'Sign in' : hasPw ? 'Change password' : 'Add password', null, login ? m.signIn : m.savePassword, 'tr-go', { hidden: !profile && !login });
+  const del = kit.button('delete', pf.confirm ? 'Yes, delete it' : 'Delete profile', null, m.deleteProfile, cx('tr-small', pf.confirm && 'tr-danger'), { hidden: !profile || offer });
   const later = kit.button('later', 'Play without a name', null, m.skipName, 'tr-small', { hidden: !skip });
-  const device = kit.button('device', pf.shown ? 'Hide the link' : 'Use on another device', null, m.showDeviceLink, 'tr-small', { hidden: !profile });
-  const back = kit.button('back', 'Back', null, () => m.backs.profile(), 'tr-small');
+  // a profile with a password does not need the link: the name and the password open it anywhere
+  const device = kit.button('device', pf.shown ? 'Hide the link' : 'Use on another device', null, m.showDeviceLink, 'tr-small', { hidden: !profile || hasPw || offer });
+  const out = kit.button('out', 'Sign out', null, m.signOut, 'tr-small', { hidden: !profile || !hasPw || offer });
+  const notNow = kit.button('notnow', 'Not now', null, m.skipPassword, 'tr-small', { hidden: !offer });
+  const back = kit.button('back', 'Back', null, () => m.backs.profile(), 'tr-small', { hidden: offer });
   back.click = () => { m.sound('ui-back'); m.backs.profile(); };
-  del.right = later.right = device.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
+  del.right = later.right = () => { m.nav.focus(m.nav.indexOf(profile ? (hasPw ? 'out' : 'device') : 'back')); return true; };
+  device.right = out.right = () => { m.nav.focus(m.nav.indexOf('back')); return true; };
+  device.left = out.left = () => { m.nav.focus(m.nav.indexOf('delete')); return true; };
   back.left = () => {
-    const to = online.profile ? 'delete' : m.canSkipName() ? 'later' : '';
+    const to = online.profile ? (online.hasPassword === true ? 'out' : 'device') : m.canSkipName() ? 'later' : '';
     if (!to) return false;
     m.nav.focus(m.nav.indexOf(to));
     return true;
   };
-  const items = [name, save, del, later, device, back];
+  const items = [name, save, pass, pgo, del, later, device, out, notNow, back];
   useItems(m, items);
+  const at = (it) => items.indexOf(it);
   useLayoutEffect(() => {
     m.refs.profileInput = name.input.current;
-    return () => { m.refs.profileInput = null; };
+    m.refs.passInput = pass.input.current;
+    // "is this you?" has just come up: the cursor goes into the password field with it, before any key is handled
+    if (m.pf.toPass && pass.input.current) m.focusPassword();
+    return () => { m.refs.profileInput = null; m.refs.passInput = null; };
   });
+  const title = offer ? 'Keep your name' : profile ? 'Your name' : login ? 'Is this you?' : 'Choose your name';
+  let info;
+  if (offer) info = <>Without a password your name is kept on this device only. No email needed. You can also add one later, in Options.</>;
+  else if (login) info = <>This name belongs to a player with a password. Not you? Type another name.</>;
+  else if (!profile) info = <>This is your name on the leaderboards and in multiplayer. Each name can be taken once, and you can change it later in Options. No email needed. Already have a name with a password? Type it here to sign in.</>;
+  else if (hasPw) info = <>This is your name on the leaderboards and in multiplayer. No other player can have it. Sign in on any device with this name and your password. Forgot the password? Set a new one here.</>;
+  else info = <>This is your name on the leaderboards and in multiplayer. No other player can have it. It is saved on this device only: add a password to use it on other devices, and to get it back if the browser's site data is cleared.</>;
   return (
     <div className="tr-screen on tr-mp tr-profile tr-left">
       <div className="tr-side">
-        <div className="tr-head"><BackBtn onBack={m.back} /><h2>{profile ? 'Your name' : 'Choose your name'}</h2>{profile ? <span className="tr-chip y">{profile.name}</span> : null}</div>
+        <div className="tr-head"><BackBtn onBack={m.back} /><h2>{title}</h2>{profile ? <span className="tr-chip y">{profile.name}</span> : null}</div>
         <div className="tr-mp-form">
-          <div className="tr-rows" data-r="name"><Item it={name} i={0} nav={m.nav} /></div>
-          <div data-r="host"><Item it={save} i={1} nav={m.nav} /></div>
+          {offer ? null : <div className="tr-rows" data-r="name"><Item it={name} i={at(name)} nav={m.nav} /></div>}
+          {login || offer ? null : <div data-r="host"><Item it={save} i={at(save)} nav={m.nav} /></div>}
+          {profile || login ? <div className="tr-rows" data-r={offer ? 'name' : login ? 'code' : 'join'}><Item it={pass} i={at(pass)} nav={m.nav} /></div> : null}
+          {profile || login ? <div data-r={profile && !offer ? 'join' : 'host'}><Item it={pgo} i={at(pgo)} nav={m.nav} /></div> : null}
           <div className={cx('tr-mp-msg', pf.msg && pf.msgErr && 'err')} role="status">{pf.msg ? (pf.msgErr ? '⚠ ' : '') + pf.msg : ''}</div>
           <div className="tr-pf-info">
-            {profile
-              ? <>This is your name on the leaderboards and in multiplayer. No other player can have it. It is saved on this device: keep the link from "Use on another device" to get it back if the browser's site data is cleared.</>
-              : <>This is your name on the leaderboards and in multiplayer. Each name can be taken once, and you can change it later in Options. No email, no password: it is saved on this device.</>}
+            {info}
             {skip ? <> If the server can't be reached, you can play now and choose a name later.</> : null}
           </div>
           <div className="tr-pf-foot">
-            {profile ? <Item it={del} i={2} nav={m.nav} /> : null}
-            {skip ? <Item it={later} i={3} nav={m.nav} /> : null}
-            {profile ? <Item it={device} i={4} nav={m.nav} /> : null}
-            <Item it={back} i={5} nav={m.nav} />
+            {profile && !offer ? <Item it={del} i={at(del)} nav={m.nav} /> : null}
+            {skip ? <Item it={later} i={at(later)} nav={m.nav} /> : null}
+            {profile && !hasPw && !offer ? <Item it={device} i={at(device)} nav={m.nav} /> : null}
+            {profile && hasPw && !offer ? <Item it={out} i={at(out)} nav={m.nav} /> : null}
+            {offer ? <Item it={notNow} i={at(notNow)} nav={m.nav} /> : <Item it={back} i={at(back)} nav={m.nav} />}
           </div>
-          {pf.shown ? <input className="tr-input tr-pf-link" readOnly value={pf.shown} onFocus={(e) => e.target.select()} onClick={(e) => { e.stopPropagation(); /** @type {HTMLInputElement} */ (e.target).select(); try { navigator.clipboard.writeText(pf.shown); } catch (err) { /* select is enough */ } }} /> : null}
+          {pf.shown && !hasPw ? <input className="tr-input tr-pf-link" readOnly value={pf.shown} onFocus={(e) => e.target.select()} onClick={(e) => { e.stopPropagation(); /** @type {HTMLInputElement} */ (e.target).select(); try { navigator.clipboard.writeText(pf.shown); } catch (err) { /* select is enough */ } }} /> : null}
         </div>
       </div>
       <Hints list={[[['↑', '↓'], 'Select'], [['ENTER'], 'Confirm'], [['ESC'], 'Back']]} />

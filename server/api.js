@@ -6,9 +6,12 @@
 //
 //   GET    /api/status                      { ok, rulesets }
 //   POST   /api/players        { name }     create a profile        -> { id, name, token }
-//   GET    /api/me                          the caller's profile    -> { id, name, createdAt }
+//   POST   /api/login          { name, password }   sign in on this device  -> { id, name, token }
+//   GET    /api/me                          the caller's profile    -> { id, name, createdAt, hasPassword }
 //   PATCH  /api/me             { name }     rename                  -> { id, name }
 //   DELETE /api/me                          delete the profile and its laps
+//   PUT    /api/me/password    { password } set or change the password; signs every other device out -> { token }
+//   DELETE /api/me/session                  sign this device out (only a profile with a password)
 //   GET    /api/leaderboards/:trackId?class=Rookie|Amateur|Pro      -> { entries, me, total, ... }
 //   POST   /api/laps           { trackId, ruleset, carId, lapMs, ghost, appVersion }  -> { kept, lapMs, rank, total }
 //   GET    /api/laps/:id/ghost              the recording of one lap on a board
@@ -32,7 +35,8 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { connect, migrate } from './db.js';
-import { checkName, parseBlocklist } from './names.js';
+import { checkName, nameKey, parseBlocklist } from './names.js';
+import { checkPassword, hashPassword, verifyPassword } from './passwords.js';
 import { checkLap } from './lapcheck.js';
 import { createExtras, paintOf } from './extras.js';
 import { TRACK_RULES } from '../src/tracks/rules.js';
@@ -62,6 +66,9 @@ const DEFAULT_LIMITS = {
   profilesPerHour: 30, // profiles created, per address
   nameTriesPer10Min: 120, // names tried (create or rename), per address
   renamesPerHour: 5, // per profile
+  loginsPer10Min: 30, // sign-ins tried, per address (a classroom shares one)
+  loginFailsPerHour: 10, // wrong passwords, per name: what stops guessing from many addresses
+  passwordsPerHour: 5, // passwords set or changed, per profile
   lapsPerMinute: 20, // per profile; one lap takes 13 seconds or more to drive
   ghostsPerMinute: 60, // per address
   buysPerMinute: 30, // garage purchases and changes, per profile
@@ -70,6 +77,8 @@ const DEFAULT_LIMITS = {
   friendAddsPerHour: 40, // friend requests sent, per profile
   looksPerMinute: 30, // cosmetics changed, per profile
 };
+/** devices signed in to one profile at most; the one unused the longest goes */
+export const TOKENS_MAX = 20;
 /** friends and open requests one profile can have */
 export const FRIENDS_MAX = 100;
 /** players from the last races offered as friends */
@@ -295,17 +304,38 @@ export function createApi(opts = {}) {
   }
 
   // ---------------------------------------------------------------- helpers
-  /** The profile a request acts for. `required`: answer 401 without a valid token, 403 for a banned profile. */
+  /**
+   * The profile a request acts for: the one whose device token it carries. `required`: answer 401 without a valid
+   * token, 403 for a banned profile. The row also has `has_password`, and `token_hash` of the token that was sent.
+   */
   async function whoIs(req, required) {
     const m = /^Bearer ([A-Za-z0-9_-]{20,128})$/.exec(String(req.headers.authorization || ''));
-    const rows = m ? await sql`select id, name, banned, created_at from players where token_hash = ${sha256(m[1])}` : [];
+    const rows = m ? await sql`
+      select p.id, p.name, p.banned, p.created_at, p.pass_hash is not null as has_password, t.token_hash
+      from player_tokens t join players p on p.id = t.player_id where t.token_hash = ${sha256(m[1])}` : [];
     const player = rows[0] || null;
     if (!required) return player && !player.banned ? player : null;
-    if (!player) throw new HttpError(401, 'unauthorized', m ? 'This profile no longer exists.' : 'A profile is needed for this.');
+    if (!player) throw new HttpError(401, 'unauthorized', m ? 'This device is not signed in to a profile any more.' : 'A profile is needed for this.');
     if (player.banned) throw new HttpError(403, 'banned', 'This profile has been blocked.');
-    // "last seen", at most once an hour; nobody waits for it
+    // "last seen", for the profile and for this device, at most once an hour; nobody waits for it
     sql`update players set last_seen_at = now() where id = ${player.id} and last_seen_at < now() - interval '1 hour'`.catch(() => {});
+    sql`update player_tokens set last_used_at = now() where token_hash = ${player.token_hash} and last_used_at < now() - interval '1 hour'`.catch(() => {});
     return player;
+  }
+
+  /**
+   * Sign one more device in to a profile, inside `tx`: makes its token and stores the hash. A profile keeps
+   * TOKENS_MAX devices; past that the ones unused the longest are signed out. Returns the token, which is given to
+   * the device once and never stored here.
+   */
+  async function issueToken(tx, playerId) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    await tx`insert into player_tokens (token_hash, player_id) values (${sha256(token)}, ${playerId})`;
+    await tx`
+      delete from player_tokens where token_hash in (
+        select token_hash from player_tokens where player_id = ${playerId}
+        order by last_used_at desc, created_at desc offset ${TOKENS_MAX})`;
+    return token;
   }
 
   /**
@@ -490,6 +520,16 @@ export function createApi(opts = {}) {
     return new HttpError(429, 'slow_down', message || 'Too many requests. Try again in a moment.', { retryAfter: seconds }, { 'Retry-After': String(seconds) });
   }
 
+  /** Hash or check a password. When too many are being worked out already, the caller is asked to wait. */
+  async function checked(job) {
+    try {
+      return await job();
+    } catch (e) {
+      if (e && e.code === 'BUSY') throw slowDown(3, 'The server is busy. Try again in a moment.');
+      throw e;
+    }
+  }
+
   /** A name from a request body, checked; counts the try against the address. */
   function nameFrom(body, ip) {
     const wait = limiter.hit('name:' + ip, L.nameTriesPer10Min, 600000);
@@ -536,28 +576,53 @@ export function createApi(opts = {}) {
         const full = limiter.full(key, L.profilesPerHour, 3600000);
         if (full) throw slowDown(full, 'Too many new profiles from this network. Try again later.');
         const n = nameFrom(await readJson(req, 4096), ip);
-        const token = crypto.randomBytes(32).toString('base64url');
         try {
           const row = await sql.begin(async (tx) => {
-            const [r] = await tx`
-              insert into players (name, name_key, token_hash) values (${n.name}, ${n.key}, ${sha256(token)})
-              returning id, name, created_at`;
+            const [r] = await tx`insert into players (name, name_key) values (${n.name}, ${n.key}) returning id, name, created_at`;
+            r.token = await issueToken(tx, r.id);
             r.drops = await grant(tx, r.id, DROPS.welcome, 'welcome', '');
             return r;
           });
           limiter.hit(key, L.profilesPerHour, 3600000); // only a profile that was made counts
-          return [201, { id: row.id, name: row.name, createdAt: row.created_at, token, drops: row.drops }];
+          return [201, { id: row.id, name: row.name, createdAt: row.created_at, token: row.token, drops: row.drops, hasPassword: false }];
         } catch (e) {
-          if (isUniqueViolation(e)) throw new HttpError(409, 'name_taken', 'That name is taken. Pick another one.');
-          throw e;
+          if (!isUniqueViolation(e)) throw e;
+          // the game offers "is this you?" when the name's owner can sign in with a password
+          const [owner] = await sql`select pass_hash is not null as has_password from players where name_key = ${n.key}`;
+          throw new HttpError(409, 'name_taken', 'That name is taken. Pick another one.', { hasPassword: !!(owner && owner.has_password) });
         }
+      },
+    },
+    {
+      // Sign in on this device with the name and the password. The device gets a token of its own.
+      method: 'POST', re: /^\/login$/,
+      async run({ req, ip }) {
+        const wait = limiter.hit('login:' + ip, L.loginsPer10Min, 600000);
+        if (wait) throw slowDown(wait, 'Too many tries from this network. Wait a few minutes.');
+        const body = await readJson(req, 4096);
+        const key = nameKey(body && body.name);
+        const password = body && typeof body.password === 'string' ? body.password : '';
+        // one answer for a wrong password, a name nobody has and a profile without a password
+        const wrong = () => new HttpError(401, 'wrong_password', 'That name and password do not match.');
+        if (!key || !password || password.length > 512) throw wrong();
+        const fails = 'loginfail:' + key;
+        const full = limiter.full(fails, L.loginFailsPerHour, 3600000);
+        if (full) throw slowDown(full, 'Too many wrong passwords for this name. Try again later.');
+        const [p] = await sql`select id, name, banned, created_at, pass_hash, drops from players where name_key = ${key}`;
+        if (!p || !p.pass_hash || !(await checked(() => verifyPassword(password, p.pass_hash)))) {
+          limiter.hit(fails, L.loginFailsPerHour, 3600000); // only a wrong one counts
+          throw wrong();
+        }
+        if (p.banned) throw new HttpError(403, 'banned', 'This profile has been blocked.');
+        const token = await sql.begin((tx) => issueToken(tx, p.id));
+        return [200, { id: p.id, name: p.name, createdAt: p.created_at, token, drops: p.drops, hasPassword: true }];
       },
     },
     {
       method: 'GET', re: /^\/me$/,
       async run({ req }) {
         const p = await whoIs(req, true);
-        return [200, { id: p.id, name: p.name, createdAt: p.created_at, drops: await balanceOf(sql, p.id) }];
+        return [200, { id: p.id, name: p.name, createdAt: p.created_at, drops: await balanceOf(sql, p.id), hasPassword: p.has_password }];
       },
     },
     {
@@ -583,6 +648,39 @@ export function createApi(opts = {}) {
       async run({ req }) {
         const p = await whoIs(req, true);
         await sql`delete from players where id = ${p.id}`; // the laps go with it (on delete cascade)
+        return [204];
+      },
+    },
+    {
+      // Set the password, or change it. The token is enough: a player who forgot the password sets a new one on a
+      // device that is still signed in. Every other device is signed out, and so is any device link handed out
+      // before; this device gets a new token.
+      method: 'PUT', re: /^\/me\/password$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        const key = 'pass:' + p.id;
+        const full = limiter.full(key, L.passwordsPerHour, 3600000);
+        if (full) throw slowDown(full, 'You changed your password a few times already. Try again later.');
+        const body = await readJson(req, 4096);
+        const c = checkPassword(body && body.password, { name: p.name });
+        if (c.ok === false) throw new HttpError(400, 'bad_password', c.message, { reason: c.reason });
+        const hash = await checked(() => hashPassword(c.password));
+        const token = await sql.begin(async (tx) => {
+          await tx`update players set pass_hash = ${hash} where id = ${p.id}`;
+          await tx`delete from player_tokens where player_id = ${p.id}`;
+          return issueToken(tx, p.id);
+        });
+        limiter.hit(key, L.passwordsPerHour, 3600000); // only a password that was saved counts
+        return [200, { token, hasPassword: true }];
+      },
+    },
+    {
+      // Sign this device out. Refused for a profile without a password: nothing could open it again.
+      method: 'DELETE', re: /^\/me\/session$/,
+      async run({ req }) {
+        const p = await whoIs(req, true);
+        if (!p.has_password) throw new HttpError(409, 'no_password', 'Add a password first, so you can sign in again.');
+        await sql`delete from player_tokens where token_hash = ${p.token_hash}`;
         return [204];
       },
     },
@@ -1035,7 +1133,9 @@ export function createApi(opts = {}) {
   /** The profile behind a token, for a player joining a multiplayer room: { id, name }, or null. */
   async function authenticate(token) {
     if (!ready || typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(token)) return null;
-    const [r] = await sql`select id, name from players where token_hash = ${sha256(token)} and not banned`;
+    const [r] = await sql`
+      select p.id, p.name from player_tokens t join players p on p.id = t.player_id
+      where t.token_hash = ${sha256(token)} and not p.banned`;
     return r ? { id: r.id, name: r.name, tag: await extras.tagOf(r.id) } : null;
   }
 
