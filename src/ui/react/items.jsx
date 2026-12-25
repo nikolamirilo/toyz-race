@@ -69,11 +69,16 @@ export function makeKit({ sound, bump }) {
     /**
      * Text input row. Enter focuses the field; Enter/Esc/Up/Down leave it (see the menu's key handler).
      * live: write the cleaned value back while typing. onSubmit: Enter inside the field calls it.
+     * secret: a password row: `{ shown: () => boolean, toggle: () => void }`. The text is dots until the player
+     * presses Show (or left / right on the row). autoComplete: what the browser may fill in ('off' by default).
      */
-    text(id, label, { get, set, maxLength = 12, live = false, onSubmit = null, cls = '', placeholder = '', capitalize = '', enterHint = 'done' }) {
+    text(id, label, { get, set, maxLength = 12, live = false, onSubmit = null, cls = '', placeholder = '', capitalize = '', enterHint = 'done', secret = null, autoComplete = 'off', hidden = false }) {
       const input = { current: null };
+      const flip = secret ? () => { secret.toggle(); bump(); sound('ui-move'); return true; } : undefined;
       return {
-        kind: 'text', id, label, get, set, maxLength, live, onSubmit, cls, placeholder, capitalize, enterHint, input,
+        kind: 'text', id, label, get, set, maxLength, live, onSubmit, cls, placeholder, capitalize, enterHint, input, secret, autoComplete, hidden, flip,
+        left: flip,
+        right: flip,
         enter() {
           if (!input.current) return;
           input.current.focus();
@@ -170,33 +175,42 @@ export function TextRow({ it, nav, i }) {
     el._ttSubmit = it.onSubmit || undefined;
     if (document.activeElement !== el) el.value = it.get();
   });
+  const dots = !!it.secret && !it.secret.shown();
+  const field = (
+    <input
+      ref={it.input}
+      className={cx('tr-input', it.cls)}
+      type={dots ? 'password' : 'text'}
+      inputMode="text"
+      spellCheck={false}
+      autoComplete={it.autoComplete || 'off'}
+      autoCorrect="off"
+      autoCapitalize={it.secret ? 'none' : it.capitalize || (it.live ? 'characters' : 'words')}
+      enterKeyHint={it.enterHint}
+      maxLength={it.maxLength}
+      placeholder={it.placeholder || undefined}
+      defaultValue={it.get()}
+      onInput={(e) => {
+        const el = e.currentTarget;
+        it.set(el.value);
+        if (it.live && el.value !== it.get()) el.value = it.get();
+      }}
+      onBlur={(e) => {
+        const el = e.currentTarget;
+        it.set(el.value);
+        el.value = it.get();
+      }}
+    />
+  );
   return (
-    <div className={cx('tr-row tr-row-in', b.focused && 'tr-focus')} onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
+    <div className={cx('tr-row tr-row-in', b.focused && 'tr-focus')} style={it.hidden ? { display: 'none' } : undefined} onMouseEnter={b.onMouseEnter} onClick={b.onClick}>
       <span className="tr-row-l">{it.label}</span>
-      <input
-        ref={it.input}
-        className={cx('tr-input', it.cls)}
-        type="text"
-        inputMode="text"
-        spellCheck={false}
-        autoComplete="off"
-        autoCorrect="off"
-        autoCapitalize={it.capitalize || (it.live ? 'characters' : 'words')}
-        enterKeyHint={it.enterHint}
-        maxLength={it.maxLength}
-        placeholder={it.placeholder || undefined}
-        defaultValue={it.get()}
-        onInput={(e) => {
-          const el = e.currentTarget;
-          it.set(el.value);
-          if (it.live && el.value !== it.get()) el.value = it.get();
-        }}
-        onBlur={(e) => {
-          const el = e.currentTarget;
-          it.set(el.value);
-          el.value = it.get();
-        }}
-      />
+      {it.secret ? (
+        <span className="tr-secret">
+          {field}
+          <i className="tr-eye" role="button" aria-label={dots ? 'Show the password' : 'Hide the password'} onClick={(e) => { e.stopPropagation(); it.flip(); }}>{dots ? 'Show' : 'Hide'}</i>
+        </span>
+      ) : field}
     </div>
   );
 }

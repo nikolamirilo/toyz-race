@@ -14,10 +14,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { checkName, parseBlocklist } from './names.js';
+import { checkName, nameKey, parseBlocklist } from './names.js';
+import { checkPassword, hashPassword, verifyPassword, PASSWORD_MIN, PASSWORD_MAX } from './passwords.js';
 import { checkLap, BOOST_TOP, LAP_FLOOR } from './lapcheck.js';
 import { connect, migrate } from './db.js';
-import { createApi, apiDisabled, BOARD_SIZE } from './api.js';
+import { createApi, apiDisabled, BOARD_SIZE, TOKENS_MAX } from './api.js';
 import { createStandaloneServer } from './standalone.js';
 import { attachRelay } from './relay.js';
 import WebSocket from 'ws';
@@ -124,6 +125,50 @@ await test('refuses short, long, odd, mixed-alphabet, reserved and rude names', 
   assert.equal(reason('sh1t head'), 'blocked');
   assert.equal(reason('Bass'), 'ok');
   assert.equal(reason('Grumpy', { extraBlocked: parseBlocklist('Grumpy, x') }), 'blocked');
+});
+
+console.log('\nPasswords');
+await test('a new password has to be long enough and not one everybody tries first', () => {
+  const reason = (pw, o) => { const r = checkPassword(pw, o); return r.ok ? 'ok' : r.reason; };
+  assert.equal(reason('tiger-4821'), 'ok');
+  assert.equal(reason('Šećer i so'), 'ok');
+  assert.equal(reason('x'.repeat(PASSWORD_MIN)), 'common'); // one letter, over and over
+  assert.equal(reason('ab1'.repeat(2)), 'ok');
+  assert.equal(reason('x1'.repeat(PASSWORD_MIN)), 'common'); // two characters taking turns
+  assert.equal(reason('abcde'), 'short');
+  assert.equal(reason('a'.repeat(PASSWORD_MAX) + 'bc'), 'long');
+  assert.equal(reason(''), 'missing');
+  assert.equal(reason(undefined), 'missing');
+  assert.equal(reason(123456), 'missing');
+  for (const pw of ['123456', 'password', 'PASSWORD', 'Qwerty123', 'pass word', 'i-love-you']) assert.equal(reason(pw), 'common', pw);
+  assert.equal(reason('Speedy Kid', { name: 'speedy kid' }), 'name');
+  assert.equal(reason('speedy_kid', { name: 'Speedy Kid' }), 'name');
+  assert.equal(reason('speedy kid 7', { name: 'Speedy Kid' }), 'ok');
+  assert.equal(reason('tab\there!'), 'chars');
+});
+await test('a password is stored as a salted scrypt hash and checked against it', async () => {
+  const a = await hashPassword('tiger-4821');
+  const b = await hashPassword('tiger-4821');
+  assert.match(a, /^scrypt\$15\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(a, b); // a salt of its own each time
+  assert.ok(!a.includes('tiger'));
+  assert.deepEqual([await verifyPassword('tiger-4821', a), await verifyPassword('tiger-4821', b)], [true, true]);
+  assert.deepEqual([await verifyPassword('tiger-4822', a), await verifyPassword('Tiger-4821', a), await verifyPassword('', a)], [false, false, false]);
+  // the same letter as one code point or as a letter and an accent is one password
+  const c = await hashPassword('caf\u00e9-4821');
+  assert.equal(await verifyPassword('cafe\u0301-4821', c), true);
+  // a text that is not a hash, or one asking for an absurd cost, matches nothing
+  for (const junk of ['', 'tiger-4821', null, 'scrypt$30$8$1$' + 'a'.repeat(22) + '$' + 'b'.repeat(43), 'md5$abc']) assert.equal(await verifyPassword('tiger-4821', junk), false);
+  // many at once: they wait their turn, and past the queue the caller is told the server is busy
+  const all = await Promise.allSettled(Array.from({ length: 40 }, () => verifyPassword('tiger-4821', a)));
+  assert.ok(all.some((r) => r.status === 'rejected' && r.reason.code === 'BUSY'));
+  assert.ok(all.filter((r) => r.status === 'fulfilled').every((r) => r.value === true));
+  assert.equal(await verifyPassword('tiger-4821', a), true); // and afterwards it works again
+});
+await test('the name a player signs in with is read like the name that was given out', () => {
+  assert.equal(nameKey(' A_n.a '), checkName('Ana').key);
+  assert.equal(nameKey('SPEEDY  kid'), 'speedykid');
+  for (const bad of ['', 'x', 'thirteenchars', 5, null, 'a'.repeat(500)]) assert.equal(nameKey(bad), '', String(bad).slice(0, 20));
 });
 
 console.log('\nTrack rules');
@@ -328,9 +373,9 @@ if (!DB_URL) {
     const tables = (await sql`select table_name from information_schema.tables where table_schema = ${schema} order by 1`).map((r) => r.table_name);
     assert.deepEqual(tables, ['achievements', 'car_mastery', 'challenge_days', 'collection', 'crew_invites', 'crew_members', 'crew_scores', 'crews', 'cup_results',
       'drop_events', 'event_results', 'friend_links', 'garage', 'ghost_challenge_wins', 'ghost_challenges', 'lap_records', 'match_entries', 'matches',
-      'player_saves', 'player_stats', 'players', 'ranked', 'rivals', 'schema_migrations', 'season_progress', 'xp_events']);
+      'player_saves', 'player_stats', 'player_tokens', 'players', 'ranked', 'rivals', 'schema_migrations', 'season_progress', 'xp_events']);
     assert.deepEqual(await migrate(sql), []);
-    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 8);
+    assert.equal((await sql`select count(*)::int as n from schema_migrations`)[0].n, 9);
   });
 
   let ana, bo;
@@ -345,10 +390,12 @@ if (!DB_URL) {
     ana = await newPlayer('Ana');
     assert.match(ana.id, /^[0-9a-f-]{36}$/);
     assert.match(ana.token, /^[A-Za-z0-9_-]{43}$/);
-    const [row] = await sql`select name, name_key, token_hash from players where id = ${ana.id}`;
-    assert.equal(row.name_key, 'ana');
-    assert.equal(Buffer.from(row.token_hash).toString('hex'), crypto.createHash('sha256').update(ana.token).digest('hex'));
-    assert.ok(!JSON.stringify(row).includes(ana.token));
+    const [row] = await sql`select name, name_key, pass_hash from players where id = ${ana.id}`;
+    assert.deepEqual([row.name_key, row.pass_hash, ana.hasPassword], ['ana', null, false]);
+    const devices = await sql`select token_hash from player_tokens where player_id = ${ana.id}`;
+    assert.equal(devices.length, 1);
+    assert.equal(Buffer.from(devices[0].token_hash).toString('hex'), crypto.createHash('sha256').update(ana.token).digest('hex'));
+    assert.ok(!JSON.stringify([row, devices]).includes(ana.token));
   });
   await test('names are unique, ignoring case and separators', async () => {
     for (const name of ['ana', 'ANA', 'A_na', 'a.n.a']) {
@@ -382,6 +429,118 @@ if (!DB_URL) {
     // changing only the case of one's own name is fine
     assert.equal((await call('PATCH', '/api/me', { token: bo.token, body: { name: 'BOBO' } })).body.name, 'BOBO');
     assert.equal((await call('GET', '/api/me', { token: bo.token })).body.name, 'BOBO');
+  });
+  await test('a profile gets a password, and the name and the password sign in on another device', async () => {
+    const pia = await newPlayer('Pia Pass');
+    const me = (token) => call('GET', '/api/me', { token });
+    assert.equal((await me(pia.token)).body.hasPassword, false);
+    // a taken name says whether its owner can sign in
+    assert.equal((await call('POST', '/api/players', { body: { name: 'pia pass' } })).body.hasPassword, false);
+    // no password yet: nothing signs in, and the device cannot be signed out (nothing could open the profile again)
+    assert.deepEqual([(await call('POST', '/api/login', { body: { name: 'Pia Pass', password: 'tiger-4821' } })).status], [401]);
+    const stay = await call('DELETE', '/api/me/session', { token: pia.token });
+    assert.deepEqual([stay.status, stay.body.error], [409, 'no_password']);
+    // setting one: it needs the profile, and a password worth the name
+    assert.equal((await call('PUT', '/api/me/password', { body: { password: 'tiger-4821' } })).status, 401);
+    for (const [password, reason] of [['abc', 'short'], ['123456', 'common'], ['pia-pass', 'name'], [undefined, 'missing']]) {
+      const r = await call('PUT', '/api/me/password', { token: pia.token, body: { password } });
+      assert.deepEqual([r.status, r.body.error, r.body.reason], [400, 'bad_password', reason], String(password));
+    }
+    const set = await call('PUT', '/api/me/password', { token: pia.token, body: { password: 'tiger-4821' } });
+    assert.deepEqual([set.status, set.body.hasPassword], [200, true]);
+    assert.match(set.body.token, /^[A-Za-z0-9_-]{43}$/);
+    // this device got a new token; the one from before (and any device link made with it) is signed out
+    assert.notEqual(set.body.token, pia.token);
+    assert.equal((await me(pia.token)).status, 401);
+    assert.deepEqual([(await me(set.body.token)).body.id, (await me(set.body.token)).body.hasPassword], [pia.id, true]);
+    const [row] = await sql`select pass_hash from players where id = ${pia.id}`;
+    assert.match(row.pass_hash, /^scrypt\$/);
+    assert.ok(!row.pass_hash.includes('tiger'));
+    assert.equal((await call('POST', '/api/players', { body: { name: 'PIA_PASS' } })).body.hasPassword, true);
+    // signing in: the wrong password, a name nobody has and a profile without a password all get the same answer
+    for (const body of [{ name: 'Pia Pass', password: 'tiger-4822' }, { name: 'Nobody Here', password: 'tiger-4821' }, { name: 'Ana', password: 'tiger-4821' }, { name: 'Pia Pass' }, {}, { name: 5, password: 5 }]) {
+      const r = await call('POST', '/api/login', { body });
+      assert.deepEqual([r.status, r.body.error], [401, 'wrong_password'], JSON.stringify(body));
+    }
+    // the right one, with the name in any spelling the server reads as the same name
+    const tv = await call('POST', '/api/login', { body: { name: ' pia_pass ', password: 'tiger-4821' } });
+    assert.deepEqual([tv.status, tv.body.id, tv.body.name, tv.body.hasPassword, tv.body.drops], [200, pia.id, 'Pia Pass', true, DROPS.welcome]);
+    assert.notEqual(tv.body.token, set.body.token);
+    // two devices now, each with a token of its own; the relay knows both
+    assert.deepEqual([(await me(tv.body.token)).status, (await me(set.body.token)).status], [200, 200]);
+    assert.equal((await S.api.authenticate(tv.body.token)).id, pia.id);
+    assert.equal((await sql`select count(*)::int as n from player_tokens where player_id = ${pia.id}`)[0].n, 2);
+    // signing one device out leaves the other
+    assert.equal((await call('DELETE', '/api/me/session', { token: tv.body.token })).status, 204);
+    assert.deepEqual([(await me(tv.body.token)).status, (await me(set.body.token)).status], [401, 200]);
+    assert.equal(await S.api.authenticate(tv.body.token), null);
+    // a new password, set without the old one on a device that is signed in: every other device has to sign in again
+    const phone = (await call('POST', '/api/login', { body: { name: 'Pia Pass', password: 'tiger-4821' } })).body;
+    const changed = await call('PUT', '/api/me/password', { token: set.body.token, body: { password: 'otter 7734' } });
+    assert.equal(changed.status, 200);
+    assert.deepEqual([(await me(phone.token)).status, (await me(set.body.token)).status, (await me(changed.body.token)).status], [401, 401, 200]);
+    assert.equal((await call('POST', '/api/login', { body: { name: 'Pia Pass', password: 'tiger-4821' } })).status, 401);
+    assert.equal((await call('POST', '/api/login', { body: { name: 'Pia Pass', password: 'otter 7734' } })).status, 200);
+    // a renamed profile signs in under its new name, with the same password
+    assert.equal((await call('PATCH', '/api/me', { token: changed.body.token, body: { name: 'Pia Two' } })).status, 200);
+    assert.equal((await call('POST', '/api/login', { body: { name: 'Pia Pass', password: 'otter 7734' } })).status, 401);
+    assert.equal((await call('POST', '/api/login', { body: { name: 'pia two', password: 'otter 7734' } })).status, 200);
+    // a blocked profile does not sign in
+    await sql`update players set banned = true where id = ${pia.id}`;
+    const blocked = await call('POST', '/api/login', { body: { name: 'Pia Two', password: 'otter 7734' } });
+    assert.deepEqual([blocked.status, blocked.body.error], [403, 'banned']);
+    await sql`update players set banned = false where id = ${pia.id}`;
+    // deleting the profile signs every device out and frees the name
+    assert.equal((await call('DELETE', '/api/me', { token: changed.body.token })).status, 204);
+    assert.equal((await sql`select count(*)::int as n from player_tokens where player_id = ${pia.id}`)[0].n, 0);
+    assert.equal((await call('POST', '/api/login', { body: { name: 'Pia Two', password: 'otter 7734' } })).status, 401);
+  });
+  await test('profiles made before passwords come through the migration signed in, each with its token', async () => {
+    // a database as an older server left it: migrations 001 to 008, and two profiles with the one token each had
+    const before = 'toyz_test_old_' + crypto.randomBytes(5).toString('hex');
+    await admin.unsafe(`create schema ${before}`);
+    const old = connect(DB_URL, { max: 2, connection: { search_path: before } });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toyz-migrations-'));
+    const all = path.join(path.dirname(new URL(import.meta.url).pathname), 'migrations');
+    try {
+      for (const f of fs.readdirSync(all).filter((f) => /^00[1-8]_/.test(f))) fs.copyFileSync(path.join(all, f), path.join(dir, f));
+      assert.equal((await migrate(old, { dir })).length, 8);
+      const hash = (t) => crypto.createHash('sha256').update(t).digest();
+      const tokens = { Oldtimer: crypto.randomBytes(32).toString('base64url'), Veteran: crypto.randomBytes(32).toString('base64url') };
+      const ids = {};
+      for (const [name, token] of Object.entries(tokens)) {
+        [{ id: ids[name] }] = await old`
+          insert into players (name, name_key, token_hash, drops, created_at, last_seen_at)
+          values (${name}, ${name.toLowerCase()}, ${hash(token)}, 420, now() - interval '9 days', now() - interval '2 days') returning id`;
+      }
+      // the new server starts on it
+      assert.deepEqual(await migrate(old), ['009_passwords.sql']);
+      const api = createApi({ sql: old, log: quiet });
+      assert.equal(await api.start({ wait: 5000 }), true);
+      for (const [name, token] of Object.entries(tokens)) assert.deepEqual(await api.authenticate(token), { id: ids[name], name, tag: null });
+      const rows = await old`select p.name, p.drops, p.pass_hash, t.created_at = p.created_at as born, t.last_used_at = p.last_seen_at as seen from players p join player_tokens t on t.player_id = p.id order by p.name`;
+      assert.deepEqual(rows.map((r) => [r.name, r.drops, r.pass_hash, r.born, r.seen]), [['Oldtimer', 420, null, true, true], ['Veteran', 420, null, true, true]]);
+      assert.equal((await old`select count(*)::int as n from information_schema.columns where table_schema = ${before} and table_name = 'players' and column_name = 'token_hash'`)[0].n, 0);
+      await api.close();
+    } finally {
+      await old.end({ timeout: 5 });
+      await admin.unsafe(`drop schema ${before} cascade`);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  await test('a device link made by hand lets a player back in who lost the password and every device', async () => {
+    // the statement from docs/DATABASE.md for a player who lost the password and every device
+    const lost = await newPlayer('Lost Pass');
+    const pw = await call('PUT', '/api/me/password', { token: lost.token, body: { password: 'gone-and-forgotten' } });
+    assert.equal((await call('DELETE', '/api/me/session', { token: pw.body.token })).status, 204);
+    await sql.unsafe("insert into player_tokens (token_hash, player_id) select sha256('a-long-secret-made-by-hand-0001'::bytea), id from players where name = 'Lost Pass'");
+    const back = await call('GET', '/api/me', { token: 'a-long-secret-made-by-hand-0001' });
+    assert.deepEqual([back.status, back.body.id], [200, lost.id]);
+    // back in, the player sets a new password, which ends the hand-made link
+    const fresh = await call('PUT', '/api/me/password', { token: 'a-long-secret-made-by-hand-0001', body: { password: 'remembered-this-time' } });
+    assert.equal(fresh.status, 200);
+    assert.equal((await call('GET', '/api/me', { token: 'a-long-secret-made-by-hand-0001' })).status, 401);
+    assert.equal((await call('POST', '/api/login', { body: { name: 'Lost Pass', password: 'remembered-this-time' } })).status, 200);
   });
   await test('unknown paths and methods answer in JSON', async () => {
     const a = await call('GET', '/api/nope');
@@ -453,7 +612,7 @@ if (!DB_URL) {
     // 11 more players on the kitchen board, straight into the table
     const ids = [];
     for (let i = 0; i < 11; i++) {
-      const [p] = await sql`insert into players (name, name_key, token_hash) values (${'Racer' + i}, ${'racer' + i}, ${crypto.randomBytes(32)}) returning id`;
+      const [p] = await sql`insert into players (name, name_key) values (${'Racer' + i}, ${'racer' + i}) returning id`;
       ids.push(p.id);
       await sql`insert into lap_records (player_id, track_id, ruleset, car_id, car_class, lap_ms) values (${p.id}, 'kitchen', ${TRACK_RULES.kitchen.ruleset}, 'needlenine', 'Pro', ${16000 + i * 100})`;
     }
@@ -535,6 +694,54 @@ if (!DB_URL) {
       assert.equal((await T.call('POST', '/api/players', { body: { name: 'Proxy1' }, ...from('198.51.100.1') })).status, 201);
       assert.equal((await T.call('POST', '/api/players', { body: { name: 'Proxy2' }, ...from('198.51.100.2') })).status, 201);
       assert.equal((await T.call('POST', '/api/players', { body: { name: 'Proxy3' }, ...from('198.51.100.1') })).status, 429);
+    } finally { await T.stop(); }
+  });
+  await test('wrong passwords are counted per name and sign-in tries per address', async () => {
+    const T = await startApi({ limits: { loginFailsPerHour: 3, loginsPer10Min: 8, passwordsPerHour: 2 } });
+    try {
+      const mk = async (name, password) => {
+        const p = (await T.call('POST', '/api/players', { body: { name } })).body;
+        const r = await T.call('PUT', '/api/me/password', { token: p.token, body: { password } });
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        return { ...p, token: r.body.token };
+      };
+      const login = (name, password) => T.call('POST', '/api/login', { body: { name, password } });
+      const guess = await mk('Guess Me', 'tiger-4821');
+      const other = await mk('Other One', 'otter-7734');
+      // a right password in between does not use up the allowance
+      assert.equal((await login('Guess Me', 'tiger-4821')).status, 200);
+      for (let i = 0; i < 3; i++) assert.equal((await login('guess me', 'wrong-' + i)).status, 401);
+      // after three wrong ones the name takes no more tries for a while, not even the right password
+      const shut = await login('Guess Me', 'tiger-4821');
+      assert.deepEqual([shut.status, shut.body.error], [429, 'slow_down']);
+      assert.ok(Number(shut.headers.get('retry-after')) >= 1);
+      // other names are not touched, and a device that is signed in keeps working
+      assert.equal((await login('Other One', 'otter-7734')).status, 200);
+      assert.equal((await T.call('GET', '/api/me', { token: guess.token })).status, 200);
+      // every try counts for the address, right or wrong: that was six, the eighth is the last one
+      assert.equal((await login('Other One', 'otter-7734')).status, 200);
+      assert.equal((await login('Other One', 'otter-7734')).status, 200);
+      const ninth = await login('Other One', 'otter-7734');
+      assert.deepEqual([ninth.status, ninth.body.error], [429, 'slow_down']);
+      // a password is changed a few times an hour at most; one that was refused does not count
+      assert.equal((await T.call('PUT', '/api/me/password', { token: other.token, body: { password: '123456' } })).status, 400);
+      const second = await T.call('PUT', '/api/me/password', { token: other.token, body: { password: 'otter-7735' } });
+      assert.equal(second.status, 200);
+      assert.equal((await T.call('PUT', '/api/me/password', { token: second.body.token, body: { password: 'otter-7736' } })).status, 429);
+    } finally { await T.stop(); }
+  });
+  await test('a profile keeps a limited number of devices signed in: the one unused the longest goes', async () => {
+    const T = await startApi({ limits: { loginsPer10Min: 1000 } });
+    try {
+      const p = (await T.call('POST', '/api/players', { body: { name: 'Many Homes' } })).body;
+      const first = (await T.call('PUT', '/api/me/password', { token: p.token, body: { password: 'tiger-4821' } })).body.token;
+      // this device was used long ago, the others just now
+      await sql`update player_tokens set last_used_at = now() - interval '30 days' where player_id = ${p.id}`;
+      const tokens = [];
+      for (let i = 0; i < TOKENS_MAX; i++) tokens.push((await T.call('POST', '/api/login', { body: { name: 'Many Homes', password: 'tiger-4821' } })).body.token);
+      assert.equal((await sql`select count(*)::int as n from player_tokens where player_id = ${p.id}`)[0].n, TOKENS_MAX);
+      assert.equal((await T.call('GET', '/api/me', { token: first })).status, 401);
+      for (const t of [tokens[0], tokens[TOKENS_MAX - 1]]) assert.equal((await T.call('GET', '/api/me', { token: t })).status, 200);
     } finally { await T.stop(); }
   });
   // ---- oil drops, the garage, cloud saves and the match history
@@ -1442,6 +1649,124 @@ if (!DB_URL) {
       // the cloud save
       assert.equal((await on.pushSave({ v: 1, races: 9 })).ok, true);
       assert.deepEqual((await other.pullSave()).progress, { v: 1, races: 9 });
+    });
+    await test('client: a password, signing in on another device, a new password and signing out', async () => {
+      const home = device();
+      const on = client(home);
+      assert.equal(on.hasPassword, null); // no profile
+      assert.equal((await on.createProfile('Keeper')).ok, true);
+      assert.equal(on.hasPassword, false);
+      assert.equal((await on.buy('pipsqueak', 'spoiler', 'lip')).ok, true);
+      // without a password the device cannot be signed out: nothing could open the profile again
+      const stuck = await on.signOut();
+      assert.deepEqual([stuck.ok, stuck.error, on.profile.name], [false, 'no_password', 'Keeper']);
+      // a device link handed out before the password
+      const linked = client(device());
+      assert.equal((await linked.useLink(on.deviceLink('https://game.example/').split('#profile=')[1])).ok, true);
+      const easy = await on.setPassword('123456');
+      assert.deepEqual([easy.ok, easy.error, easy.reason, on.hasPassword], [false, 'bad_password', 'common', false]);
+      const before = on.authToken;
+      const set = await on.setPassword('tiger-4821');
+      assert.deepEqual([set.ok, set.changed, on.hasPassword, on.profile.name], [true, false, true, 'Keeper']);
+      assert.notEqual(on.authToken, before);
+      // kept on the device, so a restart knows it and stays signed in
+      const again = client(home);
+      assert.deepEqual([again.hasPassword, again.authToken], [true, on.authToken]);
+      await again.start();
+      assert.equal(again.profile.name, 'Keeper');
+      // the password ended the link: that device is signed out the next time it asks
+      await linked.start();
+      assert.equal(linked.profile, null);
+      // another device: the name is taken, and the game hears that its owner can sign in
+      const away = device();
+      const tv = client(away);
+      const taken = await tv.createProfile('keeper');
+      assert.deepEqual([taken.ok, taken.error, taken.hasPassword, tv.profile], [false, 'name_taken', true, null]);
+      const free = await tv.createProfile('Ana'); // a name without a password is simply taken
+      assert.deepEqual([free.error, free.hasPassword], ['name_taken', false]);
+      const wrong = await tv.login('Keeper', 'tiger-4822');
+      assert.deepEqual([wrong.ok, wrong.error, tv.profile], [false, 'wrong_password', null]);
+      const inn = await tv.login('keeper', 'tiger-4821');
+      assert.deepEqual([inn.ok, inn.profile, tv.hasPassword], [true, on.profile, true]);
+      // the profile came along: its drops and its garage
+      assert.equal(tv.drops, on.drops);
+      await until(() => tv.carGarage('pipsqueak').owned.spoiler.includes('lip'), 'the garage on the other device');
+      assert.notEqual(tv.authToken, on.authToken);
+      assert.equal(JSON.parse(away.data.get(ONLINE_KEYS.player)).pw, true);
+      assert.ok(!JSON.stringify([...away.data.values()]).includes('tiger-4821')); // the password itself is never kept
+      // a device that has a profile does not sign in to another one
+      assert.equal((await tv.login('Keeper', 'tiger-4821')).error, 'exists');
+      // both devices work side by side
+      await on.start();
+      assert.equal(on.profile.name, 'Keeper');
+      // a new password from one device (the old one is not asked for): the other is signed out
+      const changed = await tv.setPassword('otter-7734');
+      assert.deepEqual([changed.ok, changed.changed], [true, true]);
+      await on.start();
+      assert.deepEqual([on.profile, home.data.has(ONLINE_KEYS.player)], [null, false]);
+      assert.equal((await on.login('Keeper', 'tiger-4821')).error, 'wrong_password');
+      assert.equal((await on.login('Keeper', 'otter-7734')).ok, true);
+      // signing out here leaves the profile on the server and on the other device
+      on.submitLap(lapOf(stretch(honest.garden, 1.2)));
+      assert.equal((await on.signOut()).ok, true);
+      assert.deepEqual([on.profile, on.pending(), home.data.has(ONLINE_KEYS.player)], [null, 0, false]);
+      await tv.start();
+      assert.equal(tv.profile.name, 'Keeper');
+      assert.equal((await sql`select count(*)::int as n from player_tokens where player_id = ${tv.profile.id}`)[0].n, 1);
+      assert.equal((await tv.deleteProfile()).ok, true);
+    });
+    await test('client: requests on their way while the password is saved do not sign the device out', async () => {
+      // a new password gives the device a new token; the garage, a save or a lap can still be travelling with the old one
+      const d = device();
+      const plain = d.fetch;
+      const gates = [];
+      const gate = (method, path, when) => {
+        const g = { method, path, when, release: () => {}, there: null, arrived: () => {}, open: null };
+        g.open = new Promise((r) => { g.release = () => r(); });
+        g.there = new Promise((r) => { g.arrived = () => r(); });
+        gates.push(g);
+        return g;
+      };
+      d.fetch = (url, init) => {
+        const g = gates.find((x) => x.method === init.method && String(url).endsWith(x.path));
+        if (!g) return plain(url, init);
+        gates.splice(gates.indexOf(g), 1);
+        if (g.when === 'send') return g.open.then(() => plain(url, init)); // reaches the server late
+        const answer = plain(url, init); // reaches the server now; its answer is late
+        answer.then(g.arrived, g.arrived);
+        return g.open.then(() => answer);
+      };
+      const on = client(d);
+      assert.equal((await on.createProfile('Juggler')).ok, true);
+      await on.start();
+      // 1. sent with the old token, at the server after the password: answered "not signed in", asked again
+      const late = gate('GET', '/api/me', 'send');
+      const asking = on.start();
+      const before = on.authToken;
+      assert.equal((await on.setPassword('tiger-4821')).ok, true);
+      assert.notEqual(on.authToken, before);
+      late.release();
+      await asking;
+      assert.deepEqual([on.profile && on.profile.name, on.hasPassword, d.data.has(ONLINE_KEYS.player)], ['Juggler', true, true]);
+      // 2. the server has changed the password, its answer with the new token is still on its way, and another
+      // request is refused in between: it waits for the new token
+      const slow = gate('PUT', '/api/me/password', 'answer');
+      const setting = on.setPassword('otter-7734');
+      await slow.there;
+      const between = on.start();
+      await new Promise((r) => setTimeout(r, 150)); // the refusal is back; the new token is not
+      assert.equal(on.profile.name, 'Juggler');
+      slow.release();
+      assert.deepEqual(await setting, { ok: true, changed: true });
+      await between;
+      assert.deepEqual([on.profile && on.profile.name, d.data.has(ONLINE_KEYS.player)], ['Juggler', true]);
+      assert.equal((await on.pushSave({ v: 1, races: 2 })).ok, true); // and the device goes on working
+      // a device that really was signed out still hears it: another device sets a new password
+      const other = client(device());
+      assert.equal((await other.login('Juggler', 'otter-7734')).ok, true);
+      assert.equal((await other.setPassword('heron-2290')).ok, true);
+      await on.start();
+      assert.deepEqual([on.profile, d.data.has(ONLINE_KEYS.player)], [null, false]);
     });
     await test('client: a server without a database turns the online features off quietly', async () => {
       const server = http.createServer((req, res) => { if (!apiDisabled(req, res)) res.writeHead(404).end(); });

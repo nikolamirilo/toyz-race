@@ -1,8 +1,8 @@
 # Toyz Race — database
 
-Status: all four phases are built: player profiles, Time Trial leaderboards with shared ghosts, multiplayer match
-history, the cloud save with a device link, and the garage with oil drops. [Running it](#running-it) says how to
-switch it on.
+Status: all of it is built: player profiles with an optional password, Time Trial leaderboards with shared ghosts,
+multiplayer match history, the cloud save with a device link, and the garage with oil drops.
+[Running it](#running-it) says how to switch it on.
 
 Without a database, progress lives in the browser's `localStorage`, rooms live in the relay's memory, and a
 multiplayer result is gone once the results screen closes. This document says where a database earns its place,
@@ -68,7 +68,18 @@ update players set drops = drops + 100 where name = 'Somebody';
 -- where a player's drops came from
 select reason, sum(amount), count(*) from drop_events
   where player_id = (select id from players where name = 'Somebody') group by reason;
+-- sign a profile out on every device. With a password the player signs in again; without one the profile is
+-- closed to everybody until you make a link as below
+delete from player_tokens where player_id = (select id from players where name = 'Somebody');
+-- let a player back in who lost the password and every device: make a device link by hand. Put your own secret
+-- of 20 to 128 letters and digits in place of the one here, and send the player https://<game>/#profile=<secret>.
+-- The link works until they set a new password, which they should do at once (Options, Driver name)
+insert into player_tokens (token_hash, player_id)
+  select sha256('PUT-A-LONG-RANDOM-SECRET-HERE'::bytea), id from players where name = 'Somebody';
 ```
+
+There is no email, so the game cannot reset a forgotten password by itself. A player who still has a device signed
+in sets a new password there, without the old one. The statement above is for the player who has neither.
 
 ## Contents
 
@@ -93,7 +104,7 @@ select reason, sum(amount), count(*) from drop_events
 | Best lap per track, best race time per track and lap count | `localStorage` | `toyzrace.records` |
 | Progress: races, wins, podiums, medals, Stunt Park scores, paints | `localStorage` | `toyzrace.progress` |
 | Time Trial ghost, one per track | `localStorage` | `toyzrace.ghosts` |
-| Player profile: id, name and the secret token (online builds) | `localStorage`, and `players` in PostgreSQL | `toyzrace.player` |
+| Player profile: id, name and this device's secret token (online builds) | `localStorage`, and `players` and `player_tokens` in PostgreSQL | `toyzrace.player` |
 | Laps waiting to be sent to the leaderboard (online builds) | `localStorage` | `toyzrace.outbox` |
 | Single-player drop claims waiting to be sent (online builds) | `localStorage` | `toyzrace.claims` |
 | Copy of the player's garage, for offline play (online builds) | `localStorage`, and `garage` in PostgreSQL | `toyzrace.garage` |
@@ -176,12 +187,32 @@ Postgres either way, and the tables move with a dump and restore.
   before the main menu. Saving it calls `POST /api/players`: the server checks that the name is free and returns a
   profile id and a secret token. Both go into `localStorage` (`toyzrace.player`), which is what ties the name to the
   device. The server keeps only a hash of the token.
+- **A password is optional.** The name screen has "Add a password" (6 to 72 characters; the ones everybody tries
+  first, and the name itself, are refused). The game offers it once per profile and device, when the player comes
+  back to the main menu from a race with three single-player races or 150 XP behind them, and "Not now" is fine: a
+  profile works without one. The server keeps a salted scrypt hash, never the password (`server/passwords.js`).
+- **Signing in.** On a device without a profile the player types their name. It is taken, and when its owner has a
+  password the same screen asks "Is this you?" and takes the password (`POST /api/login`). The drops, the garage
+  and the progress are there again. The name is read as when names are given out, so "ana" signs in to "Ana".
+- **One token per device.** Creating a profile and signing in each give the device a token of its own
+  (`player_tokens`). "Sign out" on the name screen removes this device's token and leaves the others; it is only
+  offered when there is a password, because nothing could open the profile again otherwise. A profile keeps 20
+  devices; past that the one unused the longest is signed out.
+- **A new password signs every other device out.** Setting or changing the password removes all the profile's
+  tokens and gives the device that did it a new one. That also ends any device link handed out before, so a link
+  that got into the wrong hands is taken back by setting a password.
+- **A forgotten password** is replaced on any device that is still signed in: the name screen takes a new one
+  without asking for the old one. A player with no such device cannot get back in alone, because there is no email
+  to send a reset to. [Running it](#running-it) has the statement that lets them in by hand.
+- **Guessing is limited.** A name takes 10 wrong passwords an hour, counted on the name, so trying from many
+  addresses does not help; one address may try 30 sign-ins in ten minutes. A device that is signed in is not
+  affected by either. Two password hashes are worked out at a time, so a flood of sign-ins cannot starve the relay
+  that shares the process.
 - **When the server cannot be reached** (no network, or the database is down), that screen offers "Play without a
   name". The player races single player under the local default name and is asked again at the next start. The
   leaderboards and multiplayer open the same screen first, so nobody is on a board or in a room without a name. A
   server without `DATABASE_URL` gives out no names, and the game then keeps its old free-text name field.
-- Every later request carries the token. There is no email and no password, and nothing personal is stored beyond
-  the nickname.
+- Every later request carries the token. There is no email, and nothing personal is stored beyond the nickname.
 - **Names are unique**, 2 to 12 characters (12 is the game's limit today). Otherwise anyone can appear on a board as
   anyone else. Two names are the same when they match after lower-casing and removing spaces, dots, dashes and
   underscores, so "Ana", "ANA" and "A_na" are one name. The server stores that form in `players.name_key`; it is
@@ -198,10 +229,10 @@ Postgres either way, and the tables move with a dump and restore.
   the old name becomes free for others at once.
 - The relay does not check the name a client sends to a room, so a modified client can still show another name in
   multiplayer. Only the leaderboards are tied to the token.
-- **Losing the token loses the profile.** That happens when site data is cleared. Safari also clears a site's storage
-  after about seven days without a visit, unless the game is installed to the home screen. Phase 3 adds a recovery
-  link for this: the token in the part of the URL after `#`, which never reaches server logs. The player saves it or
-  opens it on another device.
+- **Without a password, losing the token loses the profile.** That happens when site data is cleared. Safari also
+  clears a site's storage after about seven days without a visit, unless the game is installed to the home screen.
+  A password is the answer to this. For a profile without one there is the device link of phase 3: the token in the
+  part of the URL after `#`, which never reaches server logs. The player saves it or opens it on another device.
 - `DELETE /api/me` removes the profile with its laps, save and paints. Matches stay, with the name as raced.
 
 ### 3.2 Leaderboards and ghosts (phase 1)
@@ -318,7 +349,9 @@ later. The chosen paints and the "unlock all" switch are this device's.
 **The device link** (the recovery link of section 3.1) is on the name screen: "Use on another device" shows
 `https://<game>/#profile=<token>`. Opening it asks "Use <name> on this device?" and then takes over the profile with
 its drops, garage and progress. The token is after `#`, so it never reaches a server log, and the game removes it from
-the address bar at once. Anyone with the link can use the profile, and the screen says so.
+the address bar at once. Anyone with the link can use the profile, and the screen says so. The link carries this
+device's token, so both devices then share one. Once the profile has a password the screen offers "Sign out" in
+place of the link: the name and the password do the same job, and setting the password ended the links from before.
 
 ### 3.5 Oil drops and the garage (phase 4)
 
@@ -454,18 +487,26 @@ The rules live in `src/online/extras.js`; the server side is `server/extras.js` 
 
 ## 4. Schema
 
-Times are whole milliseconds. Every table below exists (`server/migrations/001…007`) and is tested on PostgreSQL 16.
+Times are whole milliseconds. Every table below exists (`server/migrations/001…009`) and is tested on PostgreSQL 16.
 
 ```sql
--- A player profile. No email and no password: the device holds a secret token.
+-- A player profile. No email. Each device holds a secret token; a password is optional.
 create table players (
   id           uuid primary key default gen_random_uuid(),
   name         text not null check (char_length(name) between 2 and 12),
   name_key     text not null unique,           -- the name as it is compared: see 3.1
-  token_hash   bytea not null unique,          -- SHA-256 of the device token; the token itself is never stored
+  pass_hash    text,                           -- scrypt hash of the password ('scrypt$15$8$1$salt$key'), or null
   banned       boolean not null default false,
   created_at   timestamptz not null default now(),
   last_seen_at timestamptz not null default now()
+);
+
+-- One row per device signed in to a profile.
+create table player_tokens (
+  token_hash   bytea primary key,              -- SHA-256 of the device's token; the token itself is never stored
+  player_id    uuid not null references players (id) on delete cascade,
+  created_at   timestamptz not null default now(),
+  last_used_at timestamptz not null default now()
 );
 
 -- A player's best Time Trial lap per track, car and ruleset.
@@ -620,8 +661,11 @@ is built (`server/api.js`).
 | Request | Does |
 | --- | --- |
 | `GET /api/status` | `{ ok, rulesets, boardSize }`. `ok` is false while the database cannot be reached |
-| `POST /api/players` | Create a profile from `{ name }`. Answers `{ id, name, createdAt, token }`; 409 `name_taken`; 400 `bad_name` with a `reason` |
-| `GET /api/me`, `PATCH /api/me`, `DELETE /api/me` | Read, rename (`{ name }`) or delete the profile |
+| `POST /api/players` | Create a profile from `{ name }`. Answers `{ id, name, createdAt, token, hasPassword }`; 409 `name_taken` with `hasPassword` (its owner can sign in); 400 `bad_name` with a `reason` |
+| `POST /api/login` | Sign in on this device with `{ name, password }`. Answers like a new profile, with a token for this device; 401 `wrong_password` (also for a name nobody has and a profile without a password); 429 after too many wrong ones |
+| `GET /api/me`, `PATCH /api/me`, `DELETE /api/me` | Read (`{ id, name, createdAt, drops, hasPassword }`), rename (`{ name }`) or delete the profile |
+| `PUT /api/me/password` | Set or change the password from `{ password }`; the old one is not asked for. Signs every other device out and answers `{ token, hasPassword }` with this device's new token; 400 `bad_password` with a `reason` |
+| `DELETE /api/me/session` | Sign this device out. 204; 409 `no_password` for a profile without a password |
 | `GET /api/leaderboards/:trackId?class=` | `{ trackId, ruleset, class, total, entries, me }`. `entries` is the top 10: `{ rank, lapId, name, carId, lapMs, setAt, you }`. With a token, `me` is the caller's own row |
 | `POST /api/laps` | Send a Time Trial lap: `{ trackId, ruleset, carId, lapMs, ghost: { s, color, accent } }`. Answers `{ kept, lapId, lapMs, bestMs, rank, total }`; 422 `lap_rejected` with a `reason` when it fails a check; 409 `ruleset` when the game is out of date |
 | `GET /api/laps/:id/ghost` | The recording of one lap on a board: `{ lapId, trackId, ruleset, carId, name, lapMs, ghost }` |
@@ -690,6 +734,17 @@ Built in phases 2 to 4:
 | `src/main.js` | Builds go into races (stock numbers in Time Trial), the host sends `result`, rewards are shown, the cloud save syncs, `#profile=` links open |
 | `src/ui/react/` | `Drops.jsx` (the oil drop icon), the Garage and Match history screens and the device link in `Online.jsx`, the balance on the main menu, "+N oil drops" on the results |
 
+Built in phase 5 (sign-in with a password):
+
+| Where | What |
+| --- | --- |
+| `server/migrations/009_passwords.sql` | `players.pass_hash`, the `player_tokens` table, and the move of every profile's token into it |
+| `server/passwords.js` | The rules for a new password, and scrypt hashing with a limit on how many run at once |
+| `server/names.js` | `nameKey`: the name a player signs in with, read like the name that was given out |
+| `server/api.js` | `POST /api/login`, `PUT /api/me/password`, `DELETE /api/me/session`; tokens are looked up in `player_tokens` (requests and the relay's `authenticate`) |
+| `src/online/index.js` | `login`, `setPassword`, `signOut`, `hasPassword`; whether the offer was made is kept with the profile on the device |
+| `src/ui/react/` | The name screen (`Online.jsx`, `onlineModel.js`): the password row, "Is this you?", "Sign out", the offer after a few races. `items.jsx`: a text row can be a password, with Show / Hide |
+
 ## 7. Coolify
 
 - **Database:** add a PostgreSQL resource in the same project. Keep it off the public network, and give its internal
@@ -719,7 +774,8 @@ Built in phases 2 to 4:
 | 2 | **Built.** Match history: `auth` and `result` in the relay, the two tables, the list on the Multiplayer screen | Medium |
 | 3 | **Built.** Cloud save and the device link | Small |
 | 4 | **Built.** Oil drops and the garage: parts, powers and paint, in single player and multiplayer | Large |
-| Later | Stunt Park boards. A weekly challenge (one track, one class, a board that resets). "Players you raced with". Email or passkey login | |
+| 5 | **Built.** Sign-in with the driver name and an optional password, one token per device, sign out | Medium |
+| Later | Stunt Park boards. An optional recovery email for a forgotten password, or passkeys | |
 
 Each phase can ship without the next one. Phases 1 and 2 do not depend on each other.
 

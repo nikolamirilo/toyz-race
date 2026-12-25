@@ -5,8 +5,10 @@
 // localStorage and is sent when the server can be reached, now or days later. Reads (a board, a ghost) simply fail
 // with a message while offline.
 //
-// Who the player is: a profile made once on this device. The server gives back a secret token; it is the only proof
-// of the profile, so it is stored next to the profile's id and name and sent with every request that needs it.
+// Who the player is: a profile made once, with a name nobody else has. The server gives this device a secret token;
+// it is the device's proof of the profile, so it is stored next to the profile's id and name and sent with every
+// request that needs it. A profile may also have a password: with it the player signs in on another device (or on
+// this one after its data was cleared) with the name and the password, and that device gets a token of its own.
 //
 // Safe to import in node: nothing touches localStorage, fetch or window until createOnline() is called, and all three
 // can be passed in (the tests do).
@@ -57,12 +59,16 @@ export function createOnline(opts = {}) {
   };
 
   // ---------------------------------------------------------------- state
-  /** @type {{ id: string, name: string, token: string, best: Record<string, number>, drops: number | null } | null} */
+  /**
+   * `pw`: the profile has a password (null: not heard from the server yet). `asked`: the game offered one here.
+   * @type {{ id: string, name: string, token: string, best: Record<string, number>, drops: number | null, pw: boolean | null, asked?: boolean } | null}
+   */
   let me = null;
   {
     const p = read(ONLINE_KEYS.player);
     if (p && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.token === 'string') {
-      me = { id: p.id, name: p.name, token: p.token, best: p.best && typeof p.best === 'object' ? p.best : {}, drops: Number.isFinite(p.drops) ? p.drops : null };
+      me = { id: p.id, name: p.name, token: p.token, best: p.best && typeof p.best === 'object' ? p.best : {}, drops: Number.isFinite(p.drops) ? p.drops : null, pw: typeof p.pw === 'boolean' ? p.pw : null };
+      if (p.asked === true) me.asked = true;
     }
   }
   /** The garage as last seen from the server, for this profile: { carId: { owned, build } }. */
@@ -183,17 +189,22 @@ export function createOnline(opts = {}) {
   }
 
   // ---------------------------------------------------------------- requests
+  /** @type {Promise<void> | null} a request that replaces this device's token is on its way (see call) */
+  let swapping = null;
   /**
    * One request. Resolves with `{ status, body }` for any answer from the server, or `{ status: 0, body: null }` when
    * it could not be reached.
    * @param {string} method
    * @param {string} path
-   * @param {{ body?: any, auth?: boolean, headers?: Record<string, string> | null }} [o]
+   * @param {{ body?: any, auth?: boolean, headers?: Record<string, string> | null, swaps?: boolean, again?: boolean }} [o]
+   *   swaps: this request replaces the device's token (a new password). again: it is the one repeat (below).
    */
-  async function call(method, path, { body, auth = false, headers: extra = null } = {}) {
+  async function call(method, path, { body, auth = false, headers: extra = null, swaps = false, again = false } = {}) {
     const headers = { ...(extra || {}) };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (auth && me) headers.Authorization = 'Bearer ' + me.token;
+    // who this request is sent as: the profile can change while it is on its way
+    const sent = auth && me ? { id: me.id, token: me.token } : null;
+    if (sent) headers.Authorization = 'Bearer ' + sent.token;
     const ctl = typeof AbortController === 'function' ? new AbortController() : null;
     const t = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
     try {
@@ -207,6 +218,16 @@ export function createOnline(opts = {}) {
       else if (res.status === 503) state = 'down';
       else state = 'ok';
       if (state !== was) emit(); // the menus ask for a name only when the server can give one
+      // "Not signed in" for a token this device has replaced since: a new password gives the device a new token
+      // while the garage, a cloud save or a lap are still on their way with the old one. That is not this device
+      // being signed out, and must not make it forget the profile. Ask once more with the token of now.
+      if (res.status === 401 && sent) {
+        if (swapping && !swaps) await swapping; // the new token may be a moment away
+        if (!me || me.token !== sent.token) {
+          if (me && me.id === sent.id && !again) return await call(method, path, { body, auth, headers: extra, swaps, again: true });
+          return { status: 0, body: null, retryAfter: 0 }; // another profile, or none: as if it never arrived
+        }
+      }
       return { status: res.status, body: json, retryAfter: Number(res.headers.get('retry-after')) || 0 };
     } catch (e) {
       return { status: 0, body: null, retryAfter: 0 };
@@ -219,7 +240,8 @@ export function createOnline(opts = {}) {
   function failure(r) {
     if (r.status === 0) return { ok: /** @type {const} */ (false), error: 'offline', message: 'No connection to the server.' };
     const b = r.body || {};
-    if (r.status === 401) { forget(); return { ok: /** @type {const} */ (false), error: 'profile_gone', message: 'This profile no longer exists. Create a new one.' }; }
+    // the token is not good any more: the profile was deleted, or this device was signed out (a new password does that)
+    if (r.status === 401) { forget(); return { ok: /** @type {const} */ (false), error: 'profile_gone', message: 'This device is signed out. Choose your name again.' }; }
     const fallback = { 404: 'Not found.', 429: 'Too many tries. Wait a moment.', 503: 'The leaderboards are not available right now.' }[r.status] || 'Something went wrong.';
     return { ok: /** @type {const} */ (false), error: String(b.error || 'error'), reason: b.reason ? String(b.reason) : undefined, message: String(b.message || fallback) };
   }
@@ -330,8 +352,13 @@ export function createOnline(opts = {}) {
   const online = {
     /** The profile on this device, or null. */
     get profile() { return me ? { id: me.id, name: me.name } : null; },
-    /** The profile's secret, for the multiplayer relay (which saves races to the match history), or null. */
+    /** This device's secret, for the multiplayer relay (which saves races to the match history), or null. */
     get authToken() { return me ? me.token : null; },
+    /** Does the profile have a password? null: no profile, or the server has not said yet. */
+    get hasPassword() { return me ? me.pw : null; },
+    /** The game offered a password for this profile on this device before (it does so once). */
+    get passwordOffered() { return !!(me && me.asked); },
+    notePasswordOffered() { if (me && !me.asked) { me.asked = true; saveMe(); } },
     /** The oil drop balance as last seen from the server, or null (no profile, or not known yet). */
     get drops() { return me && Number.isFinite(me.drops) ? me.drops : null; },
     /** The last drops earned in this session ({ drops, why: 'leaderboard' | 'race' | 'match', at }), or null. */
@@ -355,6 +382,7 @@ export function createOnline(opts = {}) {
       if (r.status === 200 && me) {
         let changed = setDrops(r.body.drops);
         if (r.body.name && r.body.name !== me.name) { me.name = r.body.name; saveMe(); changed = true; }
+        if (typeof r.body.hasPassword === 'boolean' && r.body.hasPassword !== me.pw) { me.pw = r.body.hasPassword; saveMe(); changed = true; }
         if (changed) emit();
       } else if (r.status === 401) {
         forget();
@@ -364,12 +392,17 @@ export function createOnline(opts = {}) {
       if (r.status === 200) { flushClaims(); online.loadGarage(); online.career(); online.extras(); }
     },
 
-    /** @returns {Promise<OnlineResult>} `{ ok: true, profile }` */
+    /**
+     * `{ ok: true, profile }`. A name that is taken answers `{ ok: false, error: 'name_taken', hasPassword }`:
+     * with `hasPassword` its owner can sign in (`login`).
+     * @returns {Promise<OnlineResult & { hasPassword?: boolean }>}
+     */
     async createProfile(name) {
       if (me) return { ok: false, error: 'exists', message: 'This device already has a profile.' };
       const r = await call('POST', '/players', { body: { name } });
+      if (r.status === 409 && r.body && r.body.error === 'name_taken') return { ...failure(r), hasPassword: !!r.body.hasPassword };
       if (r.status !== 201) return failure(r);
-      me = { id: r.body.id, name: r.body.name, token: r.body.token, best: {}, drops: Number.isFinite(r.body.drops) ? r.body.drops : null };
+      me = { id: r.body.id, name: r.body.name, token: r.body.token, best: {}, drops: Number.isFinite(r.body.drops) ? r.body.drops : null, pw: false };
       saveMe();
       garage = {};
       saveGarage();
@@ -390,6 +423,72 @@ export function createOnline(opts = {}) {
       emit();
       return { ok: true, profile: online.profile };
     },
+    // ---------------------------------------------------------------- the password
+    /**
+     * Sign in to a profile that has a password, on a device without a profile. This device gets a token of its own;
+     * the profile's drops, garage and career are read like at a start. A wrong name or password: `wrong_password`.
+     * @returns {Promise<OnlineResult>} `{ ok: true, profile }`
+     */
+    async login(name, password) {
+      if (me) return { ok: false, error: 'exists', message: 'This device already has a profile.' };
+      const r = await call('POST', '/login', { body: { name, password } });
+      // a 401 here is a wrong password, not a token that stopped working: nothing to forget
+      if (r.status === 401) return { ok: false, error: 'wrong_password', message: String((r.body && r.body.message) || 'That name and password do not match.') };
+      if (r.status !== 200) return failure(r);
+      me = { id: String(r.body.id), name: String(r.body.name), token: String(r.body.token), best: {}, drops: Number.isFinite(r.body.drops) ? r.body.drops : null, pw: true };
+      saveMe();
+      garage = {};
+      saveGarage();
+      boards.clear();
+      career = null;
+      careerNews = null;
+      extras = null;
+      emit();
+      online.start(); // the garage, the career and the laps kept here: not waited for, the player is in
+      return { ok: true, profile: online.profile };
+    },
+    /**
+     * Give the profile a password, or a new one (the old one is not asked for: a device that is signed in may do
+     * it). Every other device is signed out and has to sign in with the new password; this one gets a new token.
+     * @returns {Promise<OnlineResult>} `{ ok: true, changed }`: `changed` when there was a password before
+     */
+    async setPassword(password) {
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      if (swapping) await swapping;
+      if (!me) return { ok: false, error: 'no_profile', message: 'Choose a name first.' };
+      const had = me.pw === true;
+      const id = me.id;
+      // the server takes the old token away the moment it answers: other requests wait for the new one (see call)
+      let done = () => {};
+      swapping = new Promise((resolve) => { done = () => resolve(); });
+      try {
+        const r = await call('PUT', '/me/password', { auth: true, body: { password }, swaps: true });
+        if (r.status !== 200) return failure(r);
+        if (me && me.id === id) { me.token = String(r.body.token); me.pw = true; saveMe(); }
+        emit();
+        return { ok: true, changed: had };
+      } finally {
+        swapping = null;
+        done();
+      }
+    },
+    /**
+     * Sign this device out: the profile stays on the server and is opened again with its password. Only for a profile
+     * that has one. Laps still waiting to be sent are dropped, so they cannot end up under another name.
+     * @returns {Promise<OnlineResult>}
+     */
+    async signOut() {
+      if (!me) return { ok: true };
+      if (me.pw !== true) return { ok: false, error: 'no_password', message: 'Add a password first, so you can sign in again.' };
+      const r = await call('DELETE', '/me/session', { auth: true });
+      if (r.status !== 204 && r.status !== 401) return failure(r);
+      outbox = {};
+      saveOutbox();
+      for (const k of Object.keys(results)) delete results[k];
+      forget();
+      return { ok: true };
+    },
+
     /** Delete the profile and its lap times on the server, and forget it here. @returns {Promise<OnlineResult>} */
     async deleteProfile() {
       if (!me) return { ok: true };
@@ -704,7 +803,9 @@ export function createOnline(opts = {}) {
     // ---------------------------------------------------------------- the profile on another device
     /**
      * A link that opens this profile on another device (or on this one after its data was cleared). The secret is
-     * after '#', so it never reaches a server log. Anyone with the link can use the profile.
+     * after '#', so it never reaches a server log. Anyone with the link can use the profile, until the profile gets
+     * a password or a new one: that signs every other device out and ends the link. A profile with a password does
+     * not need the link; the name and the password do the same.
      */
     deviceLink(origin) {
       if (!me) return null;
@@ -726,7 +827,7 @@ export function createOnline(opts = {}) {
     async useLink(token) {
       const c = await online.checkLink(token);
       if (!c.ok) return c;
-      me = { id: c.profile.id, name: c.profile.name, token: String(token), best: {}, drops: null };
+      me = { id: c.profile.id, name: c.profile.name, token: String(token), best: {}, drops: null, pw: null };
       saveMe();
       garage = {};
       saveGarage();

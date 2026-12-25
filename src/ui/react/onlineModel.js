@@ -5,6 +5,10 @@
 // (the "profile"). A new player is asked for it once, on leaving the title screen, and it is then the name everywhere:
 // leaderboards, multiplayer rooms, results. It is changed on the same screen, reached from Options, the multiplayer
 // screen and the leaderboards.
+//
+// The password: optional, added on the same screen. With one, a player who types their own name on another device
+// (the name is taken) is asked "is this you?" and signs in with the password. The game offers a password once, after
+// a few races; nobody has to have one.
 
 import { cleanName, DEFAULT_SETTINGS } from '../storage.js';
 import { PARTS, SLOTS, PAINT_COLORS, PAINT_PRICE, POWER_PRICE, FINISH_IDS, buyCheck, ownsPart, buildFor, stockBuild } from '../../cars/tuning.js';
@@ -23,8 +27,17 @@ export const BOARD_CLASSES = [
 ];
 export const BOARD_OFFLINE_MSG = "You're offline. The leaderboards need a network connection.";
 const NAME_OFFLINE_MSG = "You're offline. Names are checked on the server, so this needs a network connection.";
+const PASS_OFFLINE_MSG = "You're offline. This needs a network connection.";
+const UNREACHABLE_MSG = "Can't reach the server. Try again.";
 /** What the player may type as a name; the server decides what is allowed. */
 const draftName = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g, '').slice(0, 12);
+/** A password as typed: nothing is cut out of it but what no keyboard types. The server's rules: server/passwords.js. */
+export const PASSWORD_MIN = 6;
+export const PASSWORD_MAX = 72;
+const draftPass = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, PASSWORD_MAX);
+/** Single-player races before the game offers a password, and the XP that stands for as many races online. */
+const OFFER_RACES = 3;
+const OFFER_XP = 150;
 
 /**
  * @param {any} m the menu model (menuModel.js)
@@ -60,8 +73,14 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     /** @type {{ token: string, name: string, checking: boolean, err: string } | null} a device link being opened */
     link: null,
     shown: '', // this device's link, on screen
+    pass: '', // the password being typed
+    show: false, // it is on screen as text, not dots
+    login: '', // the taken name whose owner is asked for the password ("is this you?"), or ''
+    offer: false, // the game opened the screen to offer a password (once, after a few races)
+    toPass: false, // the cursor goes into the password field as soon as that row is drawn (see m.focusPassword)
   };
   m.refs.profileInput = null;
+  m.refs.passInput = null;
 
   // ---------------------------------------------------------------- leaderboards
   /** The rows on screen: the top of the board, then the player's own row when it is further down. */
@@ -191,7 +210,12 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
   };
   syncName(false); // the handlers are not ready to be called while the UI is being built
 
-  const openName = (returnTo) => {
+  const clearPass = () => {
+    pf.pass = '';
+    pf.show = false;
+    if (m.refs.passInput) m.refs.passInput.value = '';
+  };
+  const openName = (returnTo, index = 0) => {
     pf.returnTo = returnTo;
     const p = online.profile;
     // a name typed into Options before the game had online names is offered again
@@ -201,7 +225,11 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     pf.confirm = false;
     pf.busy = false;
     pf.failed = false;
-    m.go('profile', { index: 0 });
+    pf.login = '';
+    pf.offer = false;
+    pf.toPass = false;
+    clearPass();
+    m.go('profile', { index });
   };
   /** The name screen, opened from a menu row. `from`: the screen Back returns to. */
   m.openProfile = (from) => {
@@ -244,18 +272,55 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     pf.skipped = true;
     arrive();
   };
+  const tidyName = (v) => draftName(v).replace(/\s+/g, ' ').trim();
+  // (a field also reports its text when it loses the cursor: only a text that changed takes the message away)
   m.setProfileDraft = (v) => {
-    pf.draft = draftName(v);
-    if (pf.msg || pf.confirm) { pf.msg = ''; pf.confirm = false; bump(); }
+    const draft = draftName(v);
+    if (draft === pf.draft) return;
+    pf.draft = draft;
+    let changed = !!(pf.msg || pf.confirm);
+    // another name than the one the password was asked for: back to choosing a name
+    if (pf.login && tidyName(draft) !== pf.login) { pf.login = ''; clearPass(); changed = true; }
+    if (changed) { pf.msg = ''; pf.confirm = false; bump(); }
   };
+  m.setPassDraft = (v) => {
+    const pass = draftPass(v);
+    if (pass === pf.pass) return;
+    pf.pass = pass;
+    if (pf.msg && pf.msgErr) { pf.msg = ''; bump(); }
+  };
+  m.togglePassShown = () => { pf.show = !pf.show; };
   const say = (text, err) => { pf.msg = text; pf.msgErr = !!err; bump(); };
+  /** Put the highlight on the password row and the cursor in its field. */
+  const toPassword = () => {
+    const i = m.nav.indexOf('ppass');
+    if (i >= 0) m.nav.focus(i, true);
+    const el = m.refs.passInput;
+    if (el) { try { el.focus(); } catch (e) { /* the row is highlighted: Enter gets there too */ } }
+  };
+  /**
+   * Called by the screen in the same step that draws the password row for "is this you?". Not from a timer: a key
+   * pressed before the timer ran would still land in the name field, change the name and leave the question.
+   */
+  m.focusPassword = () => {
+    pf.toPass = false;
+    toPassword();
+  };
+  /** A name was saved or signed in to: on to where the player was heading, when the screen came up for that. */
+  const settled = (text) => {
+    syncName(true);
+    ob.board = null;
+    if (pf.first && m.visible && m.current === 'profile') { pf.msg = ''; arrive(); return undefined; }
+    return say(text, false);
+  };
 
-  /** Create the profile, or rename it when there is one. */
+  /** Create the profile, or rename it when there is one. With "is this you?" on screen: sign in. */
   m.submitProfile = async () => {
     if (pf.busy) return;
     const input = m.refs.profileInput;
-    if (input) pf.draft = draftName(input.value);
-    const name = pf.draft.replace(/\s+/g, ' ').trim();
+    if (input) m.setProfileDraft(input.value);
+    if (pf.login) return m.signIn();
+    const name = tidyName(pf.draft);
     const had = online.profile;
     pf.confirm = false;
     if (name.length < 2) return say('Type a name of 2 to 12 letters or digits.', true);
@@ -268,15 +333,105 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     if (!r.ok) {
       // a name that is taken or not allowed is the player's to fix; anything else is the server's
       pf.failed = r.error !== 'name_taken' && r.error !== 'bad_name';
-      return say(r.error === 'offline' ? "Can't reach the server. Try again." : r.message, true);
+      // a new player typed a name whose owner has a password: it may be theirs, from another device
+      if (!had && r.error === 'name_taken' && /** @type {any} */ (r).hasPassword) {
+        pf.login = name;
+        clearPass();
+        pf.toPass = m.visible && m.current === 'profile'; // the screen moves the cursor when it draws the row
+        say(`${name} is taken. Is it yours? Type your password.`, false);
+        return undefined;
+      }
+      return say(r.error === 'offline' ? UNREACHABLE_MSG : r.message, true);
     }
     pf.failed = false;
     pf.draft = r.profile.name;
     if (input) { input.blur(); input.value = pf.draft; } // done typing: on a phone this puts the keyboard away
-    syncName(true);
+    return settled(had ? 'Name changed.' : 'Name saved. Your Time Trial laps now go on the leaderboards.');
+  };
+
+  // ---------------------------------------------------------------- password
+  /** "Is this you?": sign in to the taken name with its password. */
+  m.signIn = async () => {
+    if (pf.busy || online.profile || !pf.login) return undefined;
+    const input = m.refs.passInput;
+    if (input) pf.pass = draftPass(input.value);
+    if (!pf.pass) { say('Type your password.', true); toPassword(); return undefined; }
+    if (isOffline()) { pf.failed = true; return say(NAME_OFFLINE_MSG, true); }
+    pf.busy = true;
+    say('Signing in…', false);
+    const r = await online.login(pf.login, pf.pass);
+    pf.busy = false;
+    if (!r.ok) {
+      pf.failed = r.error !== 'wrong_password' && r.error !== 'slow_down';
+      return say(r.error === 'offline' ? UNREACHABLE_MSG : r.message, true);
+    }
+    pf.failed = false;
+    pf.login = '';
+    if (input) input.blur();
+    clearPass();
+    pf.draft = r.profile.name;
+    if (m.refs.profileInput) m.refs.profileInput.value = pf.draft;
+    return settled(`Welcome back, ${r.profile.name}. Your oil drops, garage and progress are here.`);
+  };
+
+  /** Give the profile a password, or a new one. Other devices are signed out by it. */
+  m.savePassword = async () => {
+    if (pf.busy || !online.profile) return undefined;
+    const input = m.refs.passInput;
+    if (input) pf.pass = draftPass(input.value);
+    pf.confirm = false;
+    if ([...pf.pass].length < PASSWORD_MIN) { say(`A password needs at least ${PASSWORD_MIN} characters.`, true); toPassword(); return undefined; }
+    if (isOffline()) return say(PASS_OFFLINE_MSG, true);
+    pf.busy = true;
+    say('Saving…', false);
+    const r = await online.setPassword(pf.pass);
+    pf.busy = false;
+    if (!r.ok) return say(r.error === 'offline' ? UNREACHABLE_MSG : r.message, true);
+    if (input) input.blur();
+    clearPass();
+    pf.shown = ''; // a device link from before the password stopped working
+    const text = r.changed
+      ? 'Password changed. Other devices need the new one to sign in.'
+      : 'Password saved. Sign in on any device with your name and this password.';
+    pf.offer = false; // the offer was taken: the screen is the ordinary name screen again, Back leads to the menu
+    return say(text, false);
+  };
+
+  /** Sign this device out. The profile stays on the server; the name and the password open it again. */
+  m.signOut = async () => {
+    if (pf.busy || !online.profile) return undefined;
+    pf.confirm = false;
+    if (isOffline()) return say(PASS_OFFLINE_MSG, true);
+    pf.busy = true;
+    say('Signing out…', false);
+    const r = await online.signOut();
+    pf.busy = false;
+    if (!r.ok) return say(r.error === 'offline' ? UNREACHABLE_MSG : r.message, true);
+    clearPass();
     ob.board = null;
-    if (pf.first && m.visible && m.current === 'profile') { pf.msg = ''; arrive(); return undefined; }
-    return say(had ? 'Name changed.' : 'Name saved. Your Time Trial laps now go on the leaderboards.', false);
+    return say('Signed out on this device. Type your name and your password to sign in again.', false);
+  };
+
+  /**
+   * After a few races the game offers a password, once per profile on this device: without one the name lives only
+   * on this device. Returns true when the name screen was opened for it, in place of the main menu.
+   */
+  m.offerPassword = () => {
+    if (!online.profile || online.hasPassword !== false || online.passwordOffered || online.state !== 'ok' || isOffline()) return false;
+    const c = online.careerInfo;
+    const played = (m.progress && m.progress.races >= OFFER_RACES) || !!(c && c.level && c.level.total >= OFFER_XP);
+    if (!played) return false;
+    online.notePasswordOffered();
+    pf.first = false;
+    openName('main', 2); // the highlight on the password row
+    pf.offer = true;
+    say(`Add a password and ${online.profile.name} is yours on every device, and still yours if this browser forgets it.`, false);
+    return true;
+  };
+  /** "Not now" on the offer. A password can be added later from Options. */
+  m.skipPassword = () => {
+    pf.offer = false;
+    m.go('main');
   };
 
   /** Asks once more, then deletes the profile and its lap times. */
@@ -292,9 +447,10 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     say('Deleting…', false);
     const r = await online.deleteProfile();
     pf.busy = false;
-    if (!r.ok) return say(r.error === 'offline' ? "Can't reach the server. Try again." : r.message, true);
+    if (!r.ok) return say(r.error === 'offline' ? UNREACHABLE_MSG : r.message, true);
     pf.draft = '';
     if (m.refs.profileInput) m.refs.profileInput.value = '';
+    clearPass();
     ob.board = null;
     return say('Profile deleted.', false);
   };
@@ -636,6 +792,10 @@ export function attachOnline(m, { online, store, bump, presence = null }) {
     pf.first = false;
     pf.link = null;
     pf.shown = '';
+    pf.login = '';
+    pf.offer = false;
+    pf.toPass = false;
+    clearPass();
     if (pf.returnTo === 'boards') m.openBoards(); else m.go(pf.returnTo);
   };
 

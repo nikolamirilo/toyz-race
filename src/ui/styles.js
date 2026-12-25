@@ -901,6 +901,11 @@ html.tr-touch .tr-ph-st{width:44px; height:44px}
 .tr-bd-status{display:flex; justify-content:space-between; align-items:baseline; gap:1em; min-height:1.3em; padding:0 .3em; font-size:.9em; font-weight:700; color:var(--muted); text-shadow:0 .08em .2em rgba(0,0,0,.8)}
 .tr-bd-status b{flex:none; font-family:var(--display); font-weight:900; font-style:italic; text-transform:uppercase; font-size:.85em; letter-spacing:.06em}
 .tr-pf-info{padding:0 .3em; font-size:.92em; font-weight:600; line-height:1.4; color:var(--muted); text-shadow:0 .08em .2em rgba(0,0,0,.8)}
+/* a password row: the field, and Show / Hide next to it */
+.tr-secret{display:flex; align-items:center; gap:.45em; min-width:0}
+.tr-secret .tr-input{width:14em; min-width:0}
+.tr-eye{flex:none; min-width:3.6em; padding:.34em .5em .3em; border-radius:.5em; border:.14em solid var(--line); font-family:var(--display); font-weight:900; font-style:italic; font-size:.72em; letter-spacing:.06em; text-transform:uppercase; text-align:center; color:var(--muted); cursor:pointer}
+.tr-eye:hover, .tr-row.tr-focus .tr-eye{color:var(--cream); border-color:rgba(255,255,255,.4)}
 .tr-pf-foot{display:flex; gap:.7em; margin-top:.3em}
 .tr-pf-foot .tr-btn{min-width:9em; justify-content:center}
 .tr-pf-foot .tr-btn.tr-focus{transform:scale(1.03)}
@@ -1736,6 +1741,7 @@ html.tr-touch .tr-h-speed.boost .tr-h-boost{visibility:visible}
   .tr-mp .tr-row, html.tr-touch .tr-mp .tr-row{flex-direction:column; align-items:stretch; gap:.2em; padding:.35em .6em .5em}
   .tr-mp .tr-row-l{font-size:.68em}
   .tr-mp .tr-input{width:100%}
+  .tr-mp .tr-secret .tr-input{flex:1; width:auto}
   .tr-mp .tr-btn{height:100%; padding-left:.9em}
   .tr-mp .tr-btn-s{display:none}
   .tr-mp .tr-btn.tr-focus{transform:none}

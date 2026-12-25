@@ -33,6 +33,23 @@ export function parseBlocklist(value) {
   return String(value || '').split(',').map((w) => w.normalize('NFKC').toLowerCase().replace(/[ ._-]/g, '')).filter((w) => w.length >= 2);
 }
 
+/** How a name is written down: NFKC folds the "same letter, other code point" forms into the plain ones. */
+const tidy = (raw) => raw.normalize('NFKC').replace(/\s+/g, ' ').trim();
+/** The form two names are compared in: lower case, without the separators. */
+const keyOf = (name) => name.toLowerCase().replace(/[ ._-]/g, '');
+
+/**
+ * The key a typed name is looked up by when a player signs in, or '' for something that cannot be a name. No word
+ * lists here: a name that was given out still signs in after the lists changed.
+ * @param {unknown} raw
+ */
+export function nameKey(raw) {
+  if (typeof raw !== 'string' || raw.length > 200) return '';
+  const name = tidy(raw);
+  const len = [...name].length;
+  return len >= NAME_MIN && len <= NAME_MAX ? keyOf(name) : '';
+}
+
 /**
  * Check a name typed by a player.
  * @param {unknown} raw
@@ -42,14 +59,13 @@ export function parseBlocklist(value) {
 export function checkName(raw, { extraBlocked = [] } = {}) {
   const bad = (reason, message) => /** @type {const} */ ({ ok: false, reason, message });
   if (typeof raw !== 'string') return bad('missing', 'Type a name first.');
-  // NFKC folds the "same letter, other code point" forms (full-width letters, ligatures) into the plain ones
-  const name = raw.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const name = tidy(raw); // full-width letters and ligatures become the plain ones
   const len = [...name].length;
   if (len < NAME_MIN) return bad('short', `A name needs at least ${NAME_MIN} characters.`);
   if (len > NAME_MAX) return bad('long', `A name can have at most ${NAME_MAX} characters.`);
   if (!ALLOWED.test(name)) return bad('chars', 'Use letters and digits; a space, dot, dash or underscore may sit between them.');
   if (SCRIPTS.filter((re) => re.test(name)).length > 1) return bad('mixed', 'Use letters from one alphabet only.');
-  const key = name.toLowerCase().replace(/[ ._-]/g, '');
+  const key = keyOf(name);
   if (RESERVED.has(key)) return bad('reserved', 'That name is reserved. Pick another one.');
   const plain = key.replace(/[01345789]/g, (c) => LEET[c]);
   for (const w of [...BLOCKED, ...extraBlocked]) {

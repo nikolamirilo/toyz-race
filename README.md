@@ -42,7 +42,8 @@ and the cars and tracks are built in code, so the game needs nothing from the ne
 - **Online multiplayer** (optional build): host a room, share a 4-letter code or a link, and empty grid slots fill
   with bots.
 - **Online features** (optional build, needs PostgreSQL):
-  - a unique player name, chosen at the first start, with no email or password;
+  - a unique player name, chosen at the first start, with no email. A password is optional: with one, the player
+    signs in on any device with the name and the password;
   - the ten fastest Time Trial laps on every track, with a car-class filter, and any lap on a board can be raced as
     a ghost;
   - **oil drops**, earned mostly in multiplayer races and on the leaderboards, and a little in single player;
@@ -241,8 +242,10 @@ DATABASE_URL=postgres://user:password@127.0.0.1:5432/toyz npm run serve:mp
 ```
 
 - **Name:** the game asks for one at the first start. It is unique, it is the player's name on the boards and in
-  multiplayer, and it can be changed. A secret token kept on the device proves whose name it is; there is no email
-  and no password. "Use on another device" makes a link that moves the profile to another device.
+  multiplayer, and it can be changed. A secret token kept on the device proves whose name it is; there is no email.
+- **Password:** optional, added on the name screen, and offered once after a few races. A player who types their
+  own name on another device is asked for it and gets the profile there: drops, garage and progress. A new password
+  signs every other device out. Without a password, "Use on another device" makes a link that moves the profile.
 - **Leaderboards:** every finished Time Trial lap is checked by the server against its ghost recording before it goes
   on a board. Laps driven offline wait on the device and are sent later. Time Trial uses the stock car, so parts do
   not change lap times.
